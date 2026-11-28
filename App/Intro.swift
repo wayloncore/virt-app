@@ -6,7 +6,7 @@ import VirtCore
 /// The video intro (Tyler's Kling clips, Nov 18; App/Intro/, made by scripts/intro_video.py). It replaces the drawn
 /// wordmark intro of Nov 17. The order of events is VirtCore's `IntroFlow`; App/Cover.swift drives it and this plays it:
 ///
-/// - the launch clip (VIRT, the I, R and T wipe away, the V grows; about 4 s) on a fresh launch. It ends on the large V
+/// - the launch clip (VIRT, the I, R and T wipe away, the V grows; 2 s since Tyler's "twice as fast", Nov 28) on a fresh launch. It ends on the large V
 ///   (VirtLock.png is that exact frame, so the V never jumps);
 /// - straight on, the unlock clip (the camera flies into the V until it's black; about 1.7 s), then Training fades in.
 ///   Nothing waits for Face ID or the passcode: Virt has no lock of its own since Nov 28.
@@ -37,7 +37,7 @@ import VirtCore
     /// should have, so the intro's window can never be left stuck on a clip. A new play or a stop cancels the old one.
     private var launchToken = 0
     private var unlockToken = 0
-    static let launchLength: TimeInterval = 4.0
+    static let launchLength: TimeInterval = 2.0
     static let unlockLength: TimeInterval = 1.6
 
     init() {

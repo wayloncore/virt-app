@@ -30,7 +30,7 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   training-day reminders. `App/Sound.swift` and `App/Sounds/`: the sounds (`App/BackgroundSound.swift`: the zero sound while locked) (`LICENSES.md` says where each came from;
   `.github/workflows/sounds.yml` and `scripts/sounds.py` make them). `App/SettingsView.swift`: Virt's own settings and
   tips sheet. `App/Intro.swift`: the video intro (VirtCore's `IntroFlow` is its order of events; `App/Cover.swift`
-  drives it): on a fresh launch the launch clip plays and ends on the large V (`App/Intro/VirtLock.png` is the clip's
+  drives it): on a fresh launch the launch clip plays (2 s: twice as fast since Tyler's Nov 28 ask) and ends on the large V (`App/Intro/VirtLock.png` is the clip's
   exact last frame), the unlock clip flies straight on into black, then Training fades in. A tap skips the launch
   clip. No sound; with Reduce Motion, no video. The clips in `App/Intro/` are made from Tyler's Kling clips by
   `scripts/intro_video.py` (trims and speeds are in its comments); the launch screen, the intro and the app

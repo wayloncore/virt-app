@@ -27,6 +27,12 @@ runs off the real screen edges instead of stopping at the 9:16 clip's edges.
 Speeding a 24 fps clip up by uneven amounts skips frames unevenly, which judders. So both clips are first smoothed to
 120 fps (ffmpeg's motion interpolation), then sampled at 60 fps along the new timing.
 
+Then, since Nov 28 (Tyler: "Can we make the intro first half twice as fast?"), the launch clip plays twice as fast
+(2.0 s, every other frame of this script's 4.0 s clip, its last frame kept, so it still ends on the lock screen's V):
+    ffmpeg -i App/Intro/virt-launch.mp4 -vf "select='eq(mod(n\\,2)\\,1)',setpts=N/60/TB" -r 60 -c:v libx264 \\
+        -profile:v high -pix_fmt yuv420p -crf 12 -preset veryfast -an -movflags +faststart launch-2x.mp4
+and launch-2x.mp4 replaces App/Intro/virt-launch.mp4 (App/Intro.swift's launchLength is 2.0).
+
 INTRO_CACHE=<folder> keeps the smoothed frames there, so a re-run only redoes the timing (a few seconds).
 
 Both: no audio track, pure black (#000) background (near-black noise is cleared), the Kling watermark painted out,

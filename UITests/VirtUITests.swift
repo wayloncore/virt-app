@@ -635,10 +635,10 @@ final class VirtUITests: XCTestCase {
     /// clip flying into the V.
     func testIntroFrames() {
         let frames: [(String, [String: String])] = [
-            ("intro-1-start", ["VIRT_INTRO_AT": "0.3"]),
-            ("intro-2-word", ["VIRT_INTRO_AT": "1.5"]),
-            ("intro-3-midwipe", ["VIRT_INTRO_AT": "2.3"]),
-            ("intro-4-growing", ["VIRT_INTRO_AT": "2.95"]),
+            ("intro-1-start", ["VIRT_INTRO_AT": "0.15"]),
+            ("intro-2-word", ["VIRT_INTRO_AT": "0.75"]),
+            ("intro-3-midwipe", ["VIRT_INTRO_AT": "1.15"]),
+            ("intro-4-growing", ["VIRT_INTRO_AT": "1.475"]),
             ("intro-5-end", ["VIRT_INTRO_AT": "\(Self.launchLastFrame)"]),
             ("unlock-1-start", ["VIRT_UNLOCK_AT": "0"]),
             ("unlock-2-zoom", ["VIRT_UNLOCK_AT": "0.6"]),
@@ -704,7 +704,7 @@ final class VirtUITests: XCTestCase {
     }
 
     /// The launch clip's last frame (seconds in): VIRT_INTRO_AT for the end of the clip. App/Intro/virt-launch.mp4.
-    static let launchLastFrame = 3.99
+    static let launchLastFrame = 1.99
 
     // MARK: - The app switcher's cover (no lock)
 
