@@ -47,6 +47,7 @@
   },
   "price": "FREE",
   "availability": "ALL_TERRITORIES",
+  "availabilityExcept": ["CHN"],
   "screenshots": {
     "APP_IPHONE_67": "docs/app-store/screenshots/6.9",
     "APP_IPHONE_61": "docs/app-store/screenshots/6.3"

@@ -733,7 +733,10 @@ def plan_listing(listing, now, files, free_point=None):
                 [("price", price.get("words") or "not set", "Free (United States base, every country)")]))
 
     av = now.get("availability")
-    every = now.get("territories") or []
+    # China mainland is left out (Nov 28): selling there needs a security assessment, an AI-content declaration and an
+    # ICP filing, which App Store Connect checks before it lets a version go to review.
+    skip = set(listing.get("availabilityExcept") or [])
+    every = [t for t in (now.get("territories") or []) if t not in skip]
     if av is None:
         steps.append(_step("Availability", "POST", "/v2/appAvailabilities", {
             "data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": True}, "relationships": {
@@ -745,10 +748,11 @@ def plan_listing(listing, now, files, free_point=None):
     else:
         for t in sorted(av["territories"]):
             ta = av["territories"][t]
-            if not ta.get("available"):
+            want = t not in skip
+            if bool(ta.get("available")) != want:
                 steps.append(_step(f"Availability: {t}", "PATCH", f"/v1/territoryAvailabilities/{ta['id']}",
-                                   {"data": {"type": "territoryAvailabilities", "id": ta["id"], "attributes": {"available": True}}},
-                                   [(t, "off", "on")]))
+                                   {"data": {"type": "territoryAvailabilities", "id": ta["id"], "attributes": {"available": want}}},
+                                   [(t, "on" if ta.get("available") else "off", "on" if want else "off")]))
         missing = sorted(set(every) - set(av["territories"]))
         if missing:
             notes.append(f"Availability: {len(missing)} countries aren't on Virt's list ({', '.join(missing[:8])}…); add them in Pricing and Availability")

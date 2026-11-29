@@ -281,6 +281,9 @@ the same contract in its docs/kinetic/bridge.md). All additive:
 - **Saved data stays readable by the previous version:** add fields (optional ones), never rename or remove them in
   the same release. That includes the Live Activity's content (`TimerDisplay`) and the Keychain sign-in copy.
 - Never submit to App Review (builds are TestFlight internal only). Never change this repo's visibility.
+- iPhone only: `TARGETED_DEVICE_FAMILY: "1"` sits on each target in project.yml, because XcodeGen's iOS preset sets
+  "1,2" per target and that wins over the project's own "1" (builds up to 106 said iPad, and App Store Connect asked
+  for 13-inch iPad screenshots, Nov 28). testflight.yml fails a build whose `UIDeviceFamily` isn't just 1.
 - Apple: Team ID `6WK983RXJT`, bundle ids `com.tyleralocke.virt` and `com.tyleralocke.virt.timer`, home screen name
   "Virt". None of these is secret.
 - External TestFlight and Beta App Review for friends are #578 part 3 (#581): Tyler's call, never from a session.

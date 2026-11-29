@@ -104,6 +104,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tyleralocke.virt
+        # iPhone only. XcodeGen's iOS preset sets "1,2" on every target, which wins over the project-level "1", so
+        # builds up to 106 said they ran on iPad and App Store Connect wanted 13-inch iPad screenshots (Nov 28).
+        TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Virt
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
@@ -144,6 +147,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tyleralocke.virt.timer
+        TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Virt timer
         SKIP_INSTALL: YES
