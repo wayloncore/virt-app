@@ -11,7 +11,7 @@ import asc  # noqa: E402
 
 LISTING = json.load(open(asc.LISTING))
 FILES = asc.screenshot_files(LISTING)
-TERRITORIES = ["USA", "CAN", "GBR", "DEU", "FRA", "JPN"]
+TERRITORIES = ["USA", "CAN", "GBR", "DEU", "FRA", "JPN", "CHN"]
 
 
 def empty_record():
@@ -44,7 +44,7 @@ def matching_record():
     r["review"] = {"id": "r1", "notes": LISTING["review"]["notes"], "demoAccountRequired": False, "contact": {}}
     r["price"] = {"free": True, "words": "Free"}
     r["availability"] = {"id": "av1", "availableInNewTerritories": True,
-                         "territories": {t: {"id": f"ta-{t}", "available": True} for t in TERRITORIES}}
+                         "territories": {t: {"id": f"ta-{t}", "available": t != "CHN"} for t in TERRITORIES}}
     r["screenshots"] = {dt: {"setId": f"set-{dt}", "shots": [{"id": f"s{i}", "checksum": f["md5"], "state": "COMPLETE"} for i, f in enumerate(fs)]}
                         for dt, fs in FILES.items()}
     return r
@@ -185,7 +185,7 @@ class Plan(unittest.TestCase):
     def test_every_country(self):
         body = self.by["Availability"]["body"]
         self.assertIs(body["data"]["attributes"]["availableInNewTerritories"], True)
-        self.assertEqual(sorted(i["relationships"]["territory"]["data"]["id"] for i in body["included"]), sorted(TERRITORIES))
+        self.assertEqual(sorted(i["relationships"]["territory"]["data"]["id"] for i in body["included"]), sorted(t for t in TERRITORIES if t != "CHN"))
         self.assertTrue(all(i["attributes"]["available"] for i in body["included"]))
 
     def test_existing_availability_turns_on_only_whats_off(self):
@@ -194,6 +194,21 @@ class Plan(unittest.TestCase):
         steps, _ = asc.plan_listing(LISTING, r, FILES, "free-usa")
         self.assertEqual([s["what"] for s in steps], ["Availability: DEU"])
         self.assertEqual(steps[0]["path"], "/v1/territoryAvailabilities/ta-DEU")
+
+    def test_china_mainland_is_turned_off_and_never_on(self):
+        self.assertEqual(LISTING["availabilityExcept"], ["CHN"])
+        r = matching_record()
+        r["availability"]["territories"]["CHN"]["available"] = True
+        steps, _ = asc.plan_listing(LISTING, r, FILES, "free-usa")
+        self.assertEqual([s["what"] for s in steps], ["Availability: CHN"])
+        self.assertIs(steps[0]["body"]["data"]["attributes"]["available"], False)
+        asc.guard(steps[0]["method"], steps[0]["path"], steps[0]["body"])
+
+    def test_a_new_list_leaves_china_out(self):
+        s = by_what(asc.plan_listing(LISTING, empty_record(), FILES, "free-usa")[0])["Availability"]
+        ids = [x["relationships"]["territory"]["data"]["id"] for x in s["body"]["included"]]
+        self.assertNotIn("CHN", ids)
+        self.assertIn("USA", ids)
 
     def test_screenshots_replace_whats_there(self):
         r = empty_record()

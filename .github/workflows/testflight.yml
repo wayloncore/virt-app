@@ -149,6 +149,10 @@ jobs:
           APP="$RUNNER_TEMP/Virt.xcarchive/Products/Applications/Virt.app"
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" -c "Print :CFBundleDisplayName" -c "Print :NSSupportsLiveActivities" -c "Print :NSCameraUsageDescription" "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" -c "Print :CFBundleVersion" "$APP/PlugIns/VirtTimer.appex/Info.plist"
+          # iPhone only (Nov 28): an iPad family here makes App Store Connect ask for 13-inch iPad screenshots
+          FAMILY=$(/usr/libexec/PlistBuddy -c "Print :UIDeviceFamily" "$APP/Info.plist" | tr -d ' \n')
+          echo "UIDeviceFamily: $FAMILY"
+          [ "$FAMILY" = "Array{1}" ] || { echo "::error::Virt.app says UIDeviceFamily $FAMILY; it must be iPhone only (1)"; exit 1; }
           # the shared keychain group (widgets) in both, signed in
           for b in "$APP" "$APP/PlugIns/VirtTimer.appex"; do
             echo "Entitlements of $(basename "$b"):"; codesign -d --entitlements - --xml "$b" 2>/dev/null | plutil -p - | grep -A3 -E "keychain|application-identifier|applesignin" || true
