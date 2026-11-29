@@ -491,7 +491,7 @@ VERSION_TEXT = ("description", "keywords", "promotionalText", "supportUrl", "mar
 INFO_TEXT = ("name", "subtitle", "privacyPolicyUrl")
 # the age rating questionnaire as the API has it since the 2025 ratings (4+, 9+, 13+, 16+, 18+)
 AGE_BOOLS = ("parentalControls", "ageAssurance", "unrestrictedWebAccess", "userGeneratedContent", "messagingAndChat",
-             "advertising", "healthOrWellnessTopics", "gambling", "lootBox")
+             "advertising", "healthOrWellnessTopics", "gambling", "lootBox", "socialMedia")
 AGE_LEVEL_KEYS = ("profanityOrCrudeHumor", "horrorOrFearThemes", "alcoholTobaccoOrDrugUseOrReferences",
                   "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "sexualContentOrNudity",
                   "sexualContentGraphicAndNudity", "violenceCartoonOrFantasy", "violenceRealistic",
@@ -908,8 +908,16 @@ def put_screenshots(step, now):
         if st.get("state") != "COMPLETE":
             why = "; ".join(f"{e.get('code')}: {e.get('description')}" for e in st.get("errors") or []) or st.get("state") or "no answer"
             failed.append(f"{name}: {why}")
-    write("PATCH", f"/v1/appScreenshotSets/{set_id}/relationships/appScreenshots",
-          {"data": [{"type": "appScreenshots", "id": sid} for sid, _ in ids]})
+    # Order the set by what it holds now: a screenshot Apple turned down is gone from it, and asking for one that isn't
+    # there is refused ("Can't Add/Remove Relationship when reorder Set", Nov 28).
+    there = [x["id"] for x in call("GET", f"/v1/appScreenshotSets/{set_id}/relationships/appScreenshots").get("data") or []]
+    order = [sid for sid, _ in ids if sid in there] + [sid for sid in there if sid not in {i for i, _ in ids}]
+    if order != there:
+        write("PATCH", f"/v1/appScreenshotSets/{set_id}/relationships/appScreenshots",
+              {"data": [{"type": "appScreenshots", "id": sid} for sid in order]})
+    gone = [name for sid, name in ids if sid not in there]
+    if gone:
+        failed.append("not in the set after uploading: " + ", ".join(gone))
     if failed:
         raise ValueError("Apple didn't take " + " | ".join(failed))
 

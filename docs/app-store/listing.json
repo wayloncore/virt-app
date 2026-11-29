@@ -2,7 +2,7 @@
   "about": "Virt's App Store listing as scripts/asc.py listing sets it (dry run by default; --apply sets it, and never submits). The words come from the website's docs/virt/app-store/listing.md (wayloncore/tyleralocke); change both together. null means: leave what App Store Connect has. todo: what's still Tyler's to decide.",
   "locale": "en-US",
   "version": "1.0",
-  "name": "Virt",
+  "name": null,
   "subtitle": "Workout plan and gym log",
   "privacyPolicyUrl": "https://virtstrength.com/privacy",
   "primaryCategory": "HEALTH_AND_FITNESS",
@@ -11,7 +11,7 @@
   "copyright": "2026 Tyler Locke",
   "releaseType": "MANUAL",
   "description": "Virt is a workout tracker for iPhone. Your plan, one clear screen per set, and a rest timer that follows you to the Lock Screen.\n\nStart with five quick questions: what you want, where you're starting, how much time you have, where you train and anything to go easy on. Virt builds your week from the answers. Or pick one of 19 ready-made plans, or build your own from an empty week.\n\nIN THE GYM\n• Today shows today's workout and one Start button.\n• Every set shows what to aim for, with what you did last time right under it.\n• Targets go up after you hit them two weeks in a row and ease off after two misses. You can always type something different.\n• One lighter warm-up set before the first lift for each muscle. Turn it off if you don't want it.\n• The rest timer starts when you log a set, and shows what's up next while you rest.\n• Pairs and circuits run on one card, round by round.\n• Holds and timed work get a ring timer.\n• Mark a set as a drop set or to failure.\n• Swap an exercise when a machine's taken, skip one, or add one as you go.\n• Your first two weeks find your starting weights for you.\n• Log your own workout from scratch, and save the ones you like to start again.\n\nON YOUR IPHONE\n• The rest timer on the Lock Screen and in the Dynamic Island, with −15, pause, +15 and skip, and a Log set button between sets.\n• A sound at the end of every rest, even with your phone locked, mixed with your music.\n• Widgets for today's workout and your week, and a Log set control for Control Center.\n• Siri and Shortcuts: \"Start my workout\" and \"Start a rest timer.\"\n• A reminder on training days if you want one.\n• No signal? Your workout keeps going and saves when you're back online.\n\nEXERCISES\n• More than 800 exercises. Search by name, or browse by muscle or equipment.\n• Pictures, how-to steps and a muscle map showing what they work.\n• Show only what your gym has.\n• Make your own when one isn't there.\n\nPROGRESS\n• Records, each lift over time, sets per muscle each week, and a calendar of every workout.\n• Body weight and measurements if you want to track them, with the number hidden if you'd rather not see it.\n• Water, if you want to count it.\n• A picture to share after every workout.\n\nYOURS STAYS YOURS\n• No ads. No tracking. No analytics.\n• No AI reads or writes your workouts.\n• Delete your account and everything in it from the app.\n\nFour looks, and pounds or kilograms.\n\nTry a workout first with no account. Signing in is Sign in with Apple. For ages 13 and up.\n\nQuestions or ideas: support@virtstrength.com, or Report a problem in the app.",
-  "keywords": "lifting,weightlifting,strength,fitness,training,tracker,exercise,routine,timer,reps,superset,circuit",
+  "keywords": "lifting,weightlifting,strength,fitness,tracker,exercise,routine,timer,sets,reps,superset,circuit",
   "promotionalText": "Free. No ads, no tracking, no AI reading your workouts. Answer five questions for a plan, log every set, and hear each rest end even with your phone locked.",
   "supportUrl": "https://virtstrength.com/support",
   "marketingUrl": "https://virtstrength.com",
@@ -42,6 +42,7 @@
     "gamblingSimulated": "NONE",
     "contests": "NONE",
     "lootBox": false,
+    "socialMedia": false,
     "ageRatingOverrideV2": "THIRTEEN_PLUS"
   },
   "price": "FREE",
@@ -51,7 +52,7 @@
     "APP_IPHONE_61": "docs/app-store/screenshots/6.3"
   },
   "todo": [
-    "Name: \"Virt\" (Tyler, Nov 28). If App Store Connect says another app already uses it, the App information step fails alone and the record keeps \"Virt Training\": set \"name\" back to null and run the listing again.",
+    "Name: \"Virt\" is taken on the App Store (App Store Connect, Nov 28: \"The app name you entered is already being used\"), so the record keeps \"Virt Training\".",
     "Review notes: once Virt's own Sign in with Apple key is in and a delete really revokes the token (listing.md, blocker 2), put back \"so the server can revoke the token\" after \"asks for Sign in with Apple once more\"."
   ]
 }
