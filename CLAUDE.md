@@ -47,6 +47,12 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   Connect app there), then the signed build uploaded to TestFlight and the internal testing group. Its build number is
   the run number. `scripts/asc.py` talks to App Store Connect with the key in secrets (ASC_ISSUER_ID, ASC_KEY_ID,
   ASC_KEY_P8, the same key as time2play-app, so the two apps share one distribution certificate).
+- `docs/app-store/`: the App Store listing as `scripts/asc.py listing` sets it: `listing.json` (the words, from the
+  website's docs/virt/app-store/listing.md; change both) and `screenshots/6.9` and `6.3` (captioned; `-plain` the same
+  screens without captions), made by the website's `scripts/app-store-shots.mjs`. `.github/workflows/listing.yml`: the
+  offline tests (`scripts/test_asc_listing.py`) on push; a dry run by hand or with `[listing]` in a pushed commit's
+  message; `apply: true` (by hand only) sets it. It never submits, and never touches App Privacy, the EU trader
+  setting, the seller name or App Review's contact.
 - App icon: `App/Assets.xcassets/AppIcon.appiconset` (the gold nested V on black, 1024 × 1024, no alpha). Colors (v3, #746): graphite `#15171B`, the one action red
   `#FF4B3A` and done-green `#59CF8B`, matching the website's v3 tokens; gold `#DFC297` (sampled from the icon) is the mark
   and records only. The launch screen, the intro and the app switcher's cover stay pure black with the gold V.

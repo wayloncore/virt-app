@@ -1,0 +1,71 @@
+# Virt's App Store listing (scripts/asc.py listing): the words in docs/app-store/listing.json and the screenshots in
+# docs/app-store/screenshots/. Start it by hand (Actions -> App Store listing -> Run workflow, or the REST dispatch).
+#
+# apply false (the default): a dry run. It reads App Store Connect and prints what it would change; nothing is sent.
+# apply true: it sets the listing on the 1.0 version in Prepare for Submission. It never submits anything for review,
+# never touches App Privacy, the EU trader setting, the seller or legal name, or App Review's contact details.
+#
+# On a push that changes the listing or the script, only the offline tests run (no key, no App Store Connect), unless
+# the commit's message has [listing]: then the dry run too (handy on a branch, before this file is on main). A push
+# never applies.
+# The App Store Connect key is written to a temp file for the one step that needs it and deleted at the end.
+name: App Store listing
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "true: set the listing in App Store Connect (never submits). Anything else: a dry run that only reads"
+        required: false
+        default: "false"
+  push:
+    paths: ["scripts/asc.py", "scripts/test_asc_listing.py", "docs/app-store/**", ".github/workflows/listing.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: listing
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: The listing's offline tests (limits, screenshots, the planned writes, the guard)
+        run: python3 -I -m unittest discover -s scripts -p 'test_*.py' -v
+
+  listing:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[listing]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Secrets present (names only, never values)
+        env:
+          A: ${{ secrets.ASC_ISSUER_ID }}
+          B: ${{ secrets.ASC_KEY_ID }}
+          C: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=0
+          [ -n "$A" ] && echo "ASC_ISSUER_ID: set" || { echo "ASC_ISSUER_ID: missing"; missing=1; }
+          [ -n "$B" ] && echo "ASC_KEY_ID: set" || { echo "ASC_KEY_ID: missing"; missing=1; }
+          [ -n "$C" ] && echo "ASC_KEY_P8: set" || { echo "ASC_KEY_P8: missing"; missing=1; }
+          [ $missing = 0 ] || { echo "::error::Add the missing secrets under Settings -> Secrets and variables -> Actions"; exit 1; }
+      - name: ${{ github.event.inputs.apply == 'true' && 'Set the listing' || 'Dry run (reads only)' }}
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.apply || 'false' }}
+        run: |
+          umask 077; mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/key.p8"
+          export ASC_KEY_PATH="$RUNNER_TEMP/asc/key.p8"
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install cryptography==44.0.2 pyjwt==2.10.1
+          if [ "$APPLY" = "true" ]; then
+            "$RUNNER_TEMP/venv/bin/python" -I scripts/asc.py listing --apply || rc=$?
+          else
+            "$RUNNER_TEMP/venv/bin/python" -I scripts/asc.py listing || rc=$?
+          fi
+          rm -rf "$RUNNER_TEMP/asc"
+          exit ${rc:-0}

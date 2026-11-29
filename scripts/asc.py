@@ -14,6 +14,10 @@ never prints a key.
   asc.py external            (#581, Tyler's go on 2026-11-22) the friends' external TestFlight: test information,
                              the "Friends" group with a public link, the newest processed build in it, and that build
                              sent to Beta App Review (TestFlight's review, not the App Store's)
+  asc.py listing [--apply]   Virt's App Store listing from docs/app-store/listing.json and the screenshots beside it:
+                             a dry run that reads App Store Connect and prints what it would change; --apply sets it.
+                             Never submits, never touches App Privacy, the EU trader setting, the seller or legal name,
+                             or App Review's contact (name, phone, email)
 
 Reads ASC_KEY_PATH (the .p8 file), ASC_KEY_ID and ASC_ISSUER_ID from the environment.
 
@@ -23,9 +27,10 @@ issued for it, and Apple's limit on distribution certificates is never reached. 
 new certificate, once. Virt uses the same App Store Connect key and the same seed as time2play-app, so both apps
 share one distribution certificate.
 
-It never submits anything for App Store review. `external` sends a build to Beta App Review only (#581).
+It never submits anything for App Store review. `external` sends a build to Beta App Review only (#581). `listing`
+fills in the App Store page and stops there: Add for Review and Submit for Review are Tyler's.
 """
-import base64, hashlib, hmac, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 API = "https://api.appstoreconnect.apple.com"
 BUNDLE_ID = "com.tyleralocke.virt"
@@ -463,6 +468,545 @@ def external():
         f.write(msg + "\n")
 
 
+# ---------- the App Store listing ----------
+#
+# `listing` reads docs/app-store/listing.json (the words from the website's docs/virt/app-store/listing.md) and the
+# screenshot folders it names, reads what App Store Connect has now, and works out the writes that would make them
+# match. Without --apply it only prints them. Every write goes through `guard`: only the endpoints and attributes in
+# WRITES, never an App Review contact field, never a submission, App Privacy, the EU trader setting or the seller.
+# The planning is plain functions of (listing, what's there now), so scripts/test_asc_listing.py tests it offline.
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LISTING = os.path.join(ROOT, "docs", "app-store", "listing.json")
+
+# Apple's limits (App information and Platform version information pages, checked Nov 28, 2026)
+LIMITS = {"name": (2, 30), "subtitle": (0, 30), "promotionalText": (0, 170), "description": (10, 4000)}
+KEYWORDS_BYTES = 100
+NOTES_BYTES = 4000
+# The screenshot slots (Screenshot specifications, checked Nov 28, 2026). APP_IPHONE_67 is the API's largest iPhone
+# slot, "iPhone with Dynamic Island (large display)" (6.9"); APP_IPHONE_61 is "iPhone with Dynamic Island (medium
+# display)" (6.3"), the one Apple's page lists as required. Each takes these portrait sizes.
+SCREEN_SIZES = {"APP_IPHONE_67": [(1320, 2868), (1290, 2796), (1260, 2736)], "APP_IPHONE_61": [(1206, 2622), (1179, 2556)]}
+VERSION_TEXT = ("description", "keywords", "promotionalText", "supportUrl", "marketingUrl")
+INFO_TEXT = ("name", "subtitle", "privacyPolicyUrl")
+# the age rating questionnaire as the API has it since the 2025 ratings (4+, 9+, 13+, 16+, 18+)
+AGE_BOOLS = ("parentalControls", "ageAssurance", "unrestrictedWebAccess", "userGeneratedContent", "messagingAndChat",
+             "advertising", "healthOrWellnessTopics", "gambling", "lootBox")
+AGE_LEVEL_KEYS = ("profanityOrCrudeHumor", "horrorOrFearThemes", "alcoholTobaccoOrDrugUseOrReferences",
+                  "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "sexualContentOrNudity",
+                  "sexualContentGraphicAndNudity", "violenceCartoonOrFantasy", "violenceRealistic",
+                  "violenceRealisticProlongedGraphicOrSadistic", "gunsOrOtherWeapons", "gamblingSimulated", "contests")
+AGE_LEVELS = ("NONE", "INFREQUENT_OR_MILD", "FREQUENT_OR_INTENSE", "INFREQUENT", "FREQUENT")
+AGE_OVERRIDES = ("NONE", "NINE_PLUS", "THIRTEEN_PLUS", "SIXTEEN_PLUS", "EIGHTEEN_PLUS", "UNRATED")
+AGE_KEYS = AGE_BOOLS + AGE_LEVEL_KEYS + ("ageRatingOverrideV2",)
+CONTENT_RIGHTS = ("USES_THIRD_PARTY_CONTENT", "DOES_NOT_USE_THIRD_PARTY_CONTENT")
+RELEASE_TYPES = ("MANUAL", "AFTER_APPROVAL")
+EDITABLE = ("PREPARE_FOR_SUBMISSION",)
+
+# The only writes `listing` makes: method, path, and the attribute names its body may carry
+WRITES = [
+    ("PATCH", r"/v1/apps/[^/]+", {"contentRightsDeclaration"}),
+    ("PATCH", r"/v1/appInfos/[^/]+", set()),  # relationships only: the categories
+    ("PATCH", r"/v1/appInfoLocalizations/[^/]+", set(INFO_TEXT)),
+    ("PATCH", r"/v1/ageRatingDeclarations/[^/]+", set(AGE_KEYS)),
+    ("PATCH", r"/v1/appStoreVersions/[^/]+", {"copyright", "releaseType"}),
+    ("PATCH", r"/v1/appStoreVersionLocalizations/[^/]+", set(VERSION_TEXT)),
+    ("POST", r"/v1/appStoreVersionLocalizations", set(VERSION_TEXT) | {"locale"}),
+    ("PATCH", r"/v1/appStoreReviewDetails/[^/]+", {"notes", "demoAccountRequired"}),
+    ("POST", r"/v1/appStoreReviewDetails", {"notes", "demoAccountRequired"}),
+    ("POST", r"/v1/appPriceSchedules", set()),
+    ("POST", r"/v2/appAvailabilities", {"availableInNewTerritories"}),
+    ("PATCH", r"/v1/territoryAvailabilities/[^/]+", {"available"}),
+    ("POST", r"/v1/appScreenshotSets", {"screenshotDisplayType"}),
+    ("POST", r"/v1/appScreenshots", {"fileName", "fileSize"}),
+    ("PATCH", r"/v1/appScreenshots/[^/]+", {"uploaded", "sourceFileChecksum"}),
+    ("DELETE", r"/v1/appScreenshots/[^/]+", set()),
+    ("PATCH", r"/v1/appScreenshotSets/[^/]+/relationships/appScreenshots", set()),
+]
+INCLUDED_OK = {"startDate", "endDate", "available", "releaseDate", "preOrderEnabled"}
+# never sent, anywhere in a body: App Review's contact and a demo account are Tyler's
+NEVER = {"contactFirstName", "contactLastName", "contactPhone", "contactEmail", "demoAccountName", "demoAccountPassword"}
+
+
+def _keys(x):
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield k
+            yield from _keys(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _keys(v)
+
+
+def guard(method, path, body=None):
+    """Refuses any write `listing` isn't meant to make (raises ValueError). Reads are always fine."""
+    if method == "GET":
+        return
+    p = (urllib.parse.urlparse(path).path if path.startswith("http") else path).split("?")[0]
+    for m, pattern, allowed in WRITES:
+        if m != method or not re.fullmatch(pattern, p):
+            continue
+        data = (body or {}).get("data")
+        attrs = set((data or {}).get("attributes", {})) if isinstance(data, dict) else set()
+        if attrs - allowed:
+            raise ValueError(f"listing never sends {sorted(attrs - allowed)} to {method} {p}")
+        for inc in (body or {}).get("included", []):
+            extra = set(inc.get("attributes", {})) - INCLUDED_OK
+            if extra:
+                raise ValueError(f"listing never sends {sorted(extra)} in what {method} {p} includes")
+        bad = NEVER & set(_keys(body or {}))
+        if bad:
+            raise ValueError(f"listing never sends {sorted(bad)}")
+        return
+    raise ValueError(f"listing never makes {method} {p}")
+
+
+def write(method, path, body=None):
+    guard(method, path, body)
+    return call(method, path, body)
+
+
+def png_info(path):
+    """(width, height, has_alpha) from a PNG's header, without any image library."""
+    with open(path, "rb") as f:
+        head = f.read(33)
+    if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return None
+    w, h = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    return w, h, head[25] not in (0, 2)  # 0 grey and 2 RGB have no alpha; 4 and 6 do, 3 (palette) may
+
+
+def screenshot_files(listing, root=ROOT):
+    """{display type: [{path, name, size, md5}]} in upload order (1.png, 2.png, …)."""
+    out = {}
+    for dt, folder in (listing.get("screenshots") or {}).items():
+        d = os.path.join(root, folder)
+        names = sorted((n for n in os.listdir(d) if n.lower().endswith(".png")), key=lambda n: (len(n), n)) if os.path.isdir(d) else []
+        files = []
+        for n in names:
+            p = os.path.join(d, n)
+            raw = open(p, "rb").read()
+            label = folder.rstrip("/").split("/")[-1]
+            files.append({"path": p, "name": f"virt-{label}-{n}", "size": len(raw), "md5": hashlib.md5(raw).hexdigest()})
+        out[dt] = files
+    return out
+
+
+def check_listing(listing, files):
+    """What's wrong with the listing or the screenshots before anything is sent; [] when it's ready."""
+    bad = []
+    for k, (lo, hi) in LIMITS.items():
+        v = listing.get(k)
+        if v is None and k == "name":
+            continue
+        if not isinstance(v, str) or not lo <= len(v) <= hi:
+            bad.append(f"{k}: {len(v) if isinstance(v, str) else v!r} characters, Apple takes {lo} to {hi}")
+    kw = listing.get("keywords") or ""
+    if len(kw.encode()) > KEYWORDS_BYTES:
+        bad.append(f"keywords: {len(kw.encode())} bytes, Apple takes {KEYWORDS_BYTES}")
+    if any(len(w.strip()) <= 2 for w in kw.split(",")):
+        bad.append("keywords: each one needs more than two characters")
+    notes = (listing.get("review") or {}).get("notes") or ""
+    if len(notes.encode()) > NOTES_BYTES:
+        bad.append(f"review notes: {len(notes.encode())} bytes, Apple takes {NOTES_BYTES}")
+    for k in ("supportUrl", "marketingUrl", "privacyPolicyUrl"):
+        if not str(listing.get(k) or "").startswith("https://"):
+            bad.append(f"{k}: needs an https address")
+    if listing.get("contentRightsDeclaration") not in CONTENT_RIGHTS:
+        bad.append("contentRightsDeclaration: one of " + ", ".join(CONTENT_RIGHTS))
+    if listing.get("releaseType") not in RELEASE_TYPES:
+        bad.append("releaseType: one of " + ", ".join(RELEASE_TYPES))
+    age = listing.get("ageRating") or {}
+    for k in AGE_KEYS:
+        v = age.get(k)
+        ok = isinstance(v, bool) if k in AGE_BOOLS else v in (AGE_OVERRIDES if k == "ageRatingOverrideV2" else AGE_LEVELS)
+        if not ok:
+            bad.append(f"ageRating.{k}: {v!r}")
+    for k in set(age) - set(AGE_KEYS):
+        bad.append(f"ageRating.{k}: not a question the API has")
+    if listing.get("price") != "FREE" or listing.get("availability") != "ALL_TERRITORIES":
+        bad.append("price and availability: only FREE in ALL_TERRITORIES is supported")
+    for dt, fs in files.items():
+        if dt not in SCREEN_SIZES:
+            bad.append(f"screenshots: {dt} isn't a slot this knows")
+            continue
+        if not 1 <= len(fs) <= 10:
+            bad.append(f"screenshots {dt}: {len(fs)} files, Apple takes 1 to 10")
+        for f in fs:
+            info = png_info(f["path"])
+            if not info or (info[0], info[1]) not in SCREEN_SIZES[dt] or info[2]:
+                bad.append(f"screenshots {dt}: {os.path.basename(f['path'])} is {info}, wants one of {SCREEN_SIZES[dt]} with no alpha")
+    return bad
+
+
+def _step(what, method, path, body, fields):
+    return {"what": what, "method": method, "path": path, "body": body, "fields": fields}
+
+
+def _diff(want, have, keys):
+    """[(key, now, wanted)] for each key whose wanted value isn't None and differs from what's there."""
+    return [(k, have.get(k), want[k]) for k in keys if want.get(k) is not None and want[k] != have.get(k)]
+
+
+def plan_listing(listing, now, files, free_point=None):
+    """The writes that make App Store Connect match the listing: (steps, notes). `now` is what snapshot() read;
+    `notes` are what this can't do from here. Plain function: no network."""
+    steps, notes = [], []
+    app_id = now["app"]["id"]
+
+    d = _diff(listing, now["app"], ["contentRightsDeclaration"])
+    if d:
+        steps.append(_step("Content rights", "PATCH", f"/v1/apps/{app_id}",
+                           {"data": {"type": "apps", "id": app_id, "attributes": {k: w for k, _, w in d}}}, d))
+
+    info = now.get("info")
+    if not info:
+        notes.append("No app information to edit (App Store Connect -> App Information)")
+    else:
+        rel, d = {}, []
+        for k in ("primaryCategory", "secondaryCategory"):
+            if listing.get(k) != info.get(k) and (listing.get(k) or info.get(k)):
+                rel[k] = {"data": {"type": "appCategories", "id": listing[k]} if listing.get(k) else None}
+                d.append((k, info.get(k), listing.get(k)))
+        if rel:
+            steps.append(_step("Category", "PATCH", f"/v1/appInfos/{info['id']}",
+                               {"data": {"type": "appInfos", "id": info["id"], "relationships": rel}}, d))
+        loc = now.get("infoLoc")
+        if not loc:
+            notes.append(f"No {listing['locale']} app information (name, subtitle, privacy policy) to edit")
+        else:
+            d = _diff(listing, loc, INFO_TEXT)
+            if d:
+                steps.append(_step("App information", "PATCH", f"/v1/appInfoLocalizations/{loc['id']}",
+                                   {"data": {"type": "appInfoLocalizations", "id": loc["id"], "attributes": {k: w for k, _, w in d}}}, d))
+        age = now.get("age")
+        if not age:
+            notes.append("No age rating declaration to edit (App Store Connect -> App Information -> Age Rating)")
+        else:
+            d = _diff(listing["ageRating"], age, AGE_KEYS)
+            if d:
+                steps.append(_step("Age rating", "PATCH", f"/v1/ageRatingDeclarations/{age['id']}",
+                                   {"data": {"type": "ageRatingDeclarations", "id": age["id"], "attributes": {k: w for k, _, w in d}}}, d))
+
+    v = now["version"]
+    d = _diff(listing, v, ["copyright", "releaseType"])
+    if d:
+        steps.append(_step(f"Version {listing['version']}", "PATCH", f"/v1/appStoreVersions/{v['id']}",
+                           {"data": {"type": "appStoreVersions", "id": v["id"], "attributes": {k: w for k, _, w in d}}}, d))
+    vloc = now.get("versionLoc")
+    if vloc:
+        d = _diff(listing, vloc, VERSION_TEXT)
+        if d:
+            steps.append(_step(f"Version {listing['version']} text", "PATCH", f"/v1/appStoreVersionLocalizations/{vloc['id']}",
+                               {"data": {"type": "appStoreVersionLocalizations", "id": vloc["id"], "attributes": {k: w for k, _, w in d}}}, d))
+    else:
+        d = _diff(listing, {}, VERSION_TEXT)
+        steps.append(_step(f"Version {listing['version']} text ({listing['locale']}, new)", "POST", "/v1/appStoreVersionLocalizations",
+                           {"data": {"type": "appStoreVersionLocalizations", "attributes": dict({k: w for k, _, w in d}, locale=listing["locale"]),
+                                     "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": v["id"]}}}}}, d))
+
+    review = listing.get("review") or {}
+    have = now.get("review") or {}
+    d = [(k, have.get(k), review[k]) for k in ("notes", "demoAccountRequired") if k in review and review[k] != have.get(k)]
+    if d:
+        attrs = {k: w for k, _, w in d}
+        if have.get("id"):
+            steps.append(_step("App Review notes", "PATCH", f"/v1/appStoreReviewDetails/{have['id']}",
+                               {"data": {"type": "appStoreReviewDetails", "id": have["id"], "attributes": attrs}}, d))
+        else:
+            steps.append(_step("App Review notes (new)", "POST", "/v1/appStoreReviewDetails",
+                               {"data": {"type": "appStoreReviewDetails", "attributes": attrs,
+                                         "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": v["id"]}}}}}, d))
+
+    price = now.get("price") or {}
+    if not price.get("free"):
+        if not free_point:
+            notes.append("Price: couldn't find the free price point for the United States")
+        else:
+            steps.append(_step("Price", "POST", "/v1/appPriceSchedules", {
+                "data": {"type": "appPriceSchedules", "relationships": {
+                    "app": {"data": {"type": "apps", "id": app_id}},
+                    "baseTerritory": {"data": {"type": "territories", "id": "USA"}},
+                    "manualPrices": {"data": [{"type": "appPrices", "id": "${free}"}]}}},
+                "included": [{"type": "appPrices", "id": "${free}", "attributes": {"startDate": None},
+                              "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": free_point}}}}]},
+                [("price", price.get("words") or "not set", "Free (United States base, every country)")]))
+
+    av = now.get("availability")
+    every = now.get("territories") or []
+    if av is None:
+        steps.append(_step("Availability", "POST", "/v2/appAvailabilities", {
+            "data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": True}, "relationships": {
+                "app": {"data": {"type": "apps", "id": app_id}},
+                "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": f"${{{t}}}"} for t in every]}}},
+            "included": [{"type": "territoryAvailabilities", "id": f"${{{t}}}", "attributes": {"available": True, "releaseDate": None, "preOrderEnabled": False},
+                          "relationships": {"territory": {"data": {"type": "territories", "id": t}}}} for t in every]},
+            [("countries", "not set", f"all {len(every)}, and new ones as Apple adds them")]))
+    else:
+        for t in sorted(av["territories"]):
+            ta = av["territories"][t]
+            if not ta.get("available"):
+                steps.append(_step(f"Availability: {t}", "PATCH", f"/v1/territoryAvailabilities/{ta['id']}",
+                                   {"data": {"type": "territoryAvailabilities", "id": ta["id"], "attributes": {"available": True}}},
+                                   [(t, "off", "on")]))
+        missing = sorted(set(every) - set(av["territories"]))
+        if missing:
+            notes.append(f"Availability: {len(missing)} countries aren't on Virt's list ({', '.join(missing[:8])}…); add them in Pricing and Availability")
+        if av.get("availableInNewTerritories") is False:
+            notes.append("Availability: \"new countries or regions\" is off; the API can't change it on an existing list (Pricing and Availability)")
+
+    shots = now.get("screenshots") or {}
+    for dt, fs in files.items():
+        cur = shots.get(dt) or {}
+        have_sums = [s.get("checksum") for s in cur.get("shots", [])]
+        done = all(s.get("state") == "COMPLETE" for s in cur.get("shots", []))
+        if have_sums == [f["md5"] for f in fs] and done:
+            continue
+        steps.append({"what": f"Screenshots {dt}", "kind": "screenshots", "displayType": dt, "setId": cur.get("setId"),
+                      "delete": [s["id"] for s in cur.get("shots", [])], "files": fs,
+                      "fields": [(dt, f"{len(cur.get('shots', []))} there", f"{len(fs)} new, in order")]})
+    return steps, notes
+
+
+def all_pages(path):
+    out, url = [], path
+    while url:
+        r = call("GET", url)
+        out += r.get("data") or []
+        url = (r.get("links") or {}).get("next")
+    return out
+
+
+def rel_id(path):
+    r = call("GET", path, ok_missing=True)
+    return ((r or {}).get("data") or {}).get("id")
+
+
+def snapshot(listing):
+    """What App Store Connect has now, read only. Never reads (or prints) App Review's contact details: only whether
+    they're filled in."""
+    app = the_app()
+    aid = app["id"]
+    a = app["attributes"]
+    now = {"app": {"id": aid, "name": a.get("name"), "contentRightsDeclaration": a.get("contentRightsDeclaration")}}
+    versions = all_pages(f"/v1/apps/{aid}/appStoreVersions" + q({"filter[platform]": "IOS", "limit": 50}))
+    v = next((x for x in versions if x["attributes"].get("versionString") == listing["version"]), None)
+    if not v:
+        die(f"No version {listing['version']} for iOS in App Store Connect")
+    va = v["attributes"]
+    now["version"] = {"id": v["id"], "state": va.get("appVersionState") or va.get("appStoreState"),
+                      "copyright": va.get("copyright"), "releaseType": va.get("releaseType")}
+    build = call("GET", f"/v1/appStoreVersions/{v['id']}/build", ok_missing=True)
+    now["build"] = (((build or {}).get("data") or {}).get("attributes") or {}).get("version")
+    loc = next((l for l in all_pages(f"/v1/appStoreVersions/{v['id']}/appStoreVersionLocalizations")
+                if l["attributes"].get("locale") == listing["locale"]), None)
+    now["versionLoc"] = dict({"id": loc["id"]}, **{k: loc["attributes"].get(k) for k in VERSION_TEXT}) if loc else None
+
+    infos = call("GET", f"/v1/apps/{aid}/appInfos")["data"]
+    live = ("READY_FOR_SALE", "READY_FOR_DISTRIBUTION")
+    info = next((i for i in infos if (i["attributes"].get("state") or i["attributes"].get("appStoreState")) not in live), None)
+    if info:
+        ia = info["attributes"]
+        now["info"] = {"id": info["id"], "state": ia.get("state") or ia.get("appStoreState"), "rating": ia.get("appStoreAgeRating"),
+                       "primaryCategory": rel_id(f"/v1/appInfos/{info['id']}/relationships/primaryCategory"),
+                       "secondaryCategory": rel_id(f"/v1/appInfos/{info['id']}/relationships/secondaryCategory")}
+        il = next((l for l in all_pages(f"/v1/appInfos/{info['id']}/appInfoLocalizations")
+                   if l["attributes"].get("locale") == listing["locale"]), None)
+        now["infoLoc"] = dict({"id": il["id"]}, **{k: il["attributes"].get(k) for k in INFO_TEXT}) if il else None
+        age = one(f"/v1/appInfos/{info['id']}/ageRatingDeclaration")
+        now["age"] = dict({"id": age["id"]}, **{k: age["attributes"].get(k) for k in AGE_KEYS}) if age else None
+
+    r = one(f"/v1/appStoreVersions/{v['id']}/appStoreReviewDetail")
+    if r:
+        ra = r["attributes"]
+        now["review"] = {"id": r["id"], "notes": ra.get("notes"), "demoAccountRequired": ra.get("demoAccountRequired"),
+                         "contact": {k: bool(ra.get(k)) for k in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail")}}
+    else:
+        now["review"] = None
+
+    sched = one(f"/v1/apps/{aid}/appPriceSchedule")
+    now["price"] = {"free": False, "words": "not set"}
+    if sched:
+        r = call("GET", f"/v1/appPriceSchedules/{sched['id']}/manualPrices" + q({"include": "appPricePoint", "limit": 50}), ok_missing=True) or {}
+        points = {p["id"]: p["attributes"].get("customerPrice") for p in r.get("included") or [] if p.get("type") == "appPricePoints"}
+        prices = [points.get(((p.get("relationships") or {}).get("appPricePoint") or {}).get("data", {}).get("id")) for p in r.get("data") or []]
+        free = bool(prices) and all(p is not None and float(p) == 0 for p in prices)
+        now["price"] = {"free": free, "words": "Free" if free else (", ".join(str(p) for p in prices) or "a schedule with no price")}
+
+    now["territories"] = [t["id"] for t in all_pages("/v1/territories" + q({"limit": 200}))]
+    av = one(f"/v1/apps/{aid}/appAvailabilityV2")
+    if av:
+        tas = all_pages(f"/v2/appAvailabilities/{av['id']}/territoryAvailabilities" + q({"include": "territory", "limit": 200}))
+        now["availability"] = {"id": av["id"], "availableInNewTerritories": av["attributes"].get("availableInNewTerritories"),
+                               "territories": {t["relationships"]["territory"]["data"]["id"]: {"id": t["id"], "available": t["attributes"].get("available")} for t in tas}}
+    else:
+        now["availability"] = None
+
+    now["screenshots"] = {}
+    if loc:
+        for st in all_pages(f"/v1/appStoreVersionLocalizations/{loc['id']}/appScreenshotSets"):
+            shots = all_pages(f"/v1/appScreenshotSets/{st['id']}/appScreenshots")
+            now["screenshots"][st["attributes"]["screenshotDisplayType"]] = {"setId": st["id"], "shots": [
+                {"id": s["id"], "fileName": s["attributes"].get("fileName"), "checksum": s["attributes"].get("sourceFileChecksum"),
+                 "state": (s["attributes"].get("assetDeliveryState") or {}).get("state")} for s in shots]}
+    return now
+
+
+def free_point_for(app_id, territory="USA"):
+    url = f"/v1/apps/{app_id}/appPricePoints" + q({"filter[territory]": territory, "limit": 200})
+    for _ in range(5):
+        r = call("GET", url)
+        for p in r.get("data") or []:
+            price = p["attributes"].get("customerPrice")
+            if price is not None and float(price) == 0:
+                return p["id"]
+        url = (r.get("links") or {}).get("next")
+        if not url:
+            break
+    return None
+
+
+def upload_part(op, data):
+    host = urllib.parse.urlparse(op["url"]).hostname or ""
+    if not host.endswith(".apple.com"):
+        raise ValueError(f"an upload address that isn't Apple's: {host}")
+    part = data[op["offset"]: op["offset"] + op["length"]]
+    headers = {h["name"]: h["value"] for h in op.get("requestHeaders") or []}
+    req = urllib.request.Request(op["url"], data=part, method=op.get("method") or "PUT", headers=headers)
+    with urllib.request.urlopen(req, timeout=120) as r:
+        r.read()
+
+
+def put_screenshots(step, now):
+    """Replaces one slot's screenshots: the old ones out, the new ones up in order, each checked by Apple."""
+    set_id = step["setId"]
+    if not set_id:
+        set_id = write("POST", "/v1/appScreenshotSets", {"data": {"type": "appScreenshotSets",
+            "attributes": {"screenshotDisplayType": step["displayType"]},
+            "relationships": {"appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": now["versionLoc"]["id"]}}}}})["data"]["id"]
+    for old in step["delete"]:
+        write("DELETE", f"/v1/appScreenshots/{old}")
+    ids = []
+    for f in step["files"]:
+        made = write("POST", "/v1/appScreenshots", {"data": {"type": "appScreenshots",
+            "attributes": {"fileName": f["name"], "fileSize": f["size"]},
+            "relationships": {"appScreenshotSet": {"data": {"type": "appScreenshotSets", "id": set_id}}}}})["data"]
+        raw = open(f["path"], "rb").read()
+        for op in made["attributes"].get("uploadOperations") or []:
+            upload_part(op, raw)
+        write("PATCH", f"/v1/appScreenshots/{made['id']}", {"data": {"type": "appScreenshots", "id": made["id"],
+            "attributes": {"uploaded": True, "sourceFileChecksum": f["md5"]}}})
+        ids.append((made["id"], f["name"]))
+    failed = []
+    end = time.time() + 300
+    for sid, name in ids:
+        while True:
+            st = call("GET", f"/v1/appScreenshots/{sid}")["data"]["attributes"].get("assetDeliveryState") or {}
+            if st.get("state") in ("COMPLETE", "FAILED") or time.time() > end:
+                break
+            time.sleep(5)
+        if st.get("state") != "COMPLETE":
+            why = "; ".join(f"{e.get('code')}: {e.get('description')}" for e in st.get("errors") or []) or st.get("state") or "no answer"
+            failed.append(f"{name}: {why}")
+    write("PATCH", f"/v1/appScreenshotSets/{set_id}/relationships/appScreenshots",
+          {"data": [{"type": "appScreenshots", "id": sid} for sid, _ in ids]})
+    if failed:
+        raise ValueError("Apple didn't take " + " | ".join(failed))
+
+
+def show(v):
+    if v is None or v == "":
+        return "(empty)"
+    if isinstance(v, str) and (len(v) > 70 or "\n" in v):
+        first = v.split("\n")[0][:60]
+        return f'{len(v)} characters, "{first}…"'
+    return json.dumps(v, ensure_ascii=False)
+
+
+def url_status(url):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "virt-listing-check"}), timeout=20) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception as e:  # no answer at all
+        return type(e).__name__
+
+
+def listing_cmd(apply=False):
+    listing = json.load(open(LISTING))
+    files = screenshot_files(listing)
+    out = []
+
+    def say(line=""):
+        print(line)
+        out.append(line)
+    problems = check_listing(listing, files)
+    for p in problems:
+        say(f"::error::Listing: {p}")
+    if problems and apply:
+        die("The listing has problems (above); nothing was sent")
+
+    now = snapshot(listing)
+    v = now["version"]
+    say(f"{now['app']['name']} ({now['app']['id']}), version {listing['version']}: {v['state']}")
+    say(f"Build attached to {listing['version']}: {now.get('build') or 'none yet'}")
+    if v["state"] not in EDITABLE:
+        say(f"::warning::Version {listing['version']} is {v['state']}: listing only changes a version in Prepare for Submission")
+        if apply:
+            die("Nothing was sent")
+    free_point = None if (now.get("price") or {}).get("free") else free_point_for(now["app"]["id"])
+    steps, notes = plan_listing(listing, now, files, free_point)
+    for s in steps:
+        if not s.get("kind"):
+            guard(s["method"], s["path"], s["body"])  # a step that isn't allowed stops the run, dry or not
+
+    say("")
+    say("What it would change:" if not apply else "Changing:")
+    if not steps:
+        say("  nothing: App Store Connect already matches docs/app-store/listing.json")
+    failed = []
+    for s in steps:
+        say(f"- {s['what']}")
+        for k, before, after in s["fields"]:
+            say(f"    {k}: {show(before)} -> {show(after)}")
+        if apply:
+            try:
+                if s.get("kind") == "screenshots":
+                    put_screenshots(s, now)
+                else:
+                    r = write(s["method"], s["path"], s["body"])
+                    if s["path"] == "/v1/appStoreVersionLocalizations":
+                        now["versionLoc"] = {"id": r["data"]["id"]}
+                say("    done")
+            except (SystemExit, ValueError, urllib.error.URLError) as e:
+                failed.append(f"{s['what']}: {e}")
+                say(f"    ::error::not done: {e}")
+    for n in notes:
+        say(f"- Can't do from here: {n}")
+
+    say("")
+    say("The listing's web addresses:")
+    for k in ("supportUrl", "marketingUrl", "privacyPolicyUrl"):
+        say(f"  {k}: {listing[k]} -> {url_status(listing[k])}")
+    say("")
+    say("Still Tyler's (this never does them):")
+    contact = (now.get("review") or {}).get("contact") or {}
+    say(f"  - App Review contact (name, phone, email): {'filled in' if contact and all(contact.values()) else 'not all filled in'}")
+    say("  - App Privacy answers, the EU trader setting, the seller name")
+    say(f"  - The build for {listing['version']}: {now.get('build') or 'none attached yet'}")
+    for t in listing.get("todo") or []:
+        say(f"  - {t}")
+    say("  - Add for Review, then Submit for Review")
+    if not apply and steps:
+        say("")
+        say(f"{len(steps)} change(s). Nothing was sent: this was a dry run. Run with --apply to set them.")
+    with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a") as f:
+        f.write("```\n" + "\n".join(out) + "\n```\n")
+    if failed:
+        die(f"{len(failed)} change(s) not done: " + " | ".join(failed))
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "ready":
@@ -481,5 +1025,7 @@ if __name__ == "__main__":
         invite()
     elif cmd == "external":
         external()
+    elif cmd == "listing":
+        listing_cmd(apply="--apply" in sys.argv[2:])
     else:
         die(__doc__)
