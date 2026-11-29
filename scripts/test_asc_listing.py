@@ -74,10 +74,14 @@ class ListingWords(unittest.TestCase):
         self.assertEqual(LISTING["ageRating"]["ageRatingOverrideV2"], "THIRTEEN_PLUS")
         self.assertIs(LISTING["ageRating"]["healthOrWellnessTopics"], True)
 
-    def test_the_name_is_virt(self):
-        # Tyler, Nov 28: "Virt" if App Store Connect lets the record have it; "Virt Training" (the record's name) if not.
-        self.assertEqual(LISTING["name"], "Virt")
-        self.assertIn("training", LISTING["keywords"].split(","))
+    def test_the_name_stays_the_records(self):
+        # "Virt" is taken on the App Store (Nov 28), so the record keeps "Virt Training".
+        self.assertIsNone(LISTING["name"])
+
+    def test_social_media_is_answered(self):
+        # App Store Connect refuses an age rating without it (409, Nov 28)
+        self.assertIn("socialMedia", asc.AGE_KEYS)
+        self.assertIs(LISTING["ageRating"]["socialMedia"], False)
 
     def test_no_contact_details_in_the_listing(self):
         self.assertFalse(asc.NEVER & set(asc._keys(LISTING)))
@@ -130,9 +134,9 @@ class Plan(unittest.TestCase):
         self.assertEqual(set(attrs), set(asc.VERSION_TEXT))
         self.assertEqual(attrs["supportUrl"], "https://virtstrength.com/support")
 
-    def test_name_subtitle_and_privacy(self):
+    def test_subtitle_and_privacy_but_not_the_name(self):
         attrs = self.by["App information"]["body"]["data"]["attributes"]
-        self.assertEqual(attrs, {"name": "Virt", "subtitle": LISTING["subtitle"], "privacyPolicyUrl": LISTING["privacyPolicyUrl"]})
+        self.assertEqual(attrs, {"subtitle": LISTING["subtitle"], "privacyPolicyUrl": LISTING["privacyPolicyUrl"]})
 
     def test_no_name_leaves_the_records_name(self):
         steps, _ = asc.plan_listing(dict(LISTING, name=None), empty_record(), FILES, "free-usa")
@@ -227,10 +231,13 @@ class ScreenshotUpload(unittest.TestCase):
                 return {"data": {"id": f"new{n}", "attributes": {"uploadOperations": [
                     {"method": "PUT", "url": "https://store-001.blobstore.apple.com/upload", "offset": 0,
                      "length": body["data"]["attributes"]["fileSize"], "requestHeaders": [{"name": "Content-Type", "value": "image/png"}]}]}}}
+            if method == "GET" and path.endswith("/relationships/appScreenshots"):
+                return {"data": [{"type": "appScreenshots", "id": f"new{i}"} for i in members]}
             if method == "GET":
                 return {"data": {"attributes": {"assetDeliveryState": {"state": "COMPLETE"}}}}
             return {}
 
+        members = [6, 5, 4, 3, 2, 1]
         r = empty_record()
         r["screenshots"] = {"APP_IPHONE_67": {"setId": "set67", "shots": [{"id": "old1", "checksum": "x", "state": "COMPLETE"}]}}
         step = by_what(asc.plan_listing(LISTING, r, FILES, "free-usa")[0])["Screenshots APP_IPHONE_67"]
@@ -250,6 +257,44 @@ class ScreenshotUpload(unittest.TestCase):
         self.assertTrue(all(u.startswith("https://store-001.blobstore.apple.com/") and n == size for u, n, size in parts))
         for m, p, b in calls:
             asc.guard(m, p, b)
+
+    def run_upload(self, members_after):
+        calls = []
+
+        def fake_call(method, path, body=None, ok_missing=False, tries=4):
+            calls.append((method, path, body))
+            if method == "POST" and path == "/v1/appScreenshots":
+                n = sum(1 for c in calls if c[1] == "/v1/appScreenshots")
+                return {"data": {"id": f"new{n}", "attributes": {"uploadOperations": []}}}
+            if method == "GET" and path.endswith("/relationships/appScreenshots"):
+                return {"data": [{"type": "appScreenshots", "id": f"new{i}"} for i in members_after]}
+            if method == "GET":
+                return {"data": {"attributes": {"assetDeliveryState": {"state": "COMPLETE"}}}}
+            return {}
+
+        r = empty_record()
+        r["screenshots"] = {"APP_IPHONE_61": {"setId": "set61", "shots": []}}
+        step = by_what(asc.plan_listing(LISTING, r, FILES, "free-usa")[0])["Screenshots APP_IPHONE_61"]
+        was = asc.call
+        asc.call = fake_call
+        try:
+            asc.put_screenshots(step, r)
+            return calls, None
+        except ValueError as e:
+            return calls, e
+        finally:
+            asc.call = was
+
+    def test_already_in_order_sends_no_reorder(self):
+        calls, err = self.run_upload([1, 2, 3, 4, 5, 6])
+        self.assertIsNone(err)
+        self.assertFalse([c for c in calls if c[0] == "PATCH" and c[1].endswith("/relationships/appScreenshots")])
+
+    def test_a_dropped_screenshot_is_left_out_of_the_order_and_said(self):
+        calls, err = self.run_upload([2, 1, 4, 5, 6])
+        reorder = [c for c in calls if c[0] == "PATCH" and c[1].endswith("/relationships/appScreenshots")]
+        self.assertEqual([d["id"] for d in reorder[0][2]["data"]], ["new1", "new2", "new4", "new5", "new6"])
+        self.assertIn("virt-6.3-3", str(err))
 
     def test_only_apples_upload_address(self):
         with self.assertRaises(ValueError):
