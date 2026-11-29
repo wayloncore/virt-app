@@ -39,7 +39,7 @@ def matching_record():
     r["version"].update(copyright=LISTING["copyright"], releaseType=LISTING["releaseType"])
     r["versionLoc"].update({k: LISTING[k] for k in asc.VERSION_TEXT})
     r["info"].update(primaryCategory=LISTING["primaryCategory"], secondaryCategory=LISTING["secondaryCategory"])
-    r["infoLoc"].update(subtitle=LISTING["subtitle"], privacyPolicyUrl=LISTING["privacyPolicyUrl"])
+    r["infoLoc"].update(name=LISTING["name"] or r["infoLoc"]["name"], subtitle=LISTING["subtitle"], privacyPolicyUrl=LISTING["privacyPolicyUrl"])
     r["age"].update(LISTING["ageRating"])
     r["review"] = {"id": "r1", "notes": LISTING["review"]["notes"], "demoAccountRequired": False, "contact": {}}
     r["price"] = {"free": True, "words": "Free"}
@@ -74,9 +74,10 @@ class ListingWords(unittest.TestCase):
         self.assertEqual(LISTING["ageRating"]["ageRatingOverrideV2"], "THIRTEEN_PLUS")
         self.assertIs(LISTING["ageRating"]["healthOrWellnessTopics"], True)
 
-    def test_the_name_is_left_to_tyler(self):
-        self.assertIsNone(LISTING["name"])
-        self.assertTrue(any("Name" in t for t in LISTING["todo"]))
+    def test_the_name_is_virt(self):
+        # Tyler, Nov 28: "Virt" if App Store Connect lets the record have it; "Virt Training" (the record's name) if not.
+        self.assertEqual(LISTING["name"], "Virt")
+        self.assertIn("training", LISTING["keywords"].split(","))
 
     def test_no_contact_details_in_the_listing(self):
         self.assertFalse(asc.NEVER & set(asc._keys(LISTING)))
@@ -129,9 +130,13 @@ class Plan(unittest.TestCase):
         self.assertEqual(set(attrs), set(asc.VERSION_TEXT))
         self.assertEqual(attrs["supportUrl"], "https://virtstrength.com/support")
 
-    def test_subtitle_and_privacy_but_not_the_name(self):
+    def test_name_subtitle_and_privacy(self):
         attrs = self.by["App information"]["body"]["data"]["attributes"]
-        self.assertEqual(attrs, {"subtitle": LISTING["subtitle"], "privacyPolicyUrl": LISTING["privacyPolicyUrl"]})
+        self.assertEqual(attrs, {"name": "Virt", "subtitle": LISTING["subtitle"], "privacyPolicyUrl": LISTING["privacyPolicyUrl"]})
+
+    def test_no_name_leaves_the_records_name(self):
+        steps, _ = asc.plan_listing(dict(LISTING, name=None), empty_record(), FILES, "free-usa")
+        self.assertNotIn("name", by_what(steps)["App information"]["body"]["data"]["attributes"])
 
     def test_a_chosen_name_is_set(self):
         steps, _ = asc.plan_listing(dict(LISTING, name="Virt: Strength Training"), empty_record(), FILES, "free-usa")
