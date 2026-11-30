@@ -2,7 +2,7 @@
   "about": "Virt's App Store listing as scripts/asc.py listing sets it (dry run by default; --apply sets it, and never submits). The words come from the website's docs/virt/app-store/listing.md (wayloncore/tyleralocke); change both together. null means: leave what App Store Connect has. todo: what's still Tyler's to decide.",
   "locale": "en-US",
   "version": "1.0",
-  "name": null,
+  "name": "Virt Strength",
   "subtitle": "Workout plan and gym log",
   "privacyPolicyUrl": "https://virtstrength.com/privacy",
   "primaryCategory": "HEALTH_AND_FITNESS",
@@ -53,7 +53,7 @@
     "APP_IPHONE_61": "docs/app-store/screenshots/6.3"
   },
   "todo": [
-    "Name: \"Virt\" is taken on the App Store (App Store Connect, Nov 28: \"The app name you entered is already being used\"), so the record keeps \"Virt Training\".",
+    "Name: \"Virt Strength\" to match virtstrength.com (Tyler, Nov 30: 1.0 taken out of review to rename it). \"Virt\" alone is taken on the App Store (Nov 28). If \"Virt Strength\" is taken too, Tyler picks a backup (\"Virt: Strength Training\").",
     "Review notes: once Virt's own Sign in with Apple key is in and a delete really revokes the token (listing.md, blocker 2), put back \"so the server can revoke the token\" after \"asks for Sign in with Apple once more\"."
   ]
 }

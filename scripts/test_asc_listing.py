@@ -74,9 +74,9 @@ class ListingWords(unittest.TestCase):
         self.assertEqual(LISTING["ageRating"]["ageRatingOverrideV2"], "THIRTEEN_PLUS")
         self.assertIs(LISTING["ageRating"]["healthOrWellnessTopics"], True)
 
-    def test_the_name_stays_the_records(self):
-        # "Virt" is taken on the App Store (Nov 28), so the record keeps "Virt Training".
-        self.assertIsNone(LISTING["name"])
+    def test_the_name_is_virt_strength(self):
+        # Tyler, Nov 30: "Virt Strength", to match virtstrength.com ("Virt" alone is taken, Nov 28)
+        self.assertEqual(LISTING["name"], "Virt Strength")
 
     def test_social_media_is_answered(self):
         # App Store Connect refuses an age rating without it (409, Nov 28)
@@ -134,9 +134,9 @@ class Plan(unittest.TestCase):
         self.assertEqual(set(attrs), set(asc.VERSION_TEXT))
         self.assertEqual(attrs["supportUrl"], "https://virtstrength.com/support")
 
-    def test_subtitle_and_privacy_but_not_the_name(self):
+    def test_name_subtitle_and_privacy(self):
         attrs = self.by["App information"]["body"]["data"]["attributes"]
-        self.assertEqual(attrs, {"subtitle": LISTING["subtitle"], "privacyPolicyUrl": LISTING["privacyPolicyUrl"]})
+        self.assertEqual(attrs, {"name": "Virt Strength", "subtitle": LISTING["subtitle"], "privacyPolicyUrl": LISTING["privacyPolicyUrl"]})
 
     def test_no_name_leaves_the_records_name(self):
         steps, _ = asc.plan_listing(dict(LISTING, name=None), empty_record(), FILES, "free-usa")
