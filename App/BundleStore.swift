@@ -107,7 +107,18 @@ struct ReadyBundle: Sendable {
     /// True while the active version has never spoken on the bridge: the shell watches its first load.
     var needsWatch: Bool { active.map { !state.isProven($0.version) } ?? false }
 
-    /// The active version's page posted a bridge message: it works, and isn't watched again.
+    /// The active version didn't show it works in time (it spoke, but sent nothing real: VirtCore's
+    /// `BundleState.strike`). On its second such launch it's failed and the one before takes over; returns true then.
+    func strikeActive() -> Bool {
+        guard let a = active, state.strike(a.version) else { save(); return false }
+        known[a.version] = nil
+        note = " (unhealthy \(a.version))"
+        active = fallbacks.isEmpty ? nil : fallbacks.removeFirst()
+        save()
+        return true
+    }
+
+    /// The active version's page showed it works (a real message, `BundleCheck.healthy`): it isn't watched again.
     func proved() {
         guard let a = active, !state.isProven(a.version) else { return }
         state.prove(a.version)

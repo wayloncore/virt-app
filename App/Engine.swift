@@ -39,8 +39,11 @@ import WidgetKit
     private var activityEndTimer: Timer?
     /// Updates go to the activity one at a time, newest wins (each refresh used to start its own update, in no
     /// guaranteed order).
-    private var activityQueued: ActivityContent<TimerDisplay>?
+    private var activityQueued: TimerDisplay?
+    private var activityQueuedStale: Date?
     private var activityUpdating = false
+    /// The countdown whose activity he swiped away (audit M7): not brought back until the next one.
+    private var dismissal = ActivityDismissal()
     private var chimeTimer: Timer?
     /// Looks again when the sound keeper's rule lapses by itself (SoundKeeper.nextCheck).
     private var keeperStopTimer: Timer?
@@ -283,6 +286,7 @@ import WidgetKit
             case .startToday: sentCommands.append("startToday")
             case .rest(let s): sentCommands.append("rest \(s)")
             case .timer(let t): sentCommands.append(t.rawValue)
+            case .button(let t, _): sentCommands.append(t.rawValue)
             case .log: sentCommands.append("log")
             }
         }
@@ -309,7 +313,8 @@ import WidgetKit
         }
         board.apply(c, now: now)
         refresh()
-        page?.send(c)
+        // with the moment it was pressed, so a page that reads it doesn't lose the time it slept (audit M2)
+        page?.send(page: .button(c, at: now))
     }
 
     /// The phone was unlocked: a `today` that couldn't be read at a locked launch is read now.
@@ -451,9 +456,9 @@ import WidgetKit
         case .show(let d):
             cancelActivityEnd()
             // stale at the zero: the system draws it again then, and the view moves on to the step running now
-            show(ActivityContent(state: d, staleDate: d.endsAt), allowNew: true)
+            show(d, stale: d.endsAt, allowNew: true)
         case .hold(let d, let until):
-            show(ActivityContent(state: d, staleDate: until), allowNew: false)
+            show(d, stale: until, allowNew: false)
             armActivityEnd(at: until)
             if activity != nil { activityNote = "on (between)" }
         case .end:
@@ -462,14 +467,25 @@ import WidgetKit
         }
     }
 
-    private func show(_ content: ActivityContent<TimerDisplay>, allowNew: Bool) {
+    /// What a swipe-away is remembered by: the countdown's id, or between sets the shown step's.
+    private func activityKey(_ d: TimerDisplay) -> String { board.countdown?.id ?? d.id }
+
+    private func show(_ d: TimerDisplay, stale: Date?, allowNew: Bool) {
+        // swiped away from the lock screen: not brought back for this countdown (audit M7)
+        if let a = activity, a.activityState == .dismissed {
+            activity = nil
+            activityQueued = nil
+            dismissal.dismissed(key: activityKey(d))
+        }
         if let a = activity, a.activityState == .active || a.activityState == .stale {
-            activityQueued = content
+            activityQueued = d
+            activityQueuedStale = stale
             pumpActivity()
             activityNote = "on"
-        } else if allowNew {
+        } else if allowNew, dismissal.mayStart(key: activityKey(d)) {
             do {
-                activity = try Activity.request(attributes: VirtTimerAttributes(title: board.title), content: content, pushType: nil)
+                activity = try Activity.request(attributes: VirtTimerAttributes(title: board.title),
+                                                content: ActivityContent(state: d, staleDate: stale), pushType: nil)
                 activityNote = "on"
             } catch {
                 activity = nil
@@ -477,7 +493,7 @@ import WidgetKit
             }
         } else {
             activity = nil
-            activityNote = "off"
+            activityNote = dismissal.key == nil ? "off" : "off (dismissed)"
         }
     }
 
@@ -487,8 +503,9 @@ import WidgetKit
         activityUpdating = true
         Task { @MainActor in
             while let next = self.activityQueued, let a = self.activity {
+                let stale = self.activityQueuedStale
                 self.activityQueued = nil
-                await a.update(next)
+                await a.update(ActivityContent(state: next, staleDate: stale))
             }
             self.activityQueued = nil
             self.activityUpdating = false
@@ -497,6 +514,8 @@ import WidgetKit
 
     private func endActivity() {
         activityQueued = nil
+        // the workout's over: a new one may show its activity again
+        if board.workout == nil { dismissal.workoutEnded() }
         guard let a = activity else { return }
         activity = nil
         activityNote = "off"

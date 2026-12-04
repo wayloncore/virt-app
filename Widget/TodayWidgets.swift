@@ -35,6 +35,8 @@ struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "virt.today", provider: TodayProvider()) { entry in
             TodayWidgetView(entry: entry)
+                // the largest text sizes would clip a widget's fixed box: capped, the way Apple's own widgets are
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .containerBackground(for: .widget) { Color.virtPage }
                 .widgetURL(AppLink.today.url)
         }
@@ -67,6 +69,7 @@ struct WeekWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "virt.week", provider: TodayProvider()) { entry in
             WeekWidgetView(entry: entry)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .containerBackground(for: .widget) { Color.virtPage }
                 .widgetURL(AppLink.today.url)
         }

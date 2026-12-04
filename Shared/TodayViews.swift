@@ -6,7 +6,7 @@ import VirtCore
 // gallery draws them at real size). They show only what's needed: the day's name, done or not, the week's count and
 // the streak. Never weights, sets or notes. The day's name is marked private, so a locked phone can hide it.
 
-/// The week ring: weekDone of weekPlanned, gold on a dim track.
+/// The week ring: weekDone of weekPlanned, a gold line on a neutral track (the week so far is "now").
 struct WeekRing: View {
     let fraction: Double
     var lineWidth: CGFloat = 8
@@ -73,7 +73,7 @@ struct TodaySmall: View {
                 }
                 Text(s.title).font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(.white)
                     .lineLimit(2).minimumScaleFactor(0.75).privacySensitive()
-                Text(s.statusLine).font(.footnote).foregroundStyle(.white.opacity(0.7)).lineLimit(2).minimumScaleFactor(0.8)
+                Text(s.statusLine).font(.footnote).foregroundStyle(s.done ? Color.virtDone : .white.opacity(0.7)).lineLimit(2).minimumScaleFactor(0.8)
                 Spacer(minLength: 2)
                 if s.hasData { weekRow }
             }
@@ -103,22 +103,24 @@ struct TodayMedium: View {
             WeekCount(s: s, size: standBy ? 128 : 112, lineWidth: standBy ? 12 : 10)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
-                    Text(s.caption).font(.caption2.weight(.bold)).foregroundStyle(Color.virtGold).kerning(0.6)
+                    Text(s.caption).font(.caption2.weight(.bold)).foregroundStyle(Color.virtGold).kerning(0.6).lineLimit(1)
                     if s.done { Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(Color.virtDone) }
                 }
                 Text(s.title).font(.system(size: standBy ? 26 : 22, weight: .semibold, design: .rounded)).foregroundStyle(.white)
                     .lineLimit(2).minimumScaleFactor(0.7).privacySensitive()
-                Text(s.statusLine).font(.subheadline).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
+                Text(s.statusLine).font(.subheadline).foregroundStyle(s.done ? Color.virtDone : .white.opacity(0.72))
+                    .lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 2)
                 if let streak = s.streakLine {
-                    Label(streak, systemImage: "flame.fill").font(.caption.weight(.semibold)).foregroundStyle(Color.virtGold)
-                        .labelStyle(.titleAndIcon).lineLimit(1)
+                    // a record, not the next tap or "now": plain text (gold is kept for those, Dec 2026)
+                    Label(streak, systemImage: "flame.fill").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+                        .labelStyle(.titleAndIcon).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 if let n = s.next, n.inDays > 0 {
                     Text("Next: \(TodayStatus.dayName(n, short: false))" + (n.time.map { " · \($0)" } ?? ""))
-                        .font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                        .font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1).minimumScaleFactor(0.8)
                 } else {
-                    Text(s.weekLine).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    Text(s.weekLine).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

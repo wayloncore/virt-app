@@ -60,3 +60,25 @@ public struct ActivityPlan: Equatable, Sendable {
         return .end
     }
 }
+
+/// A Live Activity he swiped away from the lock screen (audit M7): Virt doesn't bring it back for the same countdown
+/// (or the same between-sets step); the next countdown may show one again, and so may the next workout.
+public struct ActivityDismissal: Equatable, Sendable {
+    /// What was swiped away: the countdown's id, or between sets the shown step's.
+    public private(set) var key: String?
+
+    public init() {}
+
+    /// iOS says the activity was dismissed while this was showing.
+    public mutating func dismissed(key: String) { self.key = key }
+
+    /// Whether a new activity may be started for this. Something else showing forgets the swipe.
+    public mutating func mayStart(key: String) -> Bool {
+        if self.key == key { return false }
+        self.key = nil
+        return true
+    }
+
+    /// The workout's over: the next one shows its activity.
+    public mutating func workoutEnded() { key = nil }
+}

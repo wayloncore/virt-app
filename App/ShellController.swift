@@ -42,6 +42,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private var bundled: Bool { bound && startOverride == nil && door == .friend && BundleStore.shared.bundled }
     /// The 8-second watch on a bundle version that has never started before (BundleCheck.startSeconds).
     private var startWatch: DispatchWorkItem?
+    /// The 20-second watch for a real message from a version not yet proven (BundleCheck.healthySeconds, audit M5).
+    private var healthWatch: DispatchWorkItem?
     /// The one-time hidden load of the old page (BundleMove.swift), while it runs.
     private var mover: OldPageMove?
     private let testing: Bool
@@ -443,11 +445,19 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     // MARK: - The bundle's first start (tyleralocke#822)
 
-    /// The page said something on the `kinetic` bridge. From the bundled page, that's the proof this version of
-    /// the bundle works: the watch is called off, and the version isn't watched again.
+    /// The page said something on the `kinetic` bridge: from the bundled page, it started (the 8-second watch is
+    /// called off). Only a real message proves the version works (`pageHealthy`).
     func bridgeSpoke() {
         guard bundled, Navigation.isBundled(web.url) else { return }
-        cancelStartWatch()
+        startWatch?.cancel()
+        startWatch = nil
+    }
+
+    /// The bundled page sent a real message (BundleCheck.healthy): this version works and isn't watched again.
+    func pageHealthy() {
+        guard bundled, Navigation.isBundled(web.url) else { return }
+        healthWatch?.cancel()
+        healthWatch = nil
         BundleStore.shared.proved()
     }
 
@@ -462,6 +472,31 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         }
         startWatch = work
         DispatchQueue.main.asyncAfter(deadline: .now() + BundleCheck.startSeconds, execute: work)
+        // signed in (a guest's page may have nothing to say): it also has to show it works
+        guard !guest else { return }
+        let health = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.bundleNotHealthy()
+        }
+        healthWatch = health
+        DispatchQueue.main.asyncAfter(deadline: .now() + BundleCheck.healthySeconds, execute: health)
+    }
+
+    /// Spoke, but nothing real in time: a strike against this version; on its second launch like that, the one
+    /// before takes over now. Never while Virt is in the background (a paused page proves nothing).
+    private func bundleNotHealthy() {
+        healthWatch = nil
+        guard bundled, !guest, UIApplication.shared.applicationState == .active, Navigation.isBundled(web.url) else { return }
+        if BundleStore.shared.strikeActive() { leaveBrokenBundle() }
+        updateStatusLine()
+    }
+
+    /// Settings' "Load Training from the website": no bundle for the rest of this launch, held against no version
+    /// (the escape hatch if the screens inside the app misbehave; the next launch tries them again).
+    func loadFromWebsite() {
+        guard bundled else { return }
+        if presentedViewController != nil { dismiss(animated: true) }
+        bundleWouldNotLoad()
     }
 
     /// Called off when the app leaves the screen (a page in the background is paused, which proves nothing), and
@@ -469,6 +504,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     func cancelStartWatch() {
         startWatch?.cancel()
         startWatch = nil
+        healthWatch?.cancel()
+        healthWatch = nil
     }
 
     /// No bridge message in time: this version is never tried again, and Training reloads from the one before it,
@@ -588,7 +625,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                                       owner: friendSession?.isOwner == true,
                                       midWorkout: Engine.shared.board.midWorkout(now: Date()),
                                       leave: { [weak self] in self?.leaveDoor() },
-                                      delete: { [weak self] in await self?.deleteFriendAccount() })
+                                      delete: { [weak self] in await self?.deleteFriendAccount() },
+                                      bundled: bundled,
+                                      reload: { [weak self] in self?.loadFromWebsite() })
         let host = UIHostingController(rootView: SettingsView(account: account) { [weak self] in self?.dismiss(animated: true) })
         present(host, animated: true)
     }
@@ -1024,6 +1063,7 @@ final class BridgeHandler: NSObject, WKScriptMessageHandler {
         if BridgeMessage.isOpenSettings(object: body) { return shell.settingsFromPage() }
         // out of range, too long, or not a message: ignored (VirtCore's Limits)
         guard let m = BridgeMessage.decode(object: body) else { return }
+        if BundleCheck.healthy(m) { shell.pageHealthy() }
         Engine.shared.receive(m)
         shell.pagePosted()
     }

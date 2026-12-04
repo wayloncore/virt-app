@@ -89,13 +89,17 @@ extension UIColor {
 }
 
 extension Color {
-    static let virtPage = Color(uiColor: .virtPage)
-    static let virtSurface = Color(uiColor: .virtSurface)
-    static let virtSurface2 = Color(uiColor: .virtSurface2)
-    static let virtText = Color(uiColor: .virtText)
-    static let virtMuted = Color(uiColor: .virtMuted)
-    static let virtGold = Color(uiColor: .virtGold)
-    static let virtOnGold = Color(uiColor: .virtOnGold)
-    static let virtDone = Color(uiColor: .virtDone)
-    static let virtDanger = Color(uiColor: .virtDanger)
+    init(virtHex h: UInt32) {
+        self.init(red: Double((h >> 16) & 0xFF) / 255, green: Double((h >> 8) & 0xFF) / 255, blue: Double(h & 0xFF) / 255)
+    }
+
+    static let virtPage = Color(virtHex: Brand.page)
+    static let virtSurface = Color(virtHex: Brand.surface)
+    static let virtSurface2 = Color(virtHex: Brand.surface2)
+    static let virtText = Color(virtHex: Brand.text)
+    static let virtMuted = Color(virtHex: Brand.muted)
+    static let virtGold = Color(virtHex: Brand.gold)
+    static let virtOnGold = Color(virtHex: Brand.onGold)
+    static let virtDone = Color(virtHex: Brand.done)
+    static let virtDanger = Color(virtHex: Brand.danger)
 }

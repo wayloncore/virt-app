@@ -47,8 +47,9 @@ struct LockScreenTimer: View {
                     VStack(alignment: .leading, spacing: 3) {
                         // with a set to log next, its exercise takes the day's place (the next line says which set)
                         Text((d.setExercise ?? title).uppercased()).font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.white.opacity(0.65)).lineLimit(1)
+                            .foregroundStyle(Color.white.opacity(0.65)).lineLimit(1).minimumScaleFactor(0.8)
                         Label(d.label, systemImage: symbol(d.kind)).font(.headline).foregroundStyle(.white).lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     Spacer(minLength: 8)
                     ClockText(d: d).font(.system(size: 46, weight: .bold, design: .rounded)).foregroundStyle(Color.white)
@@ -126,9 +127,11 @@ struct BetweenSets: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Color.white.opacity(0.65))
+                Text(title.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1)
                 Label(d.setExercise ?? d.label, systemImage: "dumbbell.fill").font(.headline).foregroundStyle(.white).lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Text(d.setDetail ?? "").font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             if let words = d.logButton, !dimmed { LogButton(words: words, big: true) }
         }
@@ -146,6 +149,8 @@ struct LogButton: View {
         Button(intent: TimerCommandIntent(.log)) {
             Label(big ? words : "Log", systemImage: "checkmark")
                 .font((big ? Font.title3 : Font.body).weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .frame(maxWidth: big ? .infinity : nil)
                 .foregroundStyle(Color.virtOnGold)
         }

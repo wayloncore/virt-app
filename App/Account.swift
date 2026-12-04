@@ -91,15 +91,23 @@ enum FriendKeeper {
         return FriendSession.decode(d)
     }
 
+    /// Updates the copy in place, and adds it only when there's none: a failed add can never lose the session that
+    /// was there (Dec 2026; it used to delete first).
     static func save(_ s: FriendSession) {
         guard let data = s.encoded() else { return }
-        clear()
-        let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                  kSecAttrAccount as String: account, kSecValueData as String: data,
-                                  kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        let status = SecItemAdd(add as CFDictionary, nil)
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account]
+        let changes: [String: Any] = [kSecValueData as String: data,
+                                      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        var status = SecItemUpdate(query as CFDictionary, changes as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
         #if DEBUG
-        if status != errSecSuccess { UserDefaults.standard.set(data, forKey: testKey) }
+        if status != errSecSuccess { UserDefaults.standard.set(data, forKey: testKey) } else { UserDefaults.standard.removeObject(forKey: testKey) }
         #else
         _ = status
         #endif

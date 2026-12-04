@@ -242,4 +242,70 @@ final class SafetyTests: XCTestCase {
         XCTAssertFalse(Navigation.opensOutside(nil))
         XCTAssertEqual(Navigation.choose(URL(string: "sms:5551234"), mainFrame: true, door: .friend), .block)
     }
+
+    // MARK: - M2: Pause from the lock screen while the page sleeps
+
+    func testALockScreenPauseKeepsTheTimeLeftAtThePress() {
+        var b = TimerBoard()
+        b.apply(.workoutStart(title: "Legs A"), now: s(0))
+        b.apply(.timerStart(TimerStart(id: "rest:0", kind: .rest, label: "Rest", endsAt: s(90), startedAt: s(0), next: "")), now: s(0))
+        b.apply(.pause, now: s(10))
+        XCTAssertEqual(b.countdown?.remaining, 80)
+        // the page wakes 25 s later and pauses at its own now
+        b.apply(.timerPause(id: "rest:0", remaining: 55), now: s(35))
+        XCTAssertEqual(b.countdown?.remaining, 80, "the press's time wins: nothing lost to the sleep")
+        b.apply(.resume, now: s(60))
+        XCTAssertEqual(b.countdown?.endsAt, s(140))
+        // the page's own pause (no press): taken as it is
+        var c = TimerBoard()
+        c.apply(.timerStart(TimerStart(id: "rest:0", kind: .rest, label: "Rest", endsAt: s(90), startedAt: s(0), next: "")), now: s(0))
+        c.apply(.timerPause(id: "rest:0", remaining: 55), now: s(35))
+        XCTAssertEqual(c.countdown?.remaining, 55)
+        // a page answer far shorter than the sleep could explain is a real change: taken
+        var d = TimerBoard()
+        d.apply(.timerStart(TimerStart(id: "rest:0", kind: .rest, label: "Rest", endsAt: s(90), startedAt: s(0), next: "")), now: s(0))
+        d.apply(.pause, now: s(10))
+        d.apply(.timerPause(id: "rest:0", remaining: 20), now: s(12))
+        XCTAssertEqual(d.countdown?.remaining, 20)
+    }
+
+    func testButtonsGoToThePageWithTheirMoment() {
+        let at = Date(timeIntervalSince1970: 1_795_021_200.5)
+        XCTAssertEqual(PageCommand.button(.pause, at: at).script,
+                       "window.dispatchEvent(new CustomEvent('kinetic:command', { detail: { command: 'pause', at: 1795021200500 } }));")
+    }
+
+    // MARK: - M5: a bundle that starts but never shows it works
+
+    func testABundleThatNeverShowsItWorksFailsOnItsSecondLaunch() {
+        var st = BundleState(current: "v2", previous: "v1", build: 112)
+        XCTAssertFalse(st.strike("v2"), "one slow or offline launch never fails it")
+        XCTAssertFalse(st.hasFailed("v2"))
+        XCTAssertTrue(st.strike("v2"))
+        XCTAssertTrue(st.hasFailed("v2"))
+        XCTAssertEqual(st.current, "v1", "the one before takes over")
+        var p = BundleState(current: "v3", build: 112)
+        _ = p.strike("v3")
+        p.prove("v3")
+        XCTAssertFalse(p.strike("v3"), "proven: never struck")
+        XCTAssertEqual(BundleState.decode(Data(#"{"current":"v9"}"#.utf8))?.strikes, nil, "an older copy reads")
+        XCTAssertTrue(BundleCheck.healthy(.today(TodayInfo(title: "Legs A"))))
+        XCTAssertTrue(BundleCheck.healthy(.setNext(nil)))
+        XCTAssertFalse(BundleCheck.healthy(.unknown(type: "ready")), "its first word isn't proof")
+    }
+
+    // MARK: - M7: an activity swiped away stays away for that countdown
+
+    func testASwipedAwayActivityStaysAway() {
+        var d = ActivityDismissal()
+        XCTAssertTrue(d.mayStart(key: "rest:1"))
+        d.dismissed(key: "rest:1")
+        XCTAssertFalse(d.mayStart(key: "rest:1"), "not brought back for the same rest")
+        XCTAssertFalse(d.mayStart(key: "rest:1"))
+        XCTAssertTrue(d.mayStart(key: "rest:2"), "the next countdown may show one")
+        XCTAssertTrue(d.mayStart(key: "rest:1"), "and the swipe is forgotten")
+        d.dismissed(key: "set:Row:2")
+        d.workoutEnded()
+        XCTAssertTrue(d.mayStart(key: "set:Row:2"))
+    }
 }

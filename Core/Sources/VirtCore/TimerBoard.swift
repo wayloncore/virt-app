@@ -71,6 +71,10 @@ public struct TimerBoard: Equatable, Sendable {
     /// Cleared when the workout ends.
     public var loggedExercise: String?
     public var loggedLastSet = false
+    /// A lock-screen Pause the page hasn't answered yet (its countdown, and when it was pressed). The page may be
+    /// asleep: it pauses when it wakes, with less left than the press did; the press's time wins (audit M2). Not kept
+    /// across launches.
+    public var buttonPause: (id: String, at: Date)?
 
     public init() {}
 
@@ -114,6 +118,15 @@ public struct TimerBoard: Equatable, Sendable {
             restOver = nil
         case .timerPause(let id, let remaining):
             guard var c = countdown, c.id == id else { return }
+            let pressed = buttonPause
+            buttonPause = nil
+            // the page's answer to a lock-screen Pause, made when it woke: it lost the time it slept. Virt keeps what
+            // was left at the press (no more than that gap shorter, so a real change from the page still counts)
+            if let p = pressed, p.id == id, c.paused, let mine = c.remaining, let r = remaining, r < mine,
+               mine - r <= max(0, now.timeIntervalSince(p.at)) + 1 {
+                countdown = c
+                return
+            }
             c.paused = true
             if let r = remaining {
                 c.stopwatch = false
@@ -244,9 +257,11 @@ public struct TimerBoard: Equatable, Sendable {
         if command == .log { return logSet(now: now) }
         guard var c = countdown else { return }
         lastButtonAt = now
+        buttonPause = nil
         switch command {
         case .pause:
             guard !c.paused else { return }
+            buttonPause = (c.id, now)
             c.paused = true
             if let e = c.endsAt {
                 c.remaining = max(0, e.timeIntervalSince(now))

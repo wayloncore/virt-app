@@ -203,21 +203,25 @@ public struct BundleState: Codable, Equatable, Sendable {
     public var previous: String?
     /// Versions that didn't start (no bridge message in time): never tried again by this build.
     public var failed: [String]?
-    /// Versions whose page has spoken on the bridge at least once: they're no longer watched at launch.
+    /// Versions whose page has shown it works (since Dec 2026: a real message, `BundleCheck.healthy`, not just its
+    /// first word): they're no longer watched at launch.
     public var proven: [String]?
     /// When the manifest was last asked for, in epoch seconds.
     public var lastCheck: Double?
     /// The app build that wrote this. A different build starts from its own shipped copy again.
     public var build: Int?
+    /// Launches on which a version spoke but never showed it works (audit M5; added Dec 2026, optional).
+    public var strikes: [String: Int]?
 
     public init(current: String? = nil, previous: String? = nil, failed: [String]? = nil, proven: [String]? = nil,
-                lastCheck: Double? = nil, build: Int? = nil) {
+                lastCheck: Double? = nil, build: Int? = nil, strikes: [String: Int]? = nil) {
         self.current = current
         self.previous = previous
         self.failed = failed
         self.proven = proven
         self.lastCheck = lastCheck
         self.build = build
+        self.strikes = strikes
     }
 
     public func encoded() -> Data? { try? JSONEncoder().encode(self) }
@@ -253,9 +257,25 @@ public struct BundleState: Codable, Equatable, Sendable {
         if previous == v { previous = nil }
     }
 
-    /// A version's page spoke on the bridge: it works.
+    /// A version's page showed it works.
     public mutating func prove(_ v: String) {
         if !isProven(v) { proven = Array(((proven ?? []) + [v]).suffix(8)) }
+        strikes?[v] = nil
+    }
+
+    /// A version started (it spoke) but didn't show it works within `BundleCheck.healthySeconds`. After
+    /// `BundleCheck.strikes` such launches it's failed like one that never started; returns true then. One slow or
+    /// offline launch never fails it. A proven version is never struck.
+    public mutating func strike(_ v: String) -> Bool {
+        guard !isProven(v), !hasFailed(v) else { return false }
+        var all = strikes ?? [:]
+        let n = (all[v] ?? 0) + 1
+        all[v] = n
+        strikes = all
+        guard n >= BundleCheck.strikes else { return false }
+        fail(v)
+        strikes?[v] = nil
+        return true
     }
 
     /// A newer version is ready: the next launch uses it. The one running now (`active`, known to work) is kept as
@@ -310,6 +330,18 @@ public enum BundleCheck {
     public static let every: Double = 30 * 60
     /// How long a new version has to post its first bridge message before Virt goes back to the one before.
     public static let startSeconds: Double = 8
+    /// How long a new version that has spoken has to show it works (`healthy`), signed in, on Training's page.
+    public static let healthySeconds: Double = 20
+    /// How many launches without that before it's failed (`BundleState.strike`).
+    public static let strikes = 2
+
+    /// A message that shows the page works, not just that its code ran (audit M5): any message Virt reads, such as
+    /// `today` after the first real render, `set.next`, a timer. Its first word (`ready`) and anything else Virt
+    /// doesn't know don't count.
+    public static func healthy(_ m: BridgeMessage) -> Bool {
+        if case .unknown = m { return false }
+        return true
+    }
     /// How long the old page gets, once, to send what it had saved on the phone (the move from the old way).
     public static let moveSeconds: Double = 10
 

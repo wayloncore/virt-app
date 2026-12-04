@@ -17,6 +17,10 @@ struct SettingsAccount {
     var leave: () -> Void
     /// Deletes a friend's account: nil when it's done, otherwise why not.
     var delete: () async -> String?
+    /// Training's screens are running from inside the app (the bundle).
+    var bundled = false
+    /// Loads Training from the website instead, for the rest of this launch (audit M5's escape hatch).
+    var reload: () -> Void = {}
 }
 
 struct SettingsView: View {
@@ -96,6 +100,17 @@ struct SettingsView: View {
                     ForEach(SoundStyle.allCases, id: \.self) { s in styleRow(s) }
                 } header: {
                     Text("Style")
+                }
+
+                if account.bundled {
+                    Section {
+                        Button("Load Training from the website") { account.reload() }
+                            .accessibilityIdentifier("load-from-website")
+                    } header: {
+                        Text("Training's screens")
+                    } footer: {
+                        Text("If something in Training looks wrong, this loads it from the website until you next open Virt.")
+                    }
                 }
 
                 Section {

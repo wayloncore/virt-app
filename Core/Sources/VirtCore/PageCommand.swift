@@ -12,6 +12,10 @@ public enum PageCommand: Equatable, Sendable {
     /// Log the next set, as if tapped at `at` (wayloncore/tyleralocke#573). `id` is the press's own (added: the page
     /// drops a `log` whose id it has already seen); nil sends the old shape.
     case log(at: Date, id: String? = nil)
+    /// A lock-screen button, with the moment it was pressed (Dec 2026, audit M2): `{ command: 'pause', at }`. A page
+    /// that reads only the command (all of them today: the website's `commandOf`) takes it as before; one that reads
+    /// `at` can pause, resume or move the timer from the press, not from when it woke.
+    case button(TimerCommand, at: Date)
 
     /// The JavaScript that hands it to the page.
     public var script: String {
@@ -21,6 +25,9 @@ public enum PageCommand: Equatable, Sendable {
             return "window.dispatchEvent(new CustomEvent('kinetic:command', { detail: 'startToday' }));"
         case .rest(let s):
             return "window.dispatchEvent(new CustomEvent('kinetic:command', { detail: { command: 'rest', seconds: \(s) } }));"
+        case .button(let c, let at):
+            let ms = Int((at.timeIntervalSince1970 * 1000).rounded())
+            return "window.dispatchEvent(new CustomEvent('kinetic:command', { detail: { command: '\(c.rawValue)', at: \(ms) } }));"
         case .log(let at, let id):
             let ms = Int((at.timeIntervalSince1970 * 1000).rounded())
             let safe = id.map(Self.safeID) ?? ""

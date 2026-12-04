@@ -41,6 +41,8 @@ struct TimerLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: VirtTimerAttributes.self) { context in
             LockScreenTimer(title: context.attributes.title, d: context.state.current(at: Date()))
+                // the lock screen's card is at most 160 points tall: the largest text sizes would clip it
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .activityBackgroundTint(Color.virtPage)
                 .activitySystemActionForegroundColor(.virtGold)
         } dynamicIsland: { context in
@@ -50,36 +52,46 @@ struct TimerLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     if between {
                         Label(d.setExercise ?? d.label, systemImage: "dumbbell.fill")
-                            .font(.headline).foregroundStyle(Color.virtGold).lineLimit(1)
+                            .font(.headline).foregroundStyle(Color.virtGold).lineLimit(1).minimumScaleFactor(0.8)
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     } else {
                         // "Next exercise" where it fits beside the camera, "Next" where it doesn't (Nov 28)
                         TimerName(d: d).font(.headline).foregroundStyle(Color.virtGold)
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if !between { ClockText(d: d).font(.title2.weight(.semibold)).foregroundStyle(.white) }
+                    if !between {
+                        ClockText(d: d).font(.title2.weight(.semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     if between {
                         // between sets: the next set and Log set (#573)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(d.setDetail ?? "").font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                            Text(d.setDetail ?? "").font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.8))
+                                .lineLimit(1).minimumScaleFactor(0.8)
                             if let words = d.logButton { LogButton(words: words, big: true) }
                         }
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     } else {
                         VStack(spacing: 8) {
                             Bar(d: d)
                             Buttons(d: d)
                             NextLine(d: d, full: true)
                         }
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     }
                 }
             } compactLeading: {
                 Image(systemName: between ? "dumbbell.fill" : symbol(d.kind)).foregroundStyle(Color.virtGold)
             } compactTrailing: {
                 if between {
-                    Text(d.logButton.map { $0.replacingOccurrences(of: "Log set", with: "Set") } ?? "Done").font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.virtGold)
+                    // the set Log set would log is the next tap (gold); with none, plain words ("Next", never a
+                    // gold "Done": done is green and has its check)
+                    Text(d.logButton.map { $0.replacingOccurrences(of: "Log set", with: "Set") } ?? "Next").font(.caption.weight(.semibold))
+                        .foregroundStyle(d.logButton == nil ? Color.white : Color.virtGold).lineLimit(1).minimumScaleFactor(0.7)
                 } else {
                     ClockText(d: d).foregroundStyle(Color.virtGold).frame(maxWidth: 52)
                 }

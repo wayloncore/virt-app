@@ -49,7 +49,9 @@ import VirtCore
         }
         let r = TimeInterval(max(rate, 0.01))
         view.mark.alpha = 0
-        UIView.animate(withDuration: Self.fadeIn / r, delay: 0, options: [.curveEaseOut]) { self.view.mark.alpha = 1 }
+        UIView.animate(withDuration: Self.fadeIn / r, delay: 0, options: [.curveEaseOut], animations: {
+            self.view.mark.alpha = 1
+        }, completion: nil)
         after(Self.launchLength / r) { [weak self] in self?.onLaunchEnded?() }
     }
 
@@ -71,7 +73,9 @@ import VirtCore
             return
         }
         view.mark.alpha = 1
-        UIView.animate(withDuration: Self.fadeOut, delay: 0, options: [.curveEaseIn]) { self.view.mark.alpha = 0 }
+        UIView.animate(withDuration: Self.fadeOut, delay: 0, options: [.curveEaseIn], animations: {
+            self.view.mark.alpha = 0
+        }, completion: nil)
         after(Self.fadeOut) { [weak self] in self?.onUnlockEnded?() }
     }
 
@@ -85,13 +89,13 @@ import VirtCore
         view.mark.alpha = 1
     }
 
-    private func after(_ seconds: TimeInterval, _ run: @escaping @MainActor () -> Void) {
+    /// Runs `run` after `seconds`, unless another play, skip or stop came first (the same shape as the video
+    /// intro's safety nets, which built fine).
+    private func after(_ seconds: TimeInterval, _ run: @escaping () -> Void) {
         let mine = turn
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.turn == mine else { return }
-                run()
-            }
+            guard let self, self.turn == mine else { return }
+            run()
         }
     }
 }
