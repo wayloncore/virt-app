@@ -166,8 +166,32 @@ struct WidgetGallery: View {
                         .frame(width: 100, alignment: .leading).padding(8).background(Color.black),
                      w: 140, h: 44, "Beside the camera, about 100 points: the short form")
             lockTile(islandBottom(paused), w: 362, h: 130, "Dynamic Island, expanded, paused and long")
+            // a walk (Dec 2026): running and paused, at the iPhone SE's width too
+            Group {
+                tile(walkSample(paused: false), "A walk")
+                tile(walkSample(paused: true), "A walk, paused, iPhone SE width", w: 343)
+                lockTile(VStack(spacing: 8) {
+                             WalkStats(w: walkSample(paused: false).walk ?? WalkInfo(meters: 0))
+                             WalkButtons(paused: false)
+                         }
+                         .padding(12).background(Color.black),
+                         w: 362, h: 110, "Dynamic Island, expanded, a walk")
+            }
         }
         .padding(.vertical, 8)
+    }
+
+    /// A made-up walk: 25 minutes, 2.1 km, 11:54 per km, 2,840 steps.
+    func walkSample(paused: Bool) -> TimerDisplay {
+        var d = TimerDisplay(id: "walk:sample", kind: .other, label: "Walk", next: "", paused: paused)
+        if paused {
+            d.countsUpFrom = now.addingTimeInterval(-1_500)
+            d.elapsed = 1_500
+        } else {
+            d.countsUpFrom = now.addingTimeInterval(-1_500)
+        }
+        d.walk = WalkInfo(meters: 2_104, paceSecPerKm: 714, steps: 2_840, paused: paused)
+        return d
     }
 
     /// The expanded Dynamic Island's bottom region, the same views as the extension's, at about its real width (a

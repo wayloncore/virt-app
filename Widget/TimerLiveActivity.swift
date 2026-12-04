@@ -35,6 +35,11 @@ enum CommandSink {
     static func run(_ c: TimerCommand) async {}
 }
 
+/// The same for a walk's buttons (WalkCommandIntent).
+enum WalkSink {
+    static func run(_ c: WalkCommand) async {}
+}
+
 /// The timer on the lock screen and in the Dynamic Island. It counts by itself (the system's timer text), so it stays
 /// right while the app and the page are asleep.
 struct TimerLiveActivity: Widget {
@@ -48,9 +53,13 @@ struct TimerLiveActivity: Widget {
         } dynamicIsland: { context in
             let d = context.state.current(at: Date())
             let between = d.betweenSets == true
+            let walk = d.walk
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    if between {
+                    if walk != nil {
+                        Label("Walk", systemImage: "figure.walk").font(.headline).foregroundStyle(Color.virtGold).lineLimit(1)
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    } else if between {
                         Label(d.setExercise ?? d.label, systemImage: "dumbbell.fill")
                             .font(.headline).foregroundStyle(Color.virtGold).lineLimit(1).minimumScaleFactor(0.8)
                             .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -67,7 +76,13 @@ struct TimerLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if between {
+                    if let w = walk {
+                        VStack(spacing: 8) {
+                            WalkStats(w: w)
+                            WalkButtons(paused: w.paused)
+                        }
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    } else if between {
                         // between sets: the next set and Log set (#573)
                         VStack(alignment: .leading, spacing: 8) {
                             Text(d.setDetail ?? "").font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.8))
@@ -85,9 +100,12 @@ struct TimerLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: between ? "dumbbell.fill" : symbol(d.kind)).foregroundStyle(Color.virtGold)
+                Image(systemName: walk != nil ? "figure.walk" : between ? "dumbbell.fill" : symbol(d.kind)).foregroundStyle(Color.virtGold)
             } compactTrailing: {
-                if between {
+                if let w = walk {
+                    Text(WalkFormat.distance(w.meters, miles: walkMiles)).font(.caption.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(Color.virtGold).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: 64)
+                } else if between {
                     // the set Log set would log is the next tap (gold); with none, plain words ("Next", never a
                     // gold "Done": done is green and has its check)
                     Text(d.logButton.map { $0.replacingOccurrences(of: "Log set", with: "Set") } ?? "Next").font(.caption.weight(.semibold))
@@ -96,7 +114,9 @@ struct TimerLiveActivity: Widget {
                     ClockText(d: d).foregroundStyle(Color.virtGold).frame(maxWidth: 52)
                 }
             } minimal: {
-                if between {
+                if walk != nil {
+                    Image(systemName: "figure.walk").foregroundStyle(Color.virtGold)
+                } else if between {
                     Image(systemName: "dumbbell.fill").foregroundStyle(Color.virtGold)
                 } else {
                     ClockText(d: d).font(.caption2).foregroundStyle(Color.virtGold)

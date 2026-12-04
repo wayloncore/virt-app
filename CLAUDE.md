@@ -146,8 +146,18 @@ straight on to that step (`TimerBoard`), and with nothing on the board mid-worko
 showing what's next in words (VirtCore's `ActivityPlan`, `TimerDisplay.between`), only ever updated, so the page's
 next `timer.start` updates the same activity even with Virt in the background. Activity updates go out one at a time,
 newest wins. A same-id `timer.start` replaces `upcoming` (none means none). Lock-screen Skip moves only an interval on
-to its next phase; on a hold or rest it ends it, as the page does. Walks and push are planned in `docs/next-native.md`
-(not built).
+to its next phase; on a hold or rest it ends it, as the page does. Push is planned in `docs/next-native.md` (not
+built: it needs a key only Tyler can make).
+Walks (Dec 2026, built; the page's contract is `docs/walk-bridge.md`): the page posts `walk.start/pause/resume/stop`
+and `openLocationSettings`, Virt answers `kinetic:walk` (meters, seconds, steps, never a place) and sets
+`kineticApp.walks = true`. The rules are VirtCore's `WalkBoard` (fix filter, Haversine, moving time, pace over the last
+200 m, the 30-minute quiet rule, restore; `WalkTests`); the sensors are `App/Walks.swift` (`CLLocationManager` When In
+Use, `allowsBackgroundLocationUpdates`, `CLBackgroundActivitySession`, `CMPedometer`), the route and board are kept in
+`Application Support/Walks/current.json` (`completeUntilFirstUserAuthentication`), deleted on save or discard, never
+logged or sent. A walk and a workout never run at once (`WalkRule`: `busy`, and timer starts ignored during a walk).
+The Live Activity shows a walk through an added optional `TimerDisplay.walk` (no new `kind`, so the build before reads
+it as a stopwatch labeled "Walk"), with Pause/Resume and Finish (`WalkCommandIntent`, the same lock-screen rules as
+`TimerCommandIntent`). The test build's `-uitest-walk` feeds made-up fixes (1.4 m/s north) with no permission ask.
 The contract is the website's `docs/kinetic/bridge.md` (`src/lib/training/kinetic.js`). The page posts to the
 `window.webkit.messageHandlers.kinetic` handler (keep that name: "Kinetic" was the app's working name) and takes
 lock-screen buttons back as `kinetic:command` events. Don't change the website from here: if Virt needs more, open a
@@ -310,6 +320,8 @@ the same contract in its docs/kinetic/bridge.md). All additive:
 ## Rules
 - **Health data never reaches any AI.** No AI anywhere in Virt. Nothing about workouts leaves the phone except to the
   studio itself (or, for a friend, train.time2play.live), through the web view. No analytics, no third-party SDKs.
+- **The route never leaves the phone.** A walk's fixes go only to its file on the phone, deleted when the walk ends;
+  the page and the Live Activity get numbers only.
 - **Keys only in GitHub secrets**, never in the repo, an issue, a comment or a log.
 - **Saved data stays readable by the previous version:** add fields (optional ones), never rename or remove them in
   the same release. That includes the Live Activity's content (`TimerDisplay`) and the Keychain sign-in copy.

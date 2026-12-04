@@ -1,0 +1,146 @@
+import CoreLocation
+import CoreMotion
+import Foundation
+import VirtCore
+
+/// A walk's sensors (Dec 2026, docs/next-native.md section 1; the rules are VirtCore's WalkBoard): Core Location for
+/// distance, the pedometer for steps. Started only from the page's `walk.start` (a tap), and asked for location
+/// When In Use the first time. With the phone locked it keeps going through the `location` background mode
+/// (`allowsBackgroundLocationUpdates`, the blue indicator shown) and a `CLBackgroundActivitySession`.
+///
+/// Every callback goes to the Engine on the main actor, the way the rest of the app hands work over
+/// (`Task { @MainActor in ... }`); the board drops a fix that arrives out of order, so their order doesn't matter.
+/// The fixes go only to the Engine and the walk file on this phone. Nothing here is ever logged.
+///
+/// The test build's `-uitest-walk` feeds made-up fixes instead (a straight walk north at 1.4 m/s), with no
+/// permission asked.
+final class WalkTracker: NSObject, CLLocationManagerDelegate {
+    enum Permission { case notAsked, allowed, denied }
+
+    private let manager = CLLocationManager()
+    private let pedometer = CMPedometer()
+    private var session: CLBackgroundActivitySession?
+    private var fixture: Timer?
+    private var fixtureStart = Date()
+    private let testing: Bool
+
+    override init() {
+        #if DEBUG
+        testing = ProcessInfo.processInfo.arguments.contains("-uitest-walk")
+        #else
+        testing = false
+        #endif
+        super.init()
+        manager.delegate = self
+        manager.activityType = .fitness
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.distanceFilter = 5
+        manager.pausesLocationUpdatesAutomatically = false
+    }
+
+    var permission: Permission {
+        if testing { return .allowed }
+        switch manager.authorizationStatus {
+        case .notDetermined: return .notAsked
+        case .authorizedWhenInUse, .authorizedAlways: return .allowed
+        default: return .denied
+        }
+    }
+
+    /// Starts measuring (asks for location the first time). Steps count from `since`, the walk's start, so a
+    /// relaunch mid-walk catches up.
+    func start(since: Date) {
+        stop()
+        if testing {
+            fixtureStart = Date()
+            fixture = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.fixtureTick() }
+            return
+        }
+        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+        manager.allowsBackgroundLocationUpdates = true
+        manager.showsBackgroundLocationIndicator = true
+        session = CLBackgroundActivitySession()
+        manager.startUpdatingLocation()
+        if CMPedometer.isStepCountingAvailable() {
+            pedometer.startUpdates(from: since) { data, _ in
+                guard let n = data?.numberOfSteps.intValue else { return }
+                Task { @MainActor in Engine.shared.walkSteps(n) }
+            }
+        }
+    }
+
+    func stop() {
+        fixture?.invalidate()
+        fixture = nil
+        manager.stopUpdatingLocation()
+        manager.allowsBackgroundLocationUpdates = false
+        session?.invalidate()
+        session = nil
+        pedometer.stopUpdates()
+    }
+
+    private func fixtureTick() {
+        let t = Date().timeIntervalSince(fixtureStart)
+        let fix = WalkFix(latitude: 26.5 + 1.4 * t / 111_195.08, longitude: -80.07, accuracy: 5, at: Date())
+        let steps = Int(t * 2)
+        Task { @MainActor in
+            Engine.shared.walkFixes([fix])
+            Engine.shared.walkSteps(steps)
+        }
+    }
+
+    // MARK: - CLLocationManagerDelegate
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let fixes = locations.map { l in
+            WalkFix(latitude: l.coordinate.latitude, longitude: l.coordinate.longitude, accuracy: l.horizontalAccuracy, at: l.timestamp)
+        }
+        Task { @MainActor in Engine.shared.walkFixes(fixes) }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let denied = permission == .denied
+        Task { @MainActor in Engine.shared.walkPermission(denied: denied) }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // kCLErrorLocationUnknown is passing (it keeps trying); denied is the same as the setting turned off
+        guard (error as? CLError)?.code == .denied else { return }
+        Task { @MainActor in Engine.shared.walkPermission(denied: true) }
+    }
+}
+
+/// The walk kept on this phone while it runs (iOS may end Virt mid-walk and launch it again for a fix): the board and
+/// the route, in one file in Application Support, readable with the phone locked after its first unlock
+/// (`completeUntilFirstUserAuthentication`), so it records while locked. Deleted when the walk is saved or discarded.
+/// Never sent anywhere, never in UserDefaults, never logged.
+enum WalkStore {
+    struct File: Codable {
+        var board: WalkBoard
+        /// [latitude, longitude, epoch seconds] for each fix the board kept.
+        var route: [[Double]]
+    }
+
+    static let maxPoints = 20_000
+
+    static var url: URL? {
+        guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return dir.appendingPathComponent("Walks", isDirectory: true).appendingPathComponent("current.json")
+    }
+
+    static func save(_ f: File) {
+        guard let url, let data = try? JSONEncoder().encode(f) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    static func load() -> File? {
+        guard let url, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(File.self, from: data)
+    }
+
+    static func delete() {
+        guard let url else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}

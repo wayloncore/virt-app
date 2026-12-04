@@ -579,6 +579,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         case .setSoundStyle(let st): hub.setStyle(st, preview: SoundBoard.shared.enabled && st != SoundBoard.shared.style)
         case .setReminders(let on): hub.setRemindersFromPage(on)
         case .openNotificationSettings: hub.openNotificationSettings()
+        case .openLocationSettings:
+            // Virt's own page in Settings, where Location is (a walk the page was told is `denied`)
+            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
         case .signOut, .deleteAccount:
             let ask = AccountAsk.decide(r, door: door, owner: friendSession?.isOwner == true, guest: guest,
                                         midWorkout: Engine.shared.board.midWorkout(now: Date()))
@@ -1055,6 +1058,15 @@ final class BridgeHandler: NSObject, WKScriptMessageHandler {
         // and none of these ever goes to the Engine
         if AppRequest.isRequest(object: body) {
             if let r = AppRequest.decode(object: body) { shell.pageAsked(r) }
+            return
+        }
+        // a walk (docs/walk-bridge.md): never the timer's path
+        if WalkMessage.isWalk(object: body) {
+            if let w = WalkMessage.decode(object: body) {
+                shell.pageHealthy()
+                Engine.shared.receiveWalk(w)
+            }
+            shell.pagePosted()
             return
         }
         // a guest's "Sign in with Apple" on the try-a-workout page: Virt's own first screen

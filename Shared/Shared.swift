@@ -49,6 +49,29 @@ struct TimerCommandIntent: LiveActivityIntent, AudioPlaybackIntent {
     }
 }
 
+/// A walk's lock-screen and Dynamic Island buttons (Pause, Resume, Finish; docs/walk-bridge.md). The same rules as
+/// `TimerCommandIntent`: it runs in Virt's process with the phone locked, never opens the app, asks nothing, and
+/// VirtCore's LockScreenButtonsTests reads it from here. (`AudioPlaybackIntent` too, as every lock-screen button here
+/// is, so it may run in the background like the timer's.)
+struct WalkCommandIntent: LiveActivityIntent, AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Walk button"
+    static let isDiscoverable = false
+    static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+    static let openAppWhenRun: Bool = false
+    @available(iOS 26.0, *)
+    static var supportedModes: IntentModes { .background }
+
+    @Parameter(title: "Command") var command: String
+
+    init() {}
+    init(_ c: WalkCommand) { self.command = c.rawValue }
+
+    func perform() async throws -> some IntentResult {
+        if let c = WalkCommand(rawValue: command) { await WalkSink.run(c) }
+        return .result()
+    }
+}
+
 /// Virt's colors, one definition for the app, its widgets and the Live Activity (Dec 2026 rebrand), matching the
 /// website's gold tokens (src/lib/training/gold/tokens.css). The rules: gold is lines, words, the mark, the next tap
 /// and "now", never a tinted fill; green means done; red only for an action that can't be taken back. The launch

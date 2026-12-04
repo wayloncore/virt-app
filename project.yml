@@ -60,7 +60,12 @@ targets:
         NSSupportsLiveActivities: true
         # the workout timer's zero sound with the phone locked (App/BackgroundSound.swift): during a workout only, Virt
         # keeps running with a mixable audio session and plays each zero itself, with no notification banner
-        UIBackgroundModes: [audio]
+        # location (Dec 2026): a walk the person started keeps measuring with the phone locked (App/Walks.swift), the
+        # blue indicator shown; only during a walk
+        UIBackgroundModes: [audio, location]
+        # walks: When In Use only (a walk always starts from a tap in Training); the route stays on the phone
+        NSLocationWhenInUseUsageDescription: "Virt uses your location only during a walk you start, to measure its distance and pace. Your route stays on this phone."
+        NSMotionUsageDescription: "Virt counts your steps during a walk you start."
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         # pure black, no image: the intro (App/Intro.swift) fades the cream V in on the same black

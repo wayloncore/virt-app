@@ -199,7 +199,7 @@ final class WalkTests: XCTestCase {
         XCTAssertTrue(WalkMessage.isWalk(object: ["type": "walk.lap"]))
         XCTAssertFalse(WalkMessage.isWalk(object: ["type": "timer.start"]))
         XCTAssertEqual(AppRequest.decode(object: ["type": "openLocationSettings"]), .openLocationSettings)
-        XCTAssertTrue(PageStart.script(build: 112).contains("walks: true"))
+        XCTAssertTrue(PageStart.script(build: 112).contains("app.walks = true;"))
     }
 
     func testTheEventCarriesNumbersOnly() throws {

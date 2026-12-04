@@ -1,6 +1,8 @@
 # Walks and push: the native plan (not built yet)
 
-Status: a plan for the lead to approve. Nothing here is in the app. Written Dec 2026 on `virt-next`, after the audit
+Status: section 1 (walks) is **built** on `virt-next` (Dec 2026), as planned here, and the page's contract is
+`docs/walk-bridge.md` (where they differ, that file wins: `busy` and `stopped`/`quiet` were added there). Section 2
+(push) is still a plan: it needs an APNs key only Tyler can make. Written Dec 2026 on `virt-next`, after the audit
 (`docs/audit-2026-12.md`, section 7). Every addition below is additive: build 111 and the website's current pages keep
 working, and saved data stays readable by the build before.
 

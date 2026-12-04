@@ -22,7 +22,15 @@ struct LockScreenTimer: View {
     @Environment(\.isLuminanceReduced) private var dimmed
 
     var body: some View {
-        if d.betweenSets == true { BetweenSets(title: title, d: d, dimmed: dimmed) } else if dimmed { dimmedBody } else { fullBody }
+        if let w = d.walk {
+            WalkLockScreen(title: title, d: d, w: w, dimmed: dimmed)
+        } else if d.betweenSets == true {
+            BetweenSets(title: title, d: d, dimmed: dimmed)
+        } else if dimmed {
+            dimmedBody
+        } else {
+            fullBody
+        }
     }
 
     /// StandBy scales this whole view up to fill the screen, so the clock gets most of the room.
@@ -226,6 +234,76 @@ struct Buttons: View {
             if let words = d.logButton { LogButton(words: words) }
         }
         // white on a neutral fill: gold is kept for Log set, the next tap (no gold-tinted fills, Dec 2026)
+        .buttonStyle(.bordered)
+        .tint(.white)
+        .font(.body.weight(.semibold))
+    }
+}
+
+// MARK: - A walk (Dec 2026, docs/walk-bridge.md)
+
+/// Miles where the phone uses them (the page formats its own; these are the lock screen's).
+var walkMiles: Bool { Locale.current.measurementSystem == .us }
+
+/// A walk on the lock screen: the moving time (the system counts it, so it keeps time with Virt asleep), the
+/// distance and pace as of the last update, and Pause or Resume and Finish. Same card limits as the timer.
+struct WalkLockScreen: View {
+    let title: String
+    let d: TimerDisplay
+    let w: WalkInfo
+    var dimmed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .lastTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Color.white.opacity(0.65))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    Label(w.paused ? "Paused" : "Walk", systemImage: "figure.walk").font(.headline)
+                        .foregroundStyle(w.paused ? Color.virtGold : Color.white).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 8)
+                ClockText(d: d).font(.system(size: dimmed ? 52 : 44, weight: .bold, design: .rounded)).foregroundStyle(Color.white)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+            }
+            WalkStats(w: w)
+            if !dimmed { WalkButtons(paused: w.paused).frame(maxWidth: .infinity) }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+}
+
+/// "1.24 km · 12:30 /km · 1,830 steps", one line, shrinking a little before it would clip.
+struct WalkStats: View {
+    let w: WalkInfo
+
+    var words: String {
+        var parts = [WalkFormat.distance(w.meters, miles: walkMiles), WalkFormat.pace(w.paceSecPerKm, miles: walkMiles)]
+        if let n = w.steps { parts.append("\(n) steps") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        Text(words).font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(.white.opacity(0.8))
+            .lineLimit(1).minimumScaleFactor(0.75)
+    }
+}
+
+/// Pause or Resume, and Finish: white on a neutral fill, like the timer's buttons (gold stays for the next tap).
+struct WalkButtons: View {
+    let paused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(intent: WalkCommandIntent(paused ? .resume : .pause)) {
+                Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
+                    .lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+            }
+            Button(intent: WalkCommandIntent(.stop)) {
+                Label("Finish", systemImage: "stop.fill").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+            }
+        }
         .buttonStyle(.bordered)
         .tint(.white)
         .font(.body.weight(.semibold))

@@ -46,6 +46,14 @@ import WidgetKit
     private var dismissal = ActivityDismissal()
     private var activityShownKey: String?
     private var chimeTimer: Timer?
+    /// The walk going, if one is (VirtCore's WalkBoard), its route (on this phone only), and its sensors.
+    var walk: WalkBoard?
+    var walkRoute: [[Double]] = []
+    let walkTracker = WalkTracker()
+    var walkFixesSinceSave = 0
+    var walkEventTimer: Timer?
+    /// When the Live Activity was last given the walk (at most every 5 s from fixes).
+    var walkActivityAt: Date?
     /// Looks again when the sound keeper's rule lapses by itself (SoundKeeper.nextCheck).
     private var keeperStopTimer: Timer?
     /// True while Virt isn't on the screen (from the moment it starts to leave: the lock, the Home Screen, Control
@@ -107,6 +115,8 @@ import WidgetKit
         let left = Activity<VirtTimerAttributes>.activities
         activity = left.first
         for extra in left.dropFirst() { Task { await extra.end(nil, dismissalPolicy: .immediate) } }
+        // a walk that was going when iOS ended Virt: it carries on (or its file goes, if it can't be one any more)
+        restoreWalk(now: now)
         // the workout timer never schedules a notification (Tyler, Nov 27: "I don't want all those notifications"):
         // any left waiting from an earlier build go
         UNUserNotificationCenter.current().getPendingNotificationRequests { reqs in
@@ -132,6 +142,9 @@ import WidgetKit
         case .workoutFinish: SoundBoard.shared.play(.finish)
         default: break
         }
+        // a walk and a workout never at once (VirtCore's WalkRule): while a walk goes, the page's workout and timer
+        // starts are ignored
+        guard WalkRule.acceptsTimer(message, walk: walk) else { return }
         // a finished or closed workout isn't live, whatever the last `today` said
         if case .workoutFinish = message, pageLive != nil { pageLive = false; pageLiveAt = Date() }
         if case .workoutClose = message, pageLive != nil { pageLive = false; pageLiveAt = Date() }
@@ -173,6 +186,7 @@ import WidgetKit
     /// reminders forget that person's day, any timer and its Live Activity end, and the friendly reminders ask comes
     /// again for whoever signs in next.
     func startFresh() {
+        endWalk()
         board = TimerBoard()
         queue = CommandQueue()
         pendingLogs = PendingLogs()
@@ -233,6 +247,7 @@ import WidgetKit
     /// takes it over when it hears.
     func startRest(seconds: Int) {
         let now = Date()
+        if walk?.active == true { return }  // never a rest during a walk (WalkRule)
         board.startNativeRest(seconds: seconds, now: now)
         refresh()
         flush(queue.add(.rest(endsAt: now.addingTimeInterval(TimeInterval(seconds))), now: now))
@@ -254,6 +269,8 @@ import WidgetKit
         let held = pendingLogs.take(now: now)
         keepPendingLogs()
         for c in held { deliver(c) }
+        // a walk found running at page load: the page hears it straight away
+        if walk != nil { sendWalkEvent() }
     }
 
     /// A Log set press for the page: handed over now when Training is up, otherwise held (on the phone) until it is.
@@ -289,6 +306,8 @@ import WidgetKit
             case .timer(let t): sentCommands.append(t.rawValue)
             case .button(let t, _): sentCommands.append(t.rawValue)
             case .log: sentCommands.append("log")
+            case .walkButton(let w, _): sentCommands.append(w.rawValue)
+            case .walk: break
             }
         }
         if !commands.isEmpty { onChange?() }
@@ -452,7 +471,10 @@ import WidgetKit
             activityNote = "not allowed"
             return
         }
-        let step = activityPlan.next(display: board.display(now: now), workoutGoing: board.workout != nil, now: now)
+        // a walk shows instead of the timer (they never run at once)
+        let display = walk.map { $0.display(now: now) } ?? board.display(now: now)
+        let step = activityPlan.next(display: display, workoutGoing: board.workout != nil || walk != nil, now: now)
+        walkActivityAt = now
         switch step {
         case .show(let d):
             cancelActivityEnd()
@@ -487,7 +509,7 @@ import WidgetKit
             activityNote = "on"
         } else if allowNew, dismissal.mayStart(key: activityKey(d)) {
             do {
-                activity = try Activity.request(attributes: VirtTimerAttributes(title: board.title),
+                activity = try Activity.request(attributes: VirtTimerAttributes(title: walk?.title ?? board.title),
                                                 content: ActivityContent(state: d, staleDate: stale), pushType: nil)
                 activityShownKey = activityKey(d)
                 activityNote = "on"
@@ -606,13 +628,14 @@ import WidgetKit
 
     /// A workout the page never finished lets the screen sleep after a quiet spell; check once a minute while on.
     private func armQuietCheck() {
-        let on = board.workout != nil || pageScreen == .workout
+        let on = board.workout != nil || pageScreen == .workout || walk != nil
         if on && quietTimer == nil {
             quietTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
                 Task { @MainActor in
                     self.applyAwake(now: Date())
                     // between sets, the activity goes once the workout's gone quiet
                     if self.board.countdown == nil { self.updateActivity(now: Date()) }
+                    self.checkWalkQuiet(now: Date())
                 }
             }
         } else if !on {
@@ -648,6 +671,7 @@ import WidgetKit
         parts.append("cue \(keeper.nextCueAt.map { String(Int($0.timeIntervalSince1970.rounded())) } ?? "none")")
         parts.append("keeper-seen \(keeper.history.isEmpty ? "none" : keeper.history.joined(separator: ">"))")
         parts.append("held \(pendingLogs.count)")
+        parts.append(walk.map { "walk \($0.state.rawValue) \(Int($0.meters.rounded())) m" } ?? "walk none")
         #if DEBUG
         parts.append("locked-read \(LockedRead.summary)")
         parts.append("intents \(IntentAudit.summary)")
@@ -655,6 +679,178 @@ import WidgetKit
         parts.append("sent \(sentCommands.isEmpty ? "none" : sentCommands.joined(separator: ","))")
         parts.append("intro \(introSeen.joined(separator: ">"))")
         return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Walks (docs/walk-bridge.md; the rules are VirtCore's WalkBoard)
+
+extension Engine {
+    /// The page's `walk.*` messages.
+    func receiveWalk(_ m: WalkMessage) {
+        let now = Date()
+        switch m {
+        case .start(let id, let title):
+            // one walk at a time: a start while one goes just says what's going
+            if let w = walk, w.active { return sendWalkEvent() }
+            guard WalkRule.canStartWalk(board: board, live: liveWorkout(now: now), now: now) else {
+                return sendWalk(WalkEvent.refused(id: id, state: "busy", reason: "workout", now: now))
+            }
+            guard walkTracker.permission != .denied else {
+                return sendWalk(WalkEvent.refused(id: id, state: "denied", reason: "location", now: now))
+            }
+            walk = WalkBoard(id: id, title: title ?? "Walk", now: now)
+            walkRoute = []
+            walkTracker.start(since: now)
+            walkChanged(now: now, save: true)
+        case .pause(let id):
+            guard var w = walk, w.id == id else { return }
+            w.pause(now: now)
+            walk = w
+            walkChanged(now: now, save: true)
+        case .resume(let id):
+            guard var w = walk, w.id == id else { return }
+            w.resume(now: now)
+            walk = w
+            walkChanged(now: now, save: true)
+        case .stop(let id, _):
+            // kept or discarded, the page decides what to save; the route goes either way
+            guard var w = walk, w.id == id else { return }
+            w.stop(now: now)
+            walk = w
+            sendWalkEvent()
+            endWalk()
+        }
+    }
+
+    /// The walk's lock-screen buttons (WalkCommandIntent runs in the app): applied at once, then handed to the page
+    /// with the moment they were pressed.
+    func walkCommand(_ c: WalkCommand) {
+        let now = Date()
+        guard var w = walk, w.active else { return }
+        switch c {
+        case .pause: w.pause(now: now)
+        case .resume: w.resume(now: now)
+        case .stop: w.stop(now: now)
+        }
+        walk = w
+        page?.send(page: .walkButton(c, at: now))
+        if c == .stop {
+            // the page saves it when it hears; the summary waits in the board until then
+            walkChanged(now: now, save: true)
+            walkTracker.stop()
+        } else {
+            walkChanged(now: now, save: true)
+        }
+    }
+
+    func walkFixes(_ fixes: [WalkFix]) {
+        guard var w = walk, w.active else { return }
+        let now = Date()
+        var kept = 0
+        for f in fixes where w.add(f, now: now) {
+            kept += 1
+            if walkRoute.count < WalkStore.maxPoints { walkRoute.append([f.latitude, f.longitude, f.at.timeIntervalSince1970]) }
+        }
+        walk = w
+        walkFixesSinceSave += kept
+        let save = walkFixesSinceSave >= 10
+        if save { walkFixesSinceSave = 0 }
+        // the activity at most every 5 s (iOS budgets its updates), the page every second while Virt is open
+        let due = walkActivityAt.map { now.timeIntervalSince($0) >= 5 } ?? true
+        if due || save { walkChanged(now: now, save: save) }
+    }
+
+    func walkSteps(_ n: Int) {
+        guard var w = walk, w.active else { return }
+        w.setSteps(n)
+        walk = w
+    }
+
+    /// Location turned off for Virt (asked and refused, or changed in Settings mid-walk): the page hears `denied`,
+    /// and the walk stops with what it had.
+    func walkPermission(denied: Bool) {
+        guard denied, var w = walk, w.active else { return }
+        w.stop(now: Date(), reason: "denied")
+        walk = w
+        var e = w.event(now: Date())
+        e.state = "denied"
+        e.reason = "location"
+        e.accuracy = "none"
+        sendWalk(e)
+        endWalk()
+    }
+
+    /// No fix and no button for 30 minutes: it ends (the page hears `stopped`, reason `quiet`).
+    func checkWalkQuiet(now: Date) {
+        // finished from the lock screen and never saved by the page (it stayed asleep): gone after the same 30 minutes
+        if let w = walk, w.state == .stopped, let e = w.endedAt, now.timeIntervalSince(e) > WalkBoard.quietLimit { return endWalk() }
+        guard var w = walk, w.isQuiet(now: now) else { return }
+        w.stop(now: now, reason: "quiet")
+        walk = w
+        sendWalkEvent()
+        endWalk()
+    }
+
+    /// The walk as it stands, to the page (`kinetic:walk`).
+    func sendWalkEvent() {
+        guard let w = walk else { return }
+        sendWalk(w.event(now: Date()))
+    }
+
+    func sendWalk(_ e: WalkEvent) {
+        page?.send(page: .walk(e))
+    }
+
+    /// After a change: kept on the phone (when `save`), the Live Activity, the page.
+    func walkChanged(now: Date, save: Bool) {
+        if save, let w = walk { WalkStore.save(WalkStore.File(board: w, route: walkRoute)) }
+        refresh()
+        sendWalkEvent()
+        armWalkEvents()
+    }
+
+    /// The walk's over (saved, discarded, quiet, denied, signed out): the sensors stop, the file goes, the activity ends.
+    func endWalk() {
+        walkTracker.stop()
+        WalkStore.delete()
+        walk = nil
+        walkRoute = []
+        walkFixesSinceSave = 0
+        walkEventTimer?.invalidate()
+        walkEventTimer = nil
+        refresh()
+    }
+
+    /// Once a second while a walk goes and Virt is open, the page hears it (a page asleep in the background isn't
+    /// sent anything: it hears the walk when it loads or comes forward).
+    func armWalkEvents() {
+        guard walk != nil, walkEventTimer == nil else { return }
+        walkEventTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            Task { @MainActor in
+                guard Engine.shared.walk != nil else {
+                    Engine.shared.walkEventTimer?.invalidate()
+                    Engine.shared.walkEventTimer = nil
+                    return
+                }
+                if UIApplication.shared.applicationState == .active { Engine.shared.sendWalkEvent() }
+            }
+        }
+    }
+
+    func restoreWalk(now: Date) {
+        guard let f = WalkStore.load() else { return }
+        guard let w = WalkBoard.restored(f.board, now: now) else { return WalkStore.delete() }
+        walk = w
+        walkRoute = f.route
+        walkTracker.start(since: w.startedAt)
+        armWalkEvents()
+    }
+}
+
+/// A walk's lock-screen buttons arrive here (WalkCommandIntent runs in the app).
+enum WalkSink {
+    static func run(_ c: WalkCommand) async {
+        await MainActor.run { Engine.shared.walkCommand(c) }
     }
 }
 

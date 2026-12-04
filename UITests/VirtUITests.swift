@@ -816,6 +816,98 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["handler: yes"].exists, "cancelled: still signed in, same page")
     }
 
+    // MARK: - Walks (Dec 2026, docs/walk-bridge.md)
+
+    /// The walk bridge end to end with made-up fixes (`-uitest-walk`: a straight walk at 1.4 m/s, no permission asked):
+    /// a walk can't start during a workout (`busy`), the page hears `kinetic:walk` with growing meters, a rest can't
+    /// start during a walk, Pause and Resume, the Live Activity, and Finish ends it with nothing left behind.
+    func testAWalkThroughTheBridge() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.walkPage], args: ["-uitest-walk"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
+        XCTAssertTrue(web.staticTexts["walks: yes"].exists, "kineticApp.walks")
+
+        // a workout going: no walk
+        web.buttons["Start rest"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "timer rest:"), status(app))
+        web.buttons["Start walk"].tap()
+        XCTAssertTrue(web.staticTexts["walk: busy"].waitForExistence(timeout: 10), "busy during a workout")
+        XCTAssertTrue(status(app).contains("walk none"), status(app))
+        web.buttons["Finish rest"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "timer none"), status(app))
+
+        web.buttons["Start walk"].tap()
+        XCTAssertTrue(web.staticTexts["walk: running"].waitForExistence(timeout: 10), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "walk running"), status(app))
+        XCTAssertTrue(web.staticTexts["moved: yes"].waitForExistence(timeout: 20), "the meters grow: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "activity on", 5), status(app))
+
+        // a rest can't start during a walk
+        web.buttons["Start rest"].tap()
+        sleep(2)
+        XCTAssertTrue(status(app).contains("timer none"), "no timer during a walk: \(status(app))")
+
+        web.buttons["Pause walk"].tap()
+        XCTAssertTrue(web.staticTexts["walk: paused"].waitForExistence(timeout: 10), status(app))
+        web.buttons["Resume walk"].tap()
+        XCTAssertTrue(web.staticTexts["walk: running"].waitForExistence(timeout: 10), status(app))
+
+        // the Live Activity: the Dynamic Island, then the lock-screen view in Notification Center
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        shot("walk-island")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.005))
+        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
+        sleep(3)
+        shot("walk-live-activity")
+        XCUIDevice.shared.press(.home)
+        sleep(1)
+        app.activate()
+
+        XCTAssertTrue(web.buttons["Finish walk"].waitForExistence(timeout: 10))
+        web.buttons["Finish walk"].tap()
+        XCTAssertTrue(web.staticTexts["walk: stopped"].waitForExistence(timeout: 10), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "walk none"), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "activity off"), status(app))
+    }
+
+    /// Stands in for Training's walk screen (docs/walk-bridge.md): posts walk.* and shows each kinetic:walk.
+    static let walkPage = """
+    <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#09090a"></head>
+    <body style="font: 17px -apple-system; margin: 0; padding: 20px 18px; background: #09090a; color: #f4eee2">
+    <h2 style="margin: 0 0 10px">Walk</h2>
+    <p id="has">handler: no</p>
+    <p id="walks">walks: no</p>
+    <p><button onclick="start()" style="font-size: 18px">Start walk</button>
+    <button onclick="post({ type: 'walk.pause', id })" style="font-size: 18px">Pause walk</button>
+    <button onclick="post({ type: 'walk.resume', id })" style="font-size: 18px">Resume walk</button>
+    <button onclick="post({ type: 'walk.stop', id, keep: true })" style="font-size: 18px">Finish walk</button></p>
+    <p><button onclick="rest()" style="font-size: 18px">Start rest</button>
+    <button onclick="finRest()" style="font-size: 18px">Finish rest</button></p>
+    <p id="state">walk: none</p>
+    <p id="meters">meters: 0</p>
+    <p id="moved">moved: no</p>
+    <script>
+    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
+    document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
+    document.getElementById('walks').textContent = (window.kineticApp || {}).walks === true ? 'walks: yes' : 'walks: no';
+    const post = (m) => h && h.postMessage(m);
+    let id = '', rs = 0;
+    function start() { id = 'walk:' + Date.now(); post({ type: 'walk.start', id, title: 'Evening walk' }); }
+    function rest() { rs = Date.now(); post({ type: 'workout.start', title: 'Bridge test' });
+      post({ type: 'timer.start', id: 'rest:' + rs, kind: 'rest', label: 'Rest', endsAt: rs + 90000, startedAt: rs }); }
+    function finRest() { post({ type: 'timer.cancel', id: 'rest:' + rs }); post({ type: 'workout.finish', summary: { mins: 1, exercises: 1, sets: 1, steps: 0 } }); }
+    addEventListener('kinetic:walk', (e) => {
+      const d = e.detail || {};
+      document.getElementById('state').textContent = 'walk: ' + d.state;
+      document.getElementById('meters').textContent = 'meters: ' + d.meters;
+      if (d.meters > 0) document.getElementById('moved').textContent = 'moved: yes';
+    });
+    </script></body></html>
+    """
+
     /// Stands in for the You tab: reads kineticApp.prefs at load, posts prefs (and, as an older page would, Lock after)
     /// and account asks, and shows each kinetic:prefs event.
     static let prefsPage = """
