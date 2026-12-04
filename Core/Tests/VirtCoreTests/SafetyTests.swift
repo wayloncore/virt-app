@@ -137,7 +137,7 @@ final class SafetyTests: XCTestCase {
         b.apply(.skip, now: s(100))
         XCTAssertNil(b.countdown, "no invented 1:00 rest")
         XCTAssertTrue(b.alerts(now: s(100)).isEmpty)
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, now: s(100 + SoundKeeper.margin + 1)))
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, live: false, now: s(100 + SoundKeeper.margin + 1)))
     }
 
     // MARK: - M3: stale upcoming

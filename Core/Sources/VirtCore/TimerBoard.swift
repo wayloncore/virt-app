@@ -330,6 +330,18 @@ public struct TimerBoard: Equatable, Sendable {
         return [end] + c.upcoming.map { end.addingTimeInterval($0.after) }
     }
 
+    /// The last sign of the workout at or before `now`: a page message, a lock-screen button, or a zero that came.
+    public func lastSign(before now: Date) -> Date? {
+        ([lastMessageAt, lastButtonAt, lastZero(before: now)].compactMap { $0 }.filter { $0 <= now }).max()
+    }
+
+    /// A workout or timer is up and there's been a sign of it within `quietLimit`. Unlike `midWorkout`, a zero still
+    /// ahead isn't a sign by itself, so a far-off end can't keep the sound keeper going (Dec 2026, audit H3).
+    public func recentlyActive(now: Date) -> Bool {
+        guard workout != nil || countdown != nil, let last = lastSign(before: now) else { return false }
+        return now.timeIntervalSince(last) < Self.quietLimit
+    }
+
     /// The last zero that has come (a step's end, or the last countdown that ended), for the sound keeper's margin.
     public func lastZero(before now: Date) -> Date? {
         let passed = zeros().filter { $0 <= now } + [lastEnd?.at].compactMap { $0 }.filter { $0 <= now }

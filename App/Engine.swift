@@ -42,7 +42,7 @@ import WidgetKit
     private var activityQueued: ActivityContent<TimerDisplay>?
     private var activityUpdating = false
     private var chimeTimer: Timer?
-    /// Stops the sound keeper once the margin after the last zero is over (SoundKeeper.margin).
+    /// Looks again when the sound keeper's rule lapses by itself (SoundKeeper.nextCheck).
     private var keeperStopTimer: Timer?
     /// True while Virt isn't on the screen (from the moment it starts to leave: the lock, the Home Screen, Control
     /// Center), which is when the lock-screen sound keeper runs. The test build's `-uitest-keeper-away` keeps it true
@@ -419,17 +419,18 @@ import WidgetKit
     /// notifications"): if the keeper can't play (a call took the audio), that zero is silent and the keeper comes back
     /// after. The Live Activity still shows the timer.
     private func updateKeeper(now: Date) {
-        // only toward a zero within the 45-minute rule, and for a short margin after the last one (audit H3)
-        let run = SoundKeeper.shouldRun(soundsOn: SoundBoard.shared.enabled, away: away || keeperAwayForTest, board: board, now: now)
+        // while the workout is live, as build 111 does, never on a far-off zero alone (audit H3)
+        let run = SoundKeeper.shouldRun(soundsOn: SoundBoard.shared.enabled, away: away || keeperAwayForTest, board: board,
+                                        live: liveWorkout(now: now), now: now)
         // Sounds off: no zeros at all (a count-in already sounding stops)
         let cues = SoundBoard.shared.enabled ? SoundKeeper.cues(board: board, style: SoundBoard.shared.style, now: now) : []
         BackgroundSound.shared.update(run: run, cues: cues, now: now)
-        // running on the margin after the last zero: look again when it's over, so the loop stops on time even if
-        // nothing else happens
+        // look again when the rule can change by itself (the margin ends, the workout goes quiet past 45 minutes), so
+        // the loop stops on time even if nothing else happens
         keeperStopTimer?.invalidate()
         keeperStopTimer = nil
-        if run, cues.isEmpty, let last = board.lastZero(before: now) {
-            let t = Timer(fire: last.addingTimeInterval(SoundKeeper.margin + 0.5), interval: 0, repeats: false) { _ in
+        if run, let at = SoundKeeper.nextCheck(board: board, now: now) {
+            let t = Timer(fire: at.addingTimeInterval(0.5), interval: 0, repeats: false) { _ in
                 Task { @MainActor in self.refresh() }
             }
             RunLoop.main.add(t, forMode: .common)

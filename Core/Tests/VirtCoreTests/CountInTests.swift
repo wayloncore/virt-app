@@ -129,7 +129,7 @@ final class CountInTests: XCTestCase {
 
     func testSoundsOffIsSilence() {
         let b = board(ends: 60)
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: false, away: true, board: b, now: s(58)))
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: false, away: true, board: b, live: true, now: s(58)))
         // Engine hands the keeper no zeros with Sounds off, so one counting in stops
         XCTAssertFalse(SoundKeeper.keeps(playAt: s(57), zeroAt: s(60), sounding: true, wanted: false, now: s(58)))
     }

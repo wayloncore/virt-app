@@ -352,7 +352,7 @@ final class VirtUITests: XCTestCase {
 
     /// The zero sound with the phone locked (Tyler, Nov 27): the sound keeper follows the timer. The test build's
     /// `-uitest-keeper-away` counts the app as away, so the status line can be read with it open: on with a zero
-    /// scheduled while resting, off while paused (Dec 2026: only toward a zero), nothing after a skip, off when the workout ends. No
+    /// scheduled while resting, nothing scheduled while paused or after a skip, off when the workout ends. No
     /// notification permission is asked when a workout starts (the timer has no notifications).
     func testSoundKeeperFollowsTheTimer() {
         let app = launch(env: ["VIRT_TEST_HTML": Self.page], args: ["-uitest-keeper-away"])
@@ -376,12 +376,10 @@ final class VirtUITests: XCTestCase {
         app.buttons["dbg-pause"].tap()
         XCTAssertTrue(waitStatus(app, contains: "paused"), status(app))
         XCTAssertTrue(waitStatus(app, contains: "cue none", 5), "nothing to play while paused: \(status(app))")
-        // Dec 2026 (audit H3): no zero ahead, no silent loop; a lock-screen button starts it again
-        XCTAssertTrue(waitStatus(app, contains: "sound keeper off", 5), "paused: the loop stops: \(status(app))")
+        XCTAssertTrue(status(app).contains("sound keeper on"), "still the workout: \(status(app))")
 
         app.buttons["dbg-resume"].tap()
         XCTAssertTrue(waitStatus(app, contains: "running"), status(app))
-        XCTAssertTrue(waitStatus(app, contains: "sound keeper on", 10), "resumed: on again: \(status(app))")
         XCTAssertTrue(status(app).range(of: #"cue \d+"#, options: .regularExpression) != nil, "the zero is back: \(status(app))")
 
         app.buttons["dbg-skip"].tap()

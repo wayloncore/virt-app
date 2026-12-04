@@ -16,53 +16,57 @@ final class SoundKeeperTests: XCTestCase {
 
     func testRunsOnlyDuringAWorkoutWithVirtAwayAndSoundsOn() {
         let b = resting()
-        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, now: s(5)), "a running countdown")
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: false, away: true, board: b, now: s(5)), "Sounds off: no keeper")
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: false, board: b, now: s(5)),
+        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, live: true, now: s(5)))
+        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, live: false, now: s(5)),
+                      "a running countdown is enough, whatever the page last said")
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: false, away: true, board: b, live: true, now: s(5)), "Sounds off: no keeper")
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: false, board: b, live: true, now: s(5)),
                        "Virt on the screen plays its own sounds, as before")
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: TimerBoard(), now: s(5)), "no workout")
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: TimerBoard(), live: false, now: s(5)), "no workout")
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: TimerBoard(), live: true, now: s(5)),
+                       "the page's word alone, with nothing on the board, isn't a workout")
     }
 
-    /// Dec 2026 (audit H3): the silent loop has hard limits. It runs only while a zero is coming within the 45-minute
-    /// rule, and for `margin` after the last one; paused or between sets it stops (a lock-screen button starts it
-    /// again with the rest it starts).
-    func testTheLoopStopsAfterTheLastZeroAndWhilePaused() {
+    func testBetweenSetsAndPausedItKeepsGoingWhileTheWorkoutIsLive() {
         var b = resting()
         b.apply(.pause, now: s(10))
         XCTAssertTrue(b.alerts(now: s(11)).isEmpty)
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, now: s(11)), "paused: no zero to play")
-        b.apply(.resume, now: s(20))
-        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, now: s(21)))
-        // the rest ended: on for the margin (the page's next step usually follows at once), then off
+        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, live: true, now: s(11)), "paused mid-workout")
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, live: false, now: s(11 + SoundKeeper.margin)),
+                       "the page said the workout's over")
+        // the rest ended; between sets, so a Log set from the lock screen starts a rest that sounds
         var c = resting(30)
         c.apply(.timerEnd(id: "rest:0"), now: s(30))
-        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: c, now: s(30 + SoundKeeper.margin - 1)))
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: c, now: s(30 + SoundKeeper.margin + 1)),
-                       "between sets: off until a rest starts")
-        // the page asleep at the zero: its zero came and went, nothing follows
-        let d = resting(30)
-        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: d, now: s(31)))
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: d, now: s(30 + SoundKeeper.margin + 1)),
-                       "never past the last zero plus the margin")
-        // a Log set rest from the lock screen starts it again
-        var e = c
-        e.apply(.setNext(NextSet(exercise: "Chest press", set: 2, of: 3, label: "Chest press · set 2 of 3", rest: 60)), now: s(100))
-        e.logSet(now: s(120))
-        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: e, now: s(121)))
+        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: c, live: true, now: s(60)))
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: c, live: true, now: s(30 + TimerBoard.quietLimit + 1)),
+                       "quiet past the limit: stops, never outside a workout")
+        XCTAssertEqual(SoundKeeper.nextCheck(board: c, now: s(60)), s(30 + TimerBoard.quietLimit), "the app looks again when it lapses")
         c.apply(.workoutClose, now: s(70))
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: c, now: s(71)), "workout over")
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: c, live: false, now: s(71)), "workout over")
     }
 
-    /// A zero further out than the 45-minute rule never starts the loop, and the board ignores an end hours away.
-    func testAFarZeroNeverKeepsTheLoopGoing() {
-        let far = resting(TimerBoard.quietLimit + 60)
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: far, now: s(1)))
-        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: far, now: s(120)), "once it's within reach")
+    /// Dec 2026 (audit H3): a zero far ahead never keeps the loop going by itself. A 2 h 50 min rest with no sign of the
+    /// workout for 45 minutes: off, until its zero comes within reach.
+    func testAFarZeroNeverKeepsTheLoopGoingAlone() {
+        let len: TimeInterval = Limits.maxAhead - 600
+        let far = resting(len)
+        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: far, live: true, now: s(60)), "just started: a fresh sign")
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: far, live: true, now: s(TimerBoard.quietLimit + 1)),
+                       "quiet for 45 minutes, the zero still far: off (build 111 kept going)")
+        XCTAssertEqual(SoundKeeper.nextCheck(board: far, now: s(TimerBoard.quietLimit + 1)), s(len - TimerBoard.quietLimit))
+        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: far, live: true, now: s(len - 60)), "within reach again")
         var b = TimerBoard()
         b.apply(.workoutStart(title: "Legs A"), now: s(0))
         b.apply(.timerStart(TimerStart(id: "rest:far", kind: .rest, label: "Rest", endsAt: s(Limits.maxAhead + 1), startedAt: s(0), next: "")), now: s(0))
-        XCTAssertNil(b.countdown, "an end past Limits.maxAhead is ignored")
-        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, now: s(1)))
+        XCTAssertNil(b.countdown, "an end past Limits.maxAhead is refused")
+    }
+
+    /// The page asleep at the zero, nothing following, and the page's own word that the workout's over: on only for
+    /// the margin, so the zero sound rings out.
+    func testTheMarginAfterTheLastZero() {
+        let d = resting(30)
+        XCTAssertTrue(SoundKeeper.shouldRun(soundsOn: true, away: true, board: d, live: false, now: s(31)))
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: d, live: false, now: s(30 + SoundKeeper.margin + 1)))
     }
 
     func testCuesStartEarlyByTheirLeadIn() {
