@@ -632,6 +632,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                                       bundled: bundled,
                                       reload: { [weak self] in self?.loadFromWebsite() })
         let host = UIHostingController(rootView: SettingsView(account: account) { [weak self] in self?.dismiss(animated: true) })
+        // the brand is dark: the sheet's rows too, whatever the phone's own appearance (SwiftUI's preferredColorScheme
+        // didn't reach a sheet presented from UIKit: its rows drew light on the Dec 4 Mac run)
+        host.overrideUserInterfaceStyle = .dark
         present(host, animated: true)
     }
 
@@ -742,8 +745,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             // the bundle's own page was refused as not app-bound (it shouldn't be: "virt-app:" is in the list): the
             // website instead, never a dead end
             if bundled, failing == nil || Navigation.isBundled(failing) { return bundleWouldNotLoad() }
-            // a page outside the app's domains: Safari, not a dead end (web pages only)
-            if let u = failing, Navigation.opensOutside(u) { UIApplication.shared.open(u) }
+            // a page outside the app's domains: Safari, not a dead end (web pages only; never from the test door)
+            if !(testing && door == .tyler), let u = failing, Navigation.opensOutside(u) { UIApplication.shared.open(u) }
             return
         }
         let code = e.domain == NSURLErrorDomain ? e.code : nil
@@ -819,6 +822,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             }
             decisionHandler(.allow)
         case .openOutside:
+            // the test build's studio door: the studio's sign-in (Cloudflare Access) left Virt, so its redirect is
+            // simply not followed, rather than sending the simulator to Safari mid-test
+            if testing && door == .tyler { return decisionHandler(.cancel) }
             if let url = action.request.url, Navigation.opensOutside(url) { UIApplication.shared.open(url) }
             decisionHandler(.cancel)
         case .block:
@@ -988,8 +994,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         actions.append(("logheld", {
             Engine.shared.pageAsleepForTest()
             press(.log)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Engine.shared.pageReady() }
         }))
+        // the page is up again (after logheld): what's held is handed over
+        actions.append(("wake", { Engine.shared.pageReady() }))
         actions.append(("rest", { Engine.shared.startRest(seconds: 90) }))
         actions.append(("start", { Engine.shared.startToday() }))
         actions.append(("settings", { [weak self] in self?.showSettings() }))

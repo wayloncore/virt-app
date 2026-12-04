@@ -47,7 +47,7 @@ struct SettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(s.name).foregroundStyle(soundsOn ? Color.primary : Color.secondary)
-                    Text(s.detail).font(.caption).foregroundStyle(.secondary)
+                    Text(s.detail).font(.caption).foregroundStyle(Color.virtMuted)  // muted, not the button's gold
                 }
                 Spacer()
                 if s == style {

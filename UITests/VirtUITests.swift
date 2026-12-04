@@ -604,9 +604,11 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(status(app).contains("held 0"), status(app))
         XCTAssertTrue(app.buttons["dbg-logheld"].waitForExistence(timeout: 10))
         app.buttons["dbg-logheld"].tap()
-        XCTAssertTrue(waitStatus(app, contains: "held 1", 3), "the press waits for the page: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "held 1", 5), "the press waits for the page: \(status(app))")
         XCTAssertTrue(status(app).contains("timer virt-rest:"), "its rest started with the page asleep: \(status(app))")
         XCTAssertFalse(web.staticTexts["logged: 1"].exists, "not handed to a sleeping page")
+        // the page wakes when the test says (no timer racing the checks above)
+        app.buttons["dbg-wake"].tap()
         XCTAssertTrue(web.staticTexts["logged: 1"].waitForExistence(timeout: 10), "handed over once the page was up: \(status(app))")
         XCTAssertTrue(web.staticTexts["log id: yes"].exists, "with its own id")
         XCTAssertTrue(waitStatus(app, contains: "held 0", 5), status(app))
@@ -642,7 +644,9 @@ final class VirtUITests: XCTestCase {
     /// No lock (Tyler, Nov 28: "the phone might need the Face ID to log in with Apple, but not to log into the app
     /// ever"): a fresh launch fades the V in, holds it, fades it to black, and lands in Training by itself. Nothing asks for Face ID or the passcode on the way: no Unlock button, no system prompt.
     func testAFreshLaunchGoesStraightIntoTraining() {
-        let app = launch(env: ["VIRT_TEST_HTML": Self.page], waitForIntro: false)
+        // the intro at a quarter of its speed (about 4.4 s before the fade out), so the test sees it on a slow
+        // simulator: the still intro is under 2 s at full speed
+        let app = launch(env: ["VIRT_TEST_HTML": Self.page, "VIRT_INTRO_RATE": "0.25"], waitForIntro: false)
         let intro = app.otherElements["intro"]
         XCTAssertTrue(intro.waitForExistence(timeout: 10), "the intro first")
         usleep(1_000_000)
@@ -881,9 +885,9 @@ final class VirtUITests: XCTestCase {
     <p id="has">handler: no</p>
     <p id="walks">walks: no</p>
     <p><button onclick="start()" style="font-size: 18px">Start walk</button>
-    <button onclick="post({ type: 'walk.pause', id })" style="font-size: 18px">Pause walk</button>
-    <button onclick="post({ type: 'walk.resume', id })" style="font-size: 18px">Resume walk</button>
-    <button onclick="post({ type: 'walk.stop', id, keep: true })" style="font-size: 18px">Finish walk</button></p>
+    <button onclick="walkPause()" style="font-size: 18px">Pause walk</button>
+    <button onclick="walkResume()" style="font-size: 18px">Resume walk</button>
+    <button onclick="walkFinish()" style="font-size: 18px">Finish walk</button></p>
     <p><button onclick="rest()" style="font-size: 18px">Start rest</button>
     <button onclick="finRest()" style="font-size: 18px">Finish rest</button></p>
     <p id="state">walk: none</p>
@@ -894,8 +898,12 @@ final class VirtUITests: XCTestCase {
     document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
     document.getElementById('walks').textContent = (window.kineticApp || {}).walks === true ? 'walks: yes' : 'walks: no';
     const post = (m) => h && h.postMessage(m);
-    let id = '', rs = 0;
-    function start() { id = 'walk:' + Date.now(); post({ type: 'walk.start', id, title: 'Evening walk' }); }
+    // (named functions: inside an inline onclick, a bare `id` is the button's own id attribute, "")
+    let walkId = '', rs = 0;
+    function start() { walkId = 'walk:' + Date.now(); post({ type: 'walk.start', id: walkId, title: 'Evening walk' }); }
+    function walkPause() { post({ type: 'walk.pause', id: walkId }); }
+    function walkResume() { post({ type: 'walk.resume', id: walkId }); }
+    function walkFinish() { post({ type: 'walk.stop', id: walkId, keep: true }); }
     function rest() { rs = Date.now(); post({ type: 'workout.start', title: 'Bridge test' });
       post({ type: 'timer.start', id: 'rest:' + rs, kind: 'rest', label: 'Rest', endsAt: rs + 90000, startedAt: rs }); }
     function finRest() { post({ type: 'timer.cancel', id: 'rest:' + rs }); post({ type: 'workout.finish', summary: { mins: 1, exercises: 1, sets: 1, steps: 0 } }); }
