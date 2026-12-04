@@ -74,21 +74,16 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.tyleralocke.virt
             CFBundleURLSchemes: [virt]
-        # the web view is bound to the studio's domains (and train.time2play.live, the friends' Training) so Training's
-        # service worker and the kinetic bridge run; the same list as VirtCore's Navigation.appBoundDomains
-        # (DoorTests checks they match)
+        # the web view is bound to Training's domains (train.time2play.live, everyone's; the studio for the test build's
+        # stand-in pages) so Training's service worker and the kinetic bridge run; the same list as VirtCore's
+        # Navigation.appBoundDomains (DoorTests checks they match)
         WKAppBoundDomains:
           - tyleralocke.com
           - studio.tyleralocke.com
-          - proud-unit-177a.cloudflareaccess.com
-          - challenges.cloudflare.com
-          - accounts.google.com
-          - login.microsoftonline.com
           - appleid.apple.com
-          - github.com
           - train.time2play.live
           # a scheme, not a domain (the colon says so to WebKit): Training's screens served from inside the app at
-          # virt-app://train/ (tyleralocke#822). With it the list is at iOS's limit of ten.
+          # virt-app://train/ (tyleralocke#822). Five of iOS's ten: the studio sign-in's five left in Dec 2026.
           - "virt-app:"
         # touch and hold the Virt icon
         UIApplicationShortcutItems:

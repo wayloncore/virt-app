@@ -125,7 +125,6 @@ final class DoorTests: XCTestCase {
         XCTAssertTrue(Navigation.isTraining(u("https://train.time2play.live/#today"), door: .friend))
         XCTAssertFalse(Navigation.isTraining(u("https://train.time2play.live/privacy"), door: .friend))
         XCTAssertFalse(Navigation.isTraining(u("https://studio.tyleralocke.com/training"), door: .friend))
-        XCTAssertFalse(Navigation.isSignIn(u("https://proud-unit-177a.cloudflareaccess.com/"), door: .friend))
         XCTAssertEqual(Navigation.todayAction(current: u("https://train.time2play.live/#history"), midWorkout: false, door: .friend), .stay)
         XCTAssertEqual(Navigation.todayAction(current: u("https://train.time2play.live/privacy"), midWorkout: false, door: .friend), .loadHome)
         XCTAssertEqual(Navigation.todayAction(current: u("https://train.time2play.live/privacy"), midWorkout: true, door: .friend), .stay)
@@ -186,10 +185,7 @@ final class DoorTests: XCTestCase {
         XCTAssertTrue(back.isOwner)
     }
 
-    func testLinkScriptsStayOnTheStudio() {
-        XCTAssertTrue(OwnerSignIn.linkScript.contains("location.hostname !== 'studio.tyleralocke.com'"))
-        XCTAssertTrue(OwnerSignIn.linkScript.contains("/api/training-owner"))
-        XCTAssertTrue(OwnerSignIn.waitingScript.contains("studio.gym.queue"))
+    func testLinkCodes() {
         XCTAssertTrue(OwnerSignIn.codeOk("AB12"))
         XCTAssertFalse(OwnerSignIn.codeOk("ab12"))
         XCTAssertFalse(OwnerSignIn.codeOk("AB1"))

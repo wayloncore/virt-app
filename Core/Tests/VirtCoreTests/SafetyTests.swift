@@ -67,7 +67,8 @@ final class SafetyTests: XCTestCase {
         XCTAssertEqual(TimerDisplay.clock(.nan), "0:00")
         XCTAssertEqual(TimerDisplay.clock(90), "1:30")
         XCTAssertEqual(LeadIn.beats(zero: Date(timeIntervalSince1970: 1e15), now: s(0), length: 1e300), 3)
-        XCTAssertEqual(LeadIn.beats(zero: s(10), now: s(0), length: .nan), 0)
+        XCTAssertEqual(LeadIn.beats(zero: s(10), now: s(0), length: .nan), 3, "a length that isn't a number neither traps nor shortens it")
+        XCTAssertEqual(LeadIn.beats(zero: s(-1e300), now: s(0), length: nil), 0)
     }
 
     /// A board built straight from out-of-range values (no page sends them now) still draws without trapping.
@@ -215,5 +216,30 @@ final class SafetyTests: XCTestCase {
         let kept = TimerDisplay.between(after: set)
         XCTAssertNil(kept.logButton, "no Log set once the board has no set to log")
         XCTAssertEqual(kept.setExercise, "Row")
+    }
+
+    // MARK: - M4: only Training's own page speaks on the bridge, and links open only web, mail and phone
+
+    func testOnlyTrainingsOwnOriginForTheDoor() {
+        XCTAssertTrue(Navigation.isTrainingOrigin(scheme: "https", host: "train.time2play.live", door: .friend, bundled: false))
+        XCTAssertTrue(Navigation.isTrainingOrigin(scheme: "virt-app", host: "train", door: .friend, bundled: true))
+        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "virt-app", host: "train", door: .friend, bundled: false))
+        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "studio.tyleralocke.com", door: .friend, bundled: false))
+        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "tyleralocke.com", door: .friend, bundled: true))
+        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "http", host: "train.time2play.live", door: .friend, bundled: false))
+        XCTAssertTrue(Navigation.isTrainingOrigin(scheme: "https", host: "studio.tyleralocke.com", door: .tyler, bundled: false))
+        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "train.time2play.live", door: .tyler, bundled: false))
+        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "appleid.apple.com", door: .tyler, bundled: false))
+    }
+
+    func testOnlyWebMailAndPhoneOpenOutside() {
+        for ok in ["https://example.com/", "http://example.com/", "mailto:a@example.com", "tel:5551234"] {
+            XCTAssertTrue(Navigation.opensOutside(URL(string: ok)), ok)
+        }
+        for no in ["sms:5551234", "facetime:x", "maps:q", "itms-apps://x", "file:///etc/passwd", "javascript:alert(1)", "prefs:root", "virt://rest"] {
+            XCTAssertFalse(Navigation.opensOutside(URL(string: no)), no)
+        }
+        XCTAssertFalse(Navigation.opensOutside(nil))
+        XCTAssertEqual(Navigation.choose(URL(string: "sms:5551234"), mainFrame: true, door: .friend), .block)
     }
 }

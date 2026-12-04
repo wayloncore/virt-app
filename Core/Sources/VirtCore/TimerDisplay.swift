@@ -138,13 +138,12 @@ public struct LaterStep: Codable, Hashable, Sendable {
     }
 }
 
-/// One alert the phone should sound at an exact moment (a local notification).
+/// One zero the phone sounds at an exact moment (the in-app chime, or the sound keeper with the phone locked). Since
+/// Nov 27 there's no notification, so no banner words either (removed Dec 2026).
 public struct PlannedAlert: Equatable, Sendable {
-    /// Stable for one step, so scheduling it again replaces it instead of adding a second.
+    /// Stable for one step (the zero's key with its moment, `SoundKeeper.key`).
     public var identifier: String
     public var fireAt: Date
-    public var title: String
-    public var body: String
     /// Which zero sound it plays (a rest ending sounds different from work ending).
     public var cue: SoundCue = .go
     /// How long the countdown that ends here runs, when known (the count-in fits only the beats that start after it

@@ -10,8 +10,7 @@ public struct TimerBoard: Equatable, Sendable {
     /// After this long with no message and no timer, a workout the page never finished stops keeping the screen on
     /// (the page was closed without saving, say).
     public static let quietLimit: TimeInterval = 45 * 60
-    /// iOS holds at most 64 pending notifications per app; this leaves room for the week's workout reminders
-    /// (ReminderPlan.daysAhead).
+    /// The most zeros scheduled ahead at once (the sound keeper's players; kept at the old notification limit).
     public static let alertLimit = 56
     /// Rests started by Siri, Shortcuts or a quick action before the page has heard (their ids start with this).
     public static let nativePrefix = "virt-rest:"
@@ -337,23 +336,18 @@ public struct TimerBoard: Equatable, Sendable {
         return passed.max()
     }
 
-    /// The alerts to have scheduled right now: one at the exact end of the running countdown, and one at each known
+    /// The zeros to have scheduled right now: one at the exact end of the running countdown, and one at each known
     /// step after it. Nothing while paused, and nothing for a stopwatch.
     public func alerts(now: Date) -> [PlannedAlert] {
         guard let c = countdown, !c.paused, let end = c.endsAt else { return [] }
         var out: [PlannedAlert] = []
-        // each zero's words come from the step that starts there (Tyler, Nov 18): its label and its length
-        let first = c.upcoming.first.map { (label: $0.step.label, length: $0.after) }
-        if end > now { out.append(Self.alert(id: c.id, kind: c.kind, label: c.label, next: c.next, at: end, length: c.total, starts: first, set: nextSet)) }
+        if end > now { out.append(Self.alert(id: c.id, kind: c.kind, at: end, length: c.total)) }
         var before = end
-        for (i, u) in c.upcoming.enumerated() {
+        for u in c.upcoming {
             let at = end.addingTimeInterval(u.after)
             defer { before = at }
             guard at > now else { continue }
-            let following = i + 1 < c.upcoming.count ? c.upcoming[i + 1] : nil
-            out.append(Self.alert(id: u.step.id, kind: u.step.kind, label: u.step.label, next: following?.step.label ?? "Done", at: at,
-                                  length: at.timeIntervalSince(before),
-                                  starts: following.map { (label: $0.step.label, length: $0.after - u.after) }))
+            out.append(Self.alert(id: u.step.id, kind: u.step.kind, at: at, length: at.timeIntervalSince(before)))
         }
         return Array(out.prefix(Self.alertLimit))
     }
@@ -469,50 +463,12 @@ public struct TimerBoard: Equatable, Sendable {
     /// The title the Live Activity carries: the day's name, such as "Legs A".
     public var title: String { workout?.title ?? "Workout" }
 
-    // MARK: - Alert wording
+    // MARK: - One zero
 
-    /// The alert at one step's zero: one short line about what starts now, nothing about what just ended (Tyler,
-    /// Nov 18). Title "Work 5 of 6" with the step's length as the body ("1:00") when it's known; after a rest between
-    /// sets, "Go: Chest press, set 2 of 4"; after the last step, "Intervals done".
-    /// `starts` is the step that begins at this zero by itself (from `upcoming`); `set` is the next set to log.
-    static func alert(id: String, kind: TimerKind, label: String, next: String, at: Date, length: TimeInterval? = nil,
-                      starts: (label: String, length: TimeInterval)? = nil, set: NextSet? = nil) -> PlannedAlert {
-        let title: String
-        var body = ""
-        if let s = starts {
-            title = short(s.label)
-            body = TimerDisplay.clock(s.length)
-        } else if next == "Done" {
-            title = kind == .work || kind == .intervalRest ? "Intervals done" : "Workout done"
-        } else if next == "Logged at the time" {
-            title = "\(label) logged"
-        } else if kind == .rest {
-            title = go(next, set: set)
-        } else if !next.isEmpty {
-            title = short(next)  // an interval phase without the plan ahead: the page's next label
-        } else {
-            title = "\(label): time"
-        }
-        return PlannedAlert(identifier: "virt.timer.\(id)", fireAt: at, title: title, body: body,
-                            cue: SoundCue.zero(after: kind), length: length)
-    }
-
-    /// "Work · round 5 of 6" or "Work, round 5 of 6" → "Work 5 of 6".
-    static func short(_ label: String) -> String {
-        var t = label
-        for joint in [" · round ", ", round ", " · interval ", ", interval "] { t = t.replacingOccurrences(of: joint, with: " ") }
-        return t
-    }
-
-    /// After a rest: "Go: Chest press, set 2 of 4" (from the next set the page named), "Go: Chest press, set 2" (from
-    /// the rest's own "set 2 of Chest press"), or "Go".
-    static func go(_ next: String, set: NextSet?) -> String {
-        if let n = set { return "Go: \(n.exercise), set \(n.set) of \(n.of)" }
-        if let r = next.range(of: #"^set (\d+) of (.+)$"#, options: .regularExpression), r.lowerBound == next.startIndex {
-            let parts = next.dropFirst(4).components(separatedBy: " of ")
-            if parts.count >= 2 { return "Go: \(parts.dropFirst().joined(separator: " of ")), set \(parts[0])" }
-        }
-        return next.isEmpty ? "Go" : "Go: \(next)"
+    /// The zero at one step's end: its moment, its sound (a rest ending sounds different from work ending) and how
+    /// long the step that ends there runs.
+    static func alert(id: String, kind: TimerKind, at: Date, length: TimeInterval? = nil) -> PlannedAlert {
+        PlannedAlert(identifier: "virt.timer.\(id)", fireAt: at, cue: SoundCue.zero(after: kind), length: length)
     }
 }
 

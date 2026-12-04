@@ -252,36 +252,4 @@ public enum OwnerSignIn {
     public static func codeOk(_ c: String) -> Bool {
         c.count == 4 && c.allSatisfy { $0.isASCII && ($0.isUppercase || $0.isNumber) }
     }
-
-    /// Run on Tyler's studio Training page (behind Cloudflare Access, so only he reaches it) with WKWebView's
-    /// callAsyncJavaScript and `code` as its argument: links the Apple sign-in that got that code. Answers
-    /// `{ ok, error }`. Only on studio.tyleralocke.com.
-    public static let linkScript = """
-        if (location.hostname !== 'studio.tyleralocke.com') return { ok: false, error: 'Open the studio first.' };
-        try {
-          const r = await fetch('/api/training-owner', { method: 'POST', credentials: 'same-origin',
-            headers: { 'content-type': 'application/json' }, body: JSON.stringify({ do: 'link', code }) });
-          const j = await r.json().catch(() => ({}));
-          return { ok: r.ok && !!j.ok, error: String(j.error || '') };
-        } catch (e) { return { ok: false, error: 'No connection.' }; }
-        """
-
-    /// Run on the studio page before moving Tyler to his Apple sign-in: true when a workout still waits on this
-    /// phone (Training's offline queue, or a draft with sets in it), so nothing he hasn't sent is left behind on the
-    /// studio's host. The keys are the website's src/lib/health/client-local.js.
-    public static let waitingScript = """
-        try {
-          const q = JSON.parse(localStorage.getItem('studio.gym.queue') || '[]');
-          if (Array.isArray(q) && q.length) return true;
-          for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i) || '';
-            if (!k.startsWith('studio.gym.draft.')) continue;
-            const d = JSON.parse(localStorage.getItem(k) || 'null');
-            /* the website's draftHasWork: not saved, and a step done or a set ticked or typed */
-            if (d && !d.saved && ((d.did || []).length > 0
-              || (d.cards || []).some((c) => (c.sets || []).some((x) => x && (x.done || x.typed))))) return true;
-          }
-          return false;
-        } catch (e) { return false; }
-        """
 }

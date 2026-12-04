@@ -64,11 +64,12 @@ final class PageCommandTests: XCTestCase {
         XCTAssertEqual(Navigation.todayAction(current: u("https://studio.tyleralocke.com/training/history"), midWorkout: true), .stay,
                        "never pulled off a workout")
         XCTAssertEqual(Navigation.todayAction(current: u("https://studio.tyleralocke.com/zareli"), midWorkout: false), .loadHome)
-        XCTAssertEqual(Navigation.todayAction(current: u("https://proud-unit-177a.cloudflareaccess.com/cdn-cgi/access/login/x"), midWorkout: false), .stay)
         XCTAssertEqual(Navigation.todayAction(current: nil, midWorkout: false), .stay)
         XCTAssertLessThanOrEqual(Navigation.appBoundDomains.count, 10, "iOS allows ten")
-        for host in ["studio.tyleralocke.com", "proud-unit-177a.cloudflareaccess.com"] {
-            XCTAssertTrue(Navigation.appBoundDomains.contains(host), host)
+        XCTAssertTrue(Navigation.appBoundDomains.contains("train.time2play.live"))
+        for gone in ["proud-unit-177a.cloudflareaccess.com", "challenges.cloudflare.com", "accounts.google.com",
+                     "login.microsoftonline.com", "github.com"] {
+            XCTAssertFalse(Navigation.appBoundDomains.contains(gone), "the studio sign-in's domains left in Dec 2026: \(gone)")
         }
     }
 
