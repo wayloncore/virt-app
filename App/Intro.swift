@@ -6,7 +6,7 @@ import VirtCore
 /// nested V and can't be remade here, so they're gone. The order of events is still VirtCore's `IntroFlow`, with the
 /// same three stages; App/Cover.swift drives it and this plays it:
 ///
-/// - `launch`: the cream V (docs/brand/virt-v-cream.png, as supplied, scaled only) fades in on pure black and holds
+/// - `launch`: the flat cream V (docs/brand/virt-v-flat.svg, as supplied, scaled only) fades in on pure black and holds
 ///   (`fadeIn` + `hold`, about 1.1 s). A tap skips to the V, held.
 /// - `unlock`: the V fades back to black (`fadeOut`), then Training fades in (`fadeToTraining`). About 1.8 s in all,
 ///   under half the video's.
@@ -14,7 +14,7 @@ import VirtCore
 /// Nothing waits for Face ID or the passcode: Virt has no lock of its own since Nov 28. No sound. With Reduce Motion
 /// nothing plays: Virt opens straight into Training. The V alone is also the app switcher's cover.
 @MainActor final class IntroPlayback {
-    /// The V on black: the intro, and the app switcher's cover. The artwork's black is the screen's (#000).
+    /// The V on black: the intro, and the app switcher's cover. The flat V is transparent; the black is the screen's (#000).
     static let still = UIImage(named: "VirtMark")
     static let fadeIn: TimeInterval = 0.5
     static let hold: TimeInterval = 0.6

@@ -665,7 +665,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     private func showSplash() {
         let s = UIView()
-        // pure black, as the intro before it and the V artwork's own black
+        // pure black, as the intro before it
         s.backgroundColor = .black
         let mark = UIImageView(image: UIImage(named: "VirtMark"))
         mark.contentMode = .scaleAspectFit
@@ -1119,8 +1119,8 @@ struct OfflineView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            // the V artwork is on pure black: lighten blends its black into the page, the art itself untouched
-            Image("VirtMark").resizable().scaledToFit().frame(width: 96, height: 96).blendMode(.lighten)
+            // the flat cream V (Dec 4) is transparent, so it sits on the page black as it is
+            Image("VirtMark").resizable().scaledToFit().frame(width: 96, height: 96)
             Text("Can't reach \(place)").font(.title2.weight(.semibold)).foregroundStyle(Color.virtText)
             Text("Check the connection, then try again. A workout in progress is saved on the page and picks up where it was.")
                 .font(.body).foregroundStyle(Color.virtMuted).multilineTextAlignment(.center)

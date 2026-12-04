@@ -30,7 +30,7 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   training-day reminders. `App/Sound.swift` and `App/Sounds/`: the sounds (`App/BackgroundSound.swift`: the zero sound while locked) (`LICENSES.md` says where each came from;
   `.github/workflows/sounds.yml` and `scripts/sounds.py` make them). `App/SettingsView.swift`: Virt's own settings and
   tips sheet. `App/Intro.swift`: the intro, a still since the Dec 2026 rebrand (VirtCore's `IntroFlow` is its order
-  of events, stages `launch`, `unlock`, `done`; `App/Cover.swift` drives it): on a fresh launch the cream V (`VirtMark`)
+  of events, stages `launch`, `unlock`, `done`; `App/Cover.swift` drives it): on a fresh launch the flat cream V (`VirtMark`)
   fades in on pure black and holds (`launch`, about 1.1 s), fades to black (`unlock`, 0.4 s), then Training fades in.
   A tap skips to the V. No sound; with Reduce Motion, nothing. The old video clips (they ended on the old nested V),
   `VirtLock.png` and `scripts/intro_video.py` are gone. The launch screen, the intro and the app switcher's cover are
@@ -63,11 +63,17 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   offline tests (`scripts/test_asc_listing.py`) on push; a dry run by hand or with `[listing]` in a pushed commit's
   message; `apply: true` (by hand only) sets it. It never submits, and never touches App Privacy, the EU trader
   setting, the seller name or App Review's contact.
-- The brand (Dec 2026): the official art is in `docs/brand/` (`virt-v-cream.png`, `virt-wordmark-cream.png`), used
-  only as supplied: scaled or cropped, never redrawn, recolored or re-lettered. The app icon
-  (`AppIcon.appiconset`, the cream V scaled to 1024 × 1024, RGB, no alpha), `VirtMark` (the V) and `VirtWord` (the
-  wordmark, cropped) come from them. On a dark page that isn't pure black the V is drawn with `.blendMode(.lighten)`
-  so its black melts into the page, the art untouched. Colors: one definition, `Brand` in `Shared/Shared.swift`
+- The brand (Dec 2026; flat since Dec 4): the official art is the **flat** cream V and VIRT wordmark, one solid
+  `#F4EEE2`, no gradient, no glow (Tyler, Dec 4), in `docs/brand/`: `virt-v-flat.svg` and `virt-wordmark-flat.svg`
+  (the source, one path each) with their exports (`virt-v-flat.png`, `virt-wordmark-flat.png`, transparent;
+  `virt-wordmark-flat-black.png`; `virt-v-flat-black-1024.png`, the V on pure black, RGB, no alpha). Used only as
+  supplied: scaled or cropped, never redrawn, recolored or re-lettered. The app icon (`AppIcon.appiconset`) is
+  `virt-v-flat-black-1024.png` as is (1024 × 1024, RGB, no alpha; the V sits where the old icon's did). `VirtMark`
+  is `virt-v-flat.svg` and `VirtWord` is `virt-wordmark-flat.svg` cropped by its viewBox alone (`171 129 1819 437`,
+  the box the old VirtWord was cut from), both vector assets ("Preserve Vector Data"), so the screens keep their
+  sizes and framing. The flat art is transparent, so it sits on any page black as it is (the old `.blendMode(.lighten)`
+  is gone). The retired gradient art stays in `docs/brand/` for the record (`retired-gradient-*.png`); never use it.
+  Colors: one definition, `Brand` in `Shared/Shared.swift`
   (`Color.virt…` and `UIColor.virt…` from the same hex), matching the website's `src/lib/training/gold/tokens.css`:
   page `#09090A`, surfaces `#111112` and `#18181A`, text `#F4EEE2`, muted `#A4A4A4`, gold `#F2BD6B` (the mark, the
   thing to tap, "now"), on-gold `#1A1206` (a label on a filled gold button), done-green `#5FC38A`, red `#FF5A4A` only
@@ -87,8 +93,8 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
   this phone's Keychain (`FriendKeeper`, service `com.tyleralocke.virt.friend`), then train.time2play.live with the
   session handed over as `window.T2P_SESSION` before the page runs (`FriendSignIn.handoverScript`, that host only).
   The page's "Sign out here" posts to Virt's own `virtAccount` handler, and Virt signs out too.
-- The first screen (Tyler, Nov 23; rebranded Dec 2026): pure black, the cream VIRT wordmark (`VirtWord`, cropped
-  from `docs/brand/virt-wordmark-cream.png`; never re-letter it), "Strength is a virtue. Earn it daily.", Sign in with
+- The first screen (Tyler, Nov 23; rebranded Dec 2026): pure black, the flat cream VIRT wordmark (`VirtWord`, cropped
+  from `docs/brand/virt-wordmark-flat.svg`; never re-letter it), "Strength is a virtue. Earn it daily.", Sign in with
   Apple at the bottom, and "For ages 13 and up. Terms · Privacy". **The studio's Cloudflare sign-in is gone from Virt
   (Tyler, Nov 23): one sign-in screen for everyone.** Only the test build still opens that door, for its stand-in
   pages (`Door.atLaunch`, `studioAllowed`). On Tyler's phone a sign-in that can't reach his Training says so, and an

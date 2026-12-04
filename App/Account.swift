@@ -263,8 +263,8 @@ struct DoorsView: View {
     }
 
     /// The first screen (Tyler, Nov 23; Dec 2026 rebrand): the whole screen, pure black like the intro it comes from.
-    /// The brushed cream VIRT wordmark (docs/brand/virt-wordmark-cream.png, cropped only, never re-lettered: it sits
-    /// on the same black), one line under it, and Sign in with Apple at the bottom with the small print. Nothing else.
+    /// The flat cream VIRT wordmark (docs/brand/virt-wordmark-flat.svg, cropped only, never re-lettered; official since
+    /// Dec 4), one line under it, and Sign in with Apple at the bottom with the small print. Nothing else.
     private var first: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
