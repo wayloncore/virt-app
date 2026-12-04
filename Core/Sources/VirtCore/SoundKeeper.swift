@@ -4,7 +4,8 @@ import Foundation
 /// words to show, so a sound-only notification is silent, and Tyler doesn't want timer notifications at all ("I don't
 /// want all those notifications"). So Virt plays the zero itself, the way interval-timer apps do: while a workout is
 /// going and Virt isn't on the screen, it holds a mixable playback audio session (his music keeps playing, untouched)
-/// and keeps running with a silent loop, and schedules each zero's sound at its exact moment.
+/// and keeps running with a silent loop, and schedules each zero's sound at its exact moment. The loop runs only
+/// while a zero is coming (within the 45-minute rule) and for `margin` after the last one: never longer.
 ///
 /// There's no notification for a timer zero in any case: if the keeper can't play (a phone call took the audio, or
 /// iOS ended Virt), that zero is silent, and the keeper comes back after. The Live Activity still shows the timer.
@@ -29,14 +30,22 @@ public enum SoundKeeper {
         public var covers: Bool { self == .on }
     }
 
-    /// Whether the keeper should run: Sounds on, Virt not on the screen, and a workout going: a countdown running
-    /// toward a zero, or a live workout between sets (paused, or waiting for the next set, so a rest started by
-    /// the lock screen's Log set also sounds). Never outside a workout: once the page says it's over, or it's been
-    /// quiet for `TimerBoard.quietLimit`, it stops.
-    public static func shouldRun(soundsOn: Bool, away: Bool, board: TimerBoard, live: Bool, now: Date) -> Bool {
+    /// How long the keeper keeps going after the last zero that came: the zero sound rings out, and a page that
+    /// starts the next step right away (the page sends `timer.end` then `timer.start`) keeps it going without a gap.
+    public static let margin: TimeInterval = 15
+
+    /// Whether the keeper should run (Dec 2026, audit H3: hard limits, so a silent loop never runs on for nothing):
+    /// Sounds on, Virt not on the screen, and a zero to play: one ahead within `TimerBoard.quietLimit` (an end
+    /// further out than that doesn't start it), or one that came within `margin`. Never past the last zero plus
+    /// `margin`: between sets, or paused, it stops, and a lock-screen button (an `AudioPlaybackIntent`, which iOS
+    /// lets start audio from the background) starts it again with the rest it starts. Never outside a workout.
+    public static func shouldRun(soundsOn: Bool, away: Bool, board: TimerBoard, now: Date) -> Bool {
         guard soundsOn, away else { return false }
-        if !board.alerts(now: now).isEmpty { return true }
-        return live && board.midWorkout(now: now)
+        if let next = board.alerts(now: now).map(\.fireAt).min(), next.timeIntervalSince(now) <= TimerBoard.quietLimit { return true }
+        if let last = board.lastZero(before: now), board.workout != nil || board.countdown != nil {
+            return now.timeIntervalSince(last) <= margin
+        }
+        return false
     }
 
     /// One zero's sound for the keeper to play: its count-in and the zero sound, as one sound (`LeadIn.compose`).

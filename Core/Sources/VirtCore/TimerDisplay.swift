@@ -97,9 +97,31 @@ public struct TimerDisplay: Codable, Hashable, Sendable {
     /// "Next exercise", the label itself otherwise. Worked out, not stored, so the saved content is unchanged.
     public var shortLabel: String { RestWords.short(label) }
 
-    /// A clock face for a number of seconds: 0:45, 1:30, 12:05. Rounds up, so 0:00 shows only at zero.
+    /// Between two steps with nothing on the board yet (the page ended one and hasn't started the next, or a
+    /// workout's last sign is fading): what comes next in words, from what was showing, never a clock left at 0:00.
+    /// Already between sets: the same, without its Log set (the board has no set to log any more). Drawn as the
+    /// between-sets state. (ActivityPlan keeps the Live Activity up with this for a short while, audit H2.)
+    public static func between(after last: TimerDisplay) -> TimerDisplay {
+        if last.betweenSets == true {
+            var d = last
+            d.logButton = nil
+            d.nextSet = nil
+            return d
+        }
+        let said = last.next.trimmingCharacters(in: .whitespaces)
+        let name = said == "Done" || said == "Logged at the time" ? "" : said
+        var d = TimerDisplay(id: "between:\(last.id)", kind: .other, label: name.isEmpty ? "Up next" : name, next: "")
+        d.betweenSets = true
+        d.setExercise = name.isEmpty ? "Up next" : name.prefix(1).uppercased() + name.dropFirst()
+        d.setDetail = name.isEmpty ? "" : "Up next"
+        return d
+    }
+
+    /// A clock face for a number of seconds: 0:45, 1:30, 12:05. Rounds up, so 0:00 shows only at zero. Total: a
+    /// number that isn't finite reads 0:00, and anything past 99:59:59 reads as that, so it can never trap.
     public static func clock(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds.rounded(.up)))
+        let up = seconds.rounded(.up)
+        let s = up.isFinite ? Int(min(max(0, up), 359_999)) : 0
         return "\(s / 60):" + String(format: "%02d", s % 60)
     }
 }

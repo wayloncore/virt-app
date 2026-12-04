@@ -1,0 +1,219 @@
+import XCTest
+@testable import VirtCore
+
+/// Dec 2026 audit, part 1: nothing the page sends (or a damaged copy on the phone) can crash Virt or keep it busy, and
+/// the Live Activity stays up between two of the page's steps.
+final class SafetyTests: XCTestCase {
+    let t0 = Date(timeIntervalSince1970: 1_795_021_200)
+    func s(_ n: TimeInterval) -> Date { t0.addingTimeInterval(n) }
+    func read(_ json: String) -> BridgeMessage? { BridgeMessage.decode(Data(json.utf8)) }
+
+    // MARK: - H1: numbers out of range make the message invalid
+
+    func testHugeNumbersAreIgnoredNeverTrapped() {
+        XCTAssertNil(read(#"{"type":"timer.start","id":"rest:1","kind":"rest","endsAt":1e300,"startedAt":0}"#))
+        XCTAssertNil(read(#"{"type":"timer.start","id":"rest:1","kind":"rest","endsAt":-5,"startedAt":0}"#))
+        XCTAssertNil(read(#"{"type":"timer.start","id":"rest:1","kind":"rest","endsAt":1000,"startedAt":1e300}"#))
+        XCTAssertNil(read(#"{"type":"timer.start","id":"int:1","kind":"work","endsAt":1000,"startedAt":0,"upcoming":[{"id":"int:2","endsAt":1e300}]}"#))
+        XCTAssertNil(read(#"{"type":"timer.pause","id":"rest:1","remaining":1e300}"#))
+        XCTAssertNil(read(#"{"type":"timer.resume","id":"rest:1","endsAt":1e300}"#))
+        XCTAssertNil(read(#"{"type":"workout.finish","summary":{"mins":1e300,"exercises":1,"sets":1,"steps":0}}"#))
+        XCTAssertNil(read(#"{"type":"workout.finish","summary":{"mins":1,"exercises":-1e300,"sets":1,"steps":0}}"#))
+        XCTAssertNil(read(#"{"type":"set.next","next":{"exercise":"Row","set":1e300,"of":3,"label":"Row · set 1 of 3"}}"#))
+        XCTAssertNil(read(#"{"type":"set.next","next":{"exercise":"Row","set":1,"of":3,"rest":1e300,"label":"Row · set 1 of 3"}}"#))
+        XCTAssertNil(read(#"{"type":"set.next","next":{"exercise":"Row","set":1,"of":3,"weight":1e300,"label":"Row · set 1 of 3"}}"#))
+        XCTAssertNil(read(#"{"type":"timer.start","id":"rest:1","kind":"rest","endsAt":1000,"startedAt":0,"nextSet":{"set":1,"of":1e300,"label":"x"}}"#))
+        // in range: as before
+        XCTAssertNotNil(read(#"{"type":"workout.finish","summary":{"mins":42,"exercises":5,"sets":17,"steps":0}}"#))
+        XCTAssertEqual(read(#"{"type":"set.next","next":null}"#), .setNext(nil), "no set is still a message")
+    }
+
+    func testTodayDropsOnlyTheBadField() {
+        guard case .today(let t)? = read(#"{"type":"today","title":"Legs A","minutes":1e300,"weekDone":2,"trainingDays":[1e300,1,3,-4,9,5]}"#) else {
+            return XCTFail("today still reads")
+        }
+        XCTAssertNil(t.minutes, "out of range: skipped, like a field of the wrong type")
+        XCTAssertEqual(t.weekDone, 2)
+        XCTAssertEqual(t.trainingDays, [1, 3, 5], "days 0 to 6 only")
+        XCTAssertEqual(t.title, "Legs A")
+    }
+
+    func testStringsAndListsAreCapped() {
+        let long = String(repeating: "x", count: 5000)
+        guard case .timerStart(let st)? = read(#"{"type":"timer.start","id":"rest:1","kind":"rest","label":"\#(long)","endsAt":1000,"startedAt":0,"next":{"label":"\#(long)"}}"#) else {
+            return XCTFail("a long label is cut, not refused")
+        }
+        XCTAssertEqual(st.label.count, Limits.text)
+        XCTAssertEqual(st.next.count, Limits.text)
+        XCTAssertNil(read(#"{"type":"timer.end","id":"\#(long)"}"#), "an id has to match exactly: too long is invalid")
+        let steps = (1...200).map { #"{"id":"int:\#($0)","kind":"work","label":"x","endsAt":\#(1000 + $0 * 1000)}"# }.joined(separator: ",")
+        guard case .timerStart(let many)? = read(#"{"type":"timer.start","id":"int:0","kind":"work","endsAt":1000,"startedAt":0,"upcoming":[\#(steps)]}"#) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(many.upcoming.count, Limits.upcoming)
+        let then = (1...40).map { #"{"exercise":"Row","set":\#($0),"of":40,"label":"Row · set \#($0) of 40"}"# }.joined(separator: ",")
+        guard case .setNext(let n?)? = read(#"{"type":"set.next","next":{"exercise":"Row","set":1,"of":40,"label":"Row · set 1 of 40","then":[\#(then)]}}"#) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(n.thenSets?.count, Limits.thenSets)
+        guard case .setLogged(let name)? = read(#"{"type":"set.logged","exercise":"\#(long)"}"#) else { return XCTFail() }
+        XCTAssertEqual(name?.count, Limits.text)
+    }
+
+    func testTheClockIsTotal() {
+        XCTAssertEqual(TimerDisplay.clock(1e300), "5999:59")
+        XCTAssertEqual(TimerDisplay.clock(-1e300), "0:00")
+        XCTAssertEqual(TimerDisplay.clock(.infinity), "0:00")
+        XCTAssertEqual(TimerDisplay.clock(.nan), "0:00")
+        XCTAssertEqual(TimerDisplay.clock(90), "1:30")
+        XCTAssertEqual(LeadIn.beats(zero: Date(timeIntervalSince1970: 1e15), now: s(0), length: 1e300), 3)
+        XCTAssertEqual(LeadIn.beats(zero: s(10), now: s(0), length: .nan), 0)
+    }
+
+    /// A board built straight from out-of-range values (no page sends them now) still draws without trapping.
+    func testABoardWithAbsurdTimesStillDraws() {
+        var b = TimerBoard()
+        let far = Date(timeIntervalSince1970: 1e15)
+        b.apply(.timerStart(TimerStart(id: "int:0", kind: .work, label: "Work", endsAt: s(10), startedAt: s(0), next: "x",
+                                       upcoming: [Step(id: "int:1", kind: .work, label: "x", endsAt: s(20))])), now: s(0))
+        b.countdown?.upcoming = [(step: Step(id: "int:1", kind: .work, label: "x", endsAt: far), after: 1e300)]
+        XCTAssertEqual(b.alerts(now: s(0)).count, 2)
+        _ = b.display(now: s(0))
+        _ = SoundKeeper.cues(board: b, style: .chime, now: s(0))
+    }
+
+    /// A damaged copy (or one kept from a page that sent a far-off end) is dropped at launch, never read.
+    func testABadSavedBoardIsDropped() {
+        var b = TimerBoard()
+        b.apply(.workoutStart(title: "Legs A"), now: s(0))
+        b.apply(.timerStart(TimerStart(id: "rest:0", kind: .rest, label: "Rest", endsAt: s(90), startedAt: s(0), next: "")), now: s(0))
+        XCTAssertNotNil(TimerBoard.restored(from: b.snapshot, now: s(10)).countdown, "a good copy reads")
+        var bad = b.snapshot
+        bad.countdown?.endsAt = Date(timeIntervalSince1970: 1e300)
+        XCTAssertEqual(TimerBoard.restored(from: bad, now: s(10)), TimerBoard())
+        var far = b.snapshot
+        far.countdown?.endsAt = s(10 + Limits.maxAhead + 60)
+        XCTAssertEqual(TimerBoard.restored(from: far, now: s(10)), TimerBoard(), "an end hours away: dropped")
+        var odd = b.snapshot
+        odd.countdown?.remaining = .infinity
+        XCTAssertEqual(TimerBoard.restored(from: odd, now: s(10)), TimerBoard())
+        var oddStep = b.snapshot
+        oddStep.countdown?.upcoming = [.init(id: "x", kind: "work", label: "x", endsAt: nil, after: 1e300)]
+        XCTAssertEqual(TimerBoard.restored(from: oddStep, now: s(10)), TimerBoard())
+        // through JSON, as it's kept
+        let data = bad.encoded()
+        XCTAssertEqual(TimerBoard.restored(from: TimerBoard.Snapshot.decode(data), now: s(10)), TimerBoard())
+    }
+
+    // MARK: - H3: an end hours away is ignored
+
+    func testEndsHoursAwayAreIgnored() {
+        var b = TimerBoard()
+        b.apply(.workoutStart(title: "Legs A"), now: s(0))
+        b.apply(.timerStart(TimerStart(id: "rest:0", kind: .rest, label: "Rest", endsAt: s(60), startedAt: s(0), next: "",
+                                       upcoming: [Step(id: "far", kind: .work, label: "x", endsAt: s(Limits.maxAhead + 100))])), now: s(0))
+        XCTAssertEqual(b.countdown?.upcoming.count, 0, "a later step out of reach is dropped")
+        b.apply(.pause, now: s(10))
+        b.apply(.timerResume(id: "rest:0", endsAt: s(Limits.maxAhead + 100)), now: s(20))
+        XCTAssertEqual(b.countdown?.paused, true, "a resume hours away is ignored")
+        b.apply(.timerResume(id: "rest:0", endsAt: s(70)), now: s(20))
+        XCTAssertEqual(b.countdown?.endsAt, s(70))
+        XCTAssertEqual(b.lastMessageAt, s(20))
+        b.apply(.timerStart(TimerStart(id: "rest:far", kind: .rest, label: "Rest", endsAt: s(Limits.maxAhead + 100), startedAt: s(30), next: "")), now: s(30))
+        XCTAssertEqual(b.countdown?.id, "rest:0", "ignored whole")
+        XCTAssertEqual(b.lastMessageAt, s(20), "and not a sign of the workout")
+    }
+
+    // MARK: - M1: Skip on a warm-up
+
+    /// The warm-up hold with its 1:00 rest planned after it: the page's Skip on a hold starts no rest, so the lock
+    /// screen's doesn't either. An interval still moves on to its next phase.
+    func testSkipOnAWarmUpStartsNoRest() {
+        var b = TimerBoard()
+        b.apply(.workoutStart(title: "Legs A"), now: s(0))
+        b.apply(.timerStart(TimerStart(id: "hold:0", kind: .hold, label: "Warm-up", endsAt: s(300), startedAt: s(0), next: "Logged at the time",
+                                       upcoming: [Step(id: "rest:300000", kind: .rest, label: "Rest", endsAt: s(360))])), now: s(0))
+        b.apply(.skip, now: s(100))
+        XCTAssertNil(b.countdown, "no invented 1:00 rest")
+        XCTAssertTrue(b.alerts(now: s(100)).isEmpty)
+        XCTAssertFalse(SoundKeeper.shouldRun(soundsOn: true, away: true, board: b, now: s(100 + SoundKeeper.margin + 1)))
+    }
+
+    // MARK: - M3: stale upcoming
+
+    func testASameIdRestartReplacesTheStepsAfterIt() {
+        var b = TimerBoard()
+        let plan = [Step(id: "int:1", kind: .intervalRest, label: "Recovery", endsAt: s(45))]
+        b.apply(.timerStart(TimerStart(id: "int:0", kind: .work, label: "Work", endsAt: s(30), startedAt: s(0), next: "Recovery", upcoming: plan)), now: s(0))
+        XCTAssertEqual(b.alerts(now: s(1)).count, 2)
+        b.apply(.timerStart(TimerStart(id: "int:0", kind: .work, label: "Work", endsAt: s(40), startedAt: s(0), next: "Done")), now: s(5))
+        XCTAssertEqual(b.alerts(now: s(6)).map(\.fireAt), [s(40)], "nothing follows now: no phantom zero")
+    }
+
+    // MARK: - H2 and section 4: the activity between two of the page's steps
+
+    /// The warm-up hold runs out with the page awake: it sends `timer.end`, then `timer.start` for the rest it
+    /// already listed in `upcoming`. The board moves straight on to that rest at the end, so there's never a moment
+    /// with nothing to show, and the page's start just confirms it (same id, same end).
+    func testANaturalEndRollsOnToTheStepThePageListed() {
+        var b = TimerBoard()
+        b.apply(.workoutStart(title: "Legs A"), now: s(0))
+        b.apply(.timerStart(TimerStart(id: "hold:0", kind: .hold, label: "Warm-up", endsAt: s(300), startedAt: s(0), next: "Logged at the time",
+                                       upcoming: [Step(id: "rest:300000", kind: .rest, label: "Rest", endsAt: s(360))])), now: s(0))
+        b.apply(.timerEnd(id: "hold:0"), now: s(300))
+        XCTAssertEqual(b.countdown?.id, "rest:300000")
+        XCTAssertEqual(b.display(now: s(300))?.endsAt, s(360))
+        XCTAssertEqual(b.display(now: s(300))?.progressFrom, s(300))
+        b.apply(.timerStart(TimerStart(id: "rest:300000", kind: .rest, label: "Rest", endsAt: s(360), startedAt: s(300), next: "set 1 of Squat")), now: s(301))
+        XCTAssertEqual(b.display(now: s(301))?.endsAt, s(360))
+        XCTAssertEqual(b.display(now: s(301))?.next, "set 1 of Squat")
+        XCTAssertEqual(b.alerts(now: s(301)).map(\.fireAt), [s(360)])
+        // nothing listed: it ends as before
+        var c = TimerBoard()
+        c.apply(.timerStart(TimerStart(id: "hold:0", kind: .hold, label: "Plank", endsAt: s(30), startedAt: s(0), next: "")), now: s(0))
+        c.apply(.timerEnd(id: "hold:0"), now: s(30))
+        XCTAssertNil(c.countdown)
+    }
+
+    func testTheActivityIsKeptBetweenTwoSteps() {
+        var plan = ActivityPlan()
+        let hold = TimerDisplay(id: "hold:0", kind: .hold, label: "Warm-up", next: "Logged at the time", endsAt: s(300))
+        XCTAssertEqual(plan.next(display: hold, workoutGoing: true, now: s(0)), .show(hold))
+        // timer.end, and nothing to show yet: kept, with words, never a new activity
+        let gap = plan.next(display: nil, workoutGoing: true, now: s(300))
+        guard case .hold(let between, let until) = gap else { return XCTFail("kept: \(gap)") }
+        XCTAssertEqual(until, s(300 + ActivityPlan.grace))
+        XCTAssertEqual(between.betweenSets, true)
+        XCTAssertNil(between.endsAt, "never a clock at 0:00")
+        XCTAssertEqual(between.setExercise, "Up next")
+        XCTAssertFalse(ActivityPlan.allowsNew(gap))
+        // timer.start: the same activity, updated
+        let rest = TimerDisplay(id: "rest:1", kind: .rest, label: "Rest", next: "set 1 of Squat", endsAt: s(360))
+        XCTAssertEqual(plan.next(display: rest, workoutGoing: true, now: s(301)), .show(rest))
+        // a gap that lasts: ended after the grace
+        _ = plan.next(display: nil, workoutGoing: true, now: s(400))
+        XCTAssertNotEqual(plan.next(display: nil, workoutGoing: true, now: s(400 + ActivityPlan.grace - 1)), .end)
+        XCTAssertEqual(plan.next(display: nil, workoutGoing: true, now: s(400 + ActivityPlan.grace)), .end)
+        // the workout's over: at once
+        var p = ActivityPlan()
+        _ = p.next(display: rest, workoutGoing: true, now: s(0))
+        XCTAssertEqual(p.next(display: nil, workoutGoing: false, now: s(1)), .end)
+        // nothing ever shown: nothing to keep
+        var q = ActivityPlan()
+        XCTAssertEqual(q.next(display: nil, workoutGoing: true, now: s(0)), .end)
+    }
+
+    func testBetweenWordsFromWhatWasShowing() {
+        let rest = TimerDisplay(id: "rest:1", kind: .rest, label: "Rest", next: "plank")
+        XCTAssertEqual(TimerDisplay.between(after: rest).setExercise, "Plank")
+        XCTAssertEqual(TimerDisplay.between(after: rest).setDetail, "Up next")
+        var set = TimerDisplay(id: "set:Row:2", kind: .other, label: "Row", next: "")
+        set.betweenSets = true
+        set.logButton = "Log set 2"
+        set.nextSet = "Row · set 2 of 3"
+        set.setExercise = "Row"
+        let kept = TimerDisplay.between(after: set)
+        XCTAssertNil(kept.logButton, "no Log set once the board has no set to log")
+        XCTAssertEqual(kept.setExercise, "Row")
+    }
+}

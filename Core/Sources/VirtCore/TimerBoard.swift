@@ -88,6 +88,8 @@ public struct TimerBoard: Equatable, Sendable {
     public mutating func apply(_ message: BridgeMessage, now: Date) {
         // today's plan says nothing about a workout going (the page sends it on every load)
         if case .today = message { return }
+        // an end hours away is ignored, and isn't a sign of the workout either (audit H1, H3)
+        guard Self.accepts(message, now: now) else { return }
         lastMessageAt = now
         switch message {
         case .workoutStart(let title):
@@ -137,6 +139,13 @@ public struct TimerBoard: Equatable, Sendable {
         case .timerEnd(let id):
             guard let c = countdown, c.id == id else { return }
             lastEnd = (id, min(c.endsAt ?? now, now))
+            // the page already said what runs next and when it ends (`upcoming`): that step runs now, so the Live
+            // Activity moves straight on to it, and the page's own `timer.start` for it (the same id) just confirms
+            if let next = c.rolledOn(now: now) {
+                countdown = next
+                restOver = nil
+                return
+            }
             countdown = nil
             // the page's own rest (not one Virt started for Siri or a press, which just ends)
             restOver = c.kind == .rest && !id.hasPrefix(Self.nativePrefix) ? (id, c.next) : nil
@@ -173,9 +182,29 @@ public struct TimerBoard: Equatable, Sendable {
         return true
     }
 
+    /// Whether a message's times are within reach: a countdown can't end more than `Limits.maxAhead` from now, so a
+    /// far-future end can't keep the sound keeper, the Live Activity or the screen going for hours. Such a message is
+    /// ignored whole.
+    static func accepts(_ message: BridgeMessage, now: Date) -> Bool {
+        switch message {
+        case .timerStart(let s):
+            guard let e = s.endsAt else { return true }
+            return e.timeIntervalSince(now) <= Limits.maxAhead
+        case .timerResume(_, let endsAt):
+            guard let e = endsAt else { return true }
+            return e.timeIntervalSince(now) <= Limits.maxAhead
+        case .timerPause(_, let remaining):
+            guard let r = remaining else { return true }
+            return r.isFinite && abs(r) <= Limits.maxAhead
+        default:
+            return true
+        }
+    }
+
     private mutating func start(_ s: TimerStart, now: Date) {
+        // each later step as an offset from this one's end; a step past the reach of `Limits.maxAhead` is dropped
         let after: [(step: Step, after: TimeInterval)] = s.upcoming.compactMap { u in
-            guard let e = u.endsAt, let mine = s.endsAt else { return nil }
+            guard let e = u.endsAt, let mine = s.endsAt, e.timeIntervalSince(now) <= Limits.maxAhead else { return nil }
             return (u, e.timeIntervalSince(mine))
         }
         if var c = countdown, c.id == s.id {
@@ -189,7 +218,9 @@ public struct TimerBoard: Equatable, Sendable {
                 c.stopwatch = false
                 c.total = e.timeIntervalSince(c.progressFrom)
             }
-            if !s.upcoming.isEmpty { c.upcoming = after }
+            // the page sends the steps after it with every start: none means none now (audit M3), so a countdown
+            // that no longer has anything following never plays a zero that isn't there
+            c.upcoming = after
             countdown = c
             return
         }
@@ -250,7 +281,9 @@ public struct TimerBoard: Equatable, Sendable {
         case .log:
             return
         case .skip:
-            if let first = c.upcoming.first, !c.paused {
+            // only an interval moves on to its next phase, as the page's own Skip does; Skip on a hold or a rest ends
+            // it and starts nothing (the page's Skip on the warm-up starts no rest: audit M1)
+            if let first = c.upcoming.first, !c.paused, c.kind == .work || c.kind == .intervalRest {
                 // the next phase starts now, for its own length; the rest follow it
                 let length = first.after
                 let rest = c.upcoming.dropFirst().map { (step: $0.step, after: $0.after - length) }
@@ -290,6 +323,19 @@ public struct TimerBoard: Equatable, Sendable {
     }
 
     // MARK: - What the app does with it
+
+    /// Every zero of the running countdown (its own end and each later step's), past or ahead. Empty while paused or
+    /// for a stopwatch.
+    public func zeros() -> [Date] {
+        guard let c = countdown, !c.paused, let end = c.endsAt else { return [] }
+        return [end] + c.upcoming.map { end.addingTimeInterval($0.after) }
+    }
+
+    /// The last zero that has come (a step's end, or the last countdown that ended), for the sound keeper's margin.
+    public func lastZero(before now: Date) -> Date? {
+        let passed = zeros().filter { $0 <= now } + [lastEnd?.at].compactMap { $0 }.filter { $0 <= now }
+        return passed.max()
+    }
 
     /// The alerts to have scheduled right now: one at the exact end of the running countdown, and one at each known
     /// step after it. Nothing while paused, and nothing for a stopwatch.
@@ -470,6 +516,22 @@ public struct TimerBoard: Equatable, Sendable {
     }
 }
 
+extension TimerBoard.Countdown {
+    /// At this countdown's end: the step from `upcoming` that's running at `now` (its own id, label and end), with the
+    /// ones after it, or nil when nothing known is still running (or it isn't running toward a zero).
+    func rolledOn(now: Date) -> TimerBoard.Countdown? {
+        guard !paused, let end = endsAt, let k = upcoming.firstIndex(where: { end.addingTimeInterval($0.after) > now }) else { return nil }
+        let step = upcoming[k]
+        let from = k == 0 ? end : end.addingTimeInterval(upcoming[k - 1].after)
+        let stepEnd = end.addingTimeInterval(step.after)
+        let rest = upcoming[(k + 1)...].map { (step: $0.step, after: $0.after - step.after) }
+        return TimerBoard.Countdown(
+            id: step.step.id, kind: step.step.kind, label: step.step.label, next: rest.first?.step.label ?? "Done",
+            startedAt: from, endsAt: stepEnd, remaining: nil, paused: false, stopwatch: false, pausedAt: nil, pausedTotal: 0,
+            progressFrom: from, total: stepEnd.timeIntervalSince(from), upcoming: Array(rest))
+    }
+}
+
 // MARK: - Kept on the phone
 
 /// The board, kept on the phone (UserDefaults, `Snapshot.key`, a new key) each time it changes, so a lock-screen
@@ -522,6 +584,20 @@ extension TimerBoard {
 
         public func encoded() -> Data? { try? JSONEncoder().encode(self) }
         public static func decode(_ data: Data?) -> Snapshot? { data.flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) } }
+
+        /// Every time and length in it is one Virt can use: real moments, a countdown ending within
+        /// `Limits.maxAhead`, lengths within a day, and no more later steps than a page can send.
+        public func sane(now: Date) -> Bool {
+            let dates = [workoutStartedAt, lastMessageAt, lastButtonAt, lastEndAt]
+            guard dates.allSatisfy({ Limits.sane($0) }) else { return false }
+            guard let c = countdown else { return true }
+            guard [c.startedAt, c.endsAt, c.pausedAt, c.progressFrom].allSatisfy({ Limits.sane($0) }),
+                  [c.remaining, c.pausedTotal, c.total].allSatisfy({ Limits.sane($0) }) else { return false }
+            if let e = c.endsAt, e.timeIntervalSince(now) > Limits.maxAhead { return false }
+            let later = c.upcoming ?? []
+            return later.count <= Limits.upcoming * 4
+                && later.allSatisfy { Limits.sane($0.endsAt) && Limits.sane($0.after) }
+        }
     }
 
     public var snapshot: Snapshot {
@@ -550,7 +626,9 @@ extension TimerBoard {
     /// The board a kept copy describes, if it still matters at `now` (a workout going by `midWorkout`, or a countdown
     /// that hasn't reached zero); otherwise a fresh board, so an old copy never keeps a finished workout alive.
     public static func restored(from s: Snapshot?, now: Date) -> TimerBoard {
-        guard let s else { return TimerBoard() }
+        // a copy with a time or a length Virt can't use (damaged, or kept from a page that sent one) is dropped, never
+        // read: a bad copy must not crash every launch (audit H1)
+        guard let s, s.sane(now: now) else { return TimerBoard() }
         var b = TimerBoard()
         if let t = s.workoutTitle, let at = s.workoutStartedAt { b.workout = Workout(title: t, startedAt: at) }
         if let c = s.countdown {

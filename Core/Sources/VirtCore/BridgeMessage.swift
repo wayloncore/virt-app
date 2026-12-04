@@ -89,15 +89,20 @@ public struct NextSet: Codable, Equatable, Hashable, Sendable {
         return n
     }
 
-    /// Read leniently from the page's object: nil without a label or a set number.
-    init?(_ r: RawNextSet?) {
-        guard let r, let label = r.label, !label.isEmpty, let n = r.set, n.isFinite, n >= 1 else { return nil }
-        let int = { (d: Double?) -> Int? in d.flatMap { $0.isFinite ? Int($0.rounded()) : nil } }
-        self.init(exercise: r.exercise ?? "", set: Int(n.rounded()), of: max(int(r.of) ?? Int(n), Int(n.rounded())),
-                  weight: r.weight.flatMap { $0.isFinite ? $0 : nil }, reps: int(r.reps), label: label,
-                  rest: int(r.rest).flatMap { $0 > 0 ? $0 : nil },
-                  then: r.then.map { list in list.compactMap { NextSet($0) } },
-                  after: r.after)
+    /// Read from the page's object: nil without a label or a set number. Throws when a number is out of range or not
+    /// finite (`Limits`): then the whole message is ignored. Strings are cut to `Limits.text`, `then` to
+    /// `Limits.thenSets`.
+    static func checked(_ r: RawNextSet?) throws -> NextSet? {
+        guard let r else { return nil }
+        let setNo = try Limits.whole(r.set)
+        let of = try Limits.whole(r.of)
+        let reps = try Limits.whole(r.reps)
+        let rest = try Limits.whole(r.rest, Limits.restSeconds)
+        let weight = try Limits.number(r.weight)
+        let then: [NextSet]? = try r.then.map { list in try list.prefix(Limits.thenSets).compactMap { try NextSet.checked($0) } }
+        guard let label = r.label.map(Limits.cut), !label.isEmpty, let n = setNo, n >= 1 else { return nil }
+        return NextSet(exercise: Limits.cut(r.exercise ?? ""), set: n, of: max(of ?? n, n), weight: weight, reps: reps,
+                       label: label, rest: rest.flatMap { $0 > 0 ? $0 : nil }, then: then, after: r.after.map(Limits.cut))
     }
 }
 
@@ -172,59 +177,65 @@ public enum BridgeMessage: Equatable, Sendable {
     case setNext(NextSet?)
     case unknown(type: String)
 
-    /// Reads one message from its JSON. nil if it isn't a message at all (no `type`, or a timer message with no `id`).
+    /// Reads one message from its JSON. nil if it isn't a message at all (no `type`, or a timer message with no `id`),
+    /// or if a number in it is out of range or not finite, or an id is too long (`Limits`): such a message is
+    /// ignored, never half-read. Strings are cut to `Limits.text` and lists to their caps.
     public static func decode(_ data: Data) -> BridgeMessage? {
+        do { return try checkedDecode(data) } catch { return nil }
+    }
+
+    private static func checkedDecode(_ data: Data) throws -> BridgeMessage? {
         guard let type = (try? JSONDecoder().decode(TypeOnly.self, from: data))?.type else { return nil }
         switch type {
         case "today":
             // the fields at the top level, as planned; a nested `today` object reads too. Read on their own, so a
-            // field of an unexpected type is skipped instead of losing the message.
+            // field of an unexpected type (or out of range) is skipped instead of losing the message.
             let nested = (try? JSONDecoder().decode(Nested.self, from: data))?.today
             let t = nested ?? (try? JSONDecoder().decode(RawToday.self, from: data)) ?? RawToday()
             return .today(t.info)
         case "set.logged":
             let name = ((try? JSONDecoder().decode(LoggedOnly.self, from: data))?.exercise ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return .setLogged(exercise: name.isEmpty ? nil : String(name.prefix(120)))
+            return .setLogged(exercise: name.isEmpty ? nil : Limits.cut(name))
         case "set.next":
-            return .setNext(NextSet((try? JSONDecoder().decode(NextOnly.self, from: data))?.next))
+            return .setNext(try NextSet.checked((try? JSONDecoder().decode(NextOnly.self, from: data))?.next))
         default:
             break
         }
         guard let raw = try? JSONDecoder().decode(Raw.self, from: data) else { return nil }
-        let date = { (ms: Double?) in ms.map { Date(timeIntervalSince1970: $0 / 1000) } }
         switch type {
         case "workout.start":
-            return .workoutStart(title: raw.title ?? "Workout")
+            return .workoutStart(title: Limits.cut(raw.title ?? "Workout"))
         case "workout.finish":
             let s = raw.summary
-            return .workoutFinish(WorkoutSummary(mins: s?.mins.map { Int($0) }, exercises: Int(s?.exercises ?? 0),
-                                                 sets: Int(s?.sets ?? 0), steps: Int(s?.steps ?? 0)))
+            return .workoutFinish(WorkoutSummary(mins: try Limits.whole(s?.mins), exercises: try Limits.whole(s?.exercises) ?? 0,
+                                                 sets: try Limits.whole(s?.sets) ?? 0, steps: try Limits.whole(s?.steps) ?? 0))
         case "workout.close":
             return .workoutClose
         case "timer.start":
-            guard let id = raw.id else { return nil }
-            let up = (raw.upcoming ?? []).compactMap { s -> Step? in
-                guard let sid = s.id else { return nil }
-                return Step(id: sid, kind: TimerKind(s.kind), label: s.label ?? "", endsAt: date(s.endsAt))
+            guard let id = Limits.checkedID(raw.id) else { return nil }
+            let up = try (raw.upcoming ?? []).prefix(Limits.upcoming).compactMap { (s: RawStep) throws -> Step? in
+                let end = try Limits.time(ms: s.endsAt)
+                guard let sid = Limits.checkedID(s.id) else { return nil }
+                return Step(id: sid, kind: TimerKind(s.kind), label: Limits.cut(s.label ?? ""), endsAt: end)
             }
-            return .timerStart(TimerStart(id: id, kind: TimerKind(raw.kind), label: raw.label ?? "Timer",
-                                          endsAt: date(raw.endsAt), startedAt: date(raw.startedAt) ?? Date(),
-                                          next: raw.next?.label ?? "", upcoming: up,
-                                          nextSet: NextSet((try? JSONDecoder().decode(NextSetOnly.self, from: data))?.nextSet)))
+            return .timerStart(TimerStart(id: id, kind: TimerKind(raw.kind), label: Limits.cut(raw.label ?? "Timer"),
+                                          endsAt: try Limits.time(ms: raw.endsAt), startedAt: try Limits.time(ms: raw.startedAt) ?? Date(),
+                                          next: Limits.cut(raw.next?.label ?? ""), upcoming: up,
+                                          nextSet: try NextSet.checked((try? JSONDecoder().decode(NextSetOnly.self, from: data))?.nextSet)))
         case "timer.pause":
-            guard let id = raw.id else { return nil }
-            return .timerPause(id: id, remaining: raw.remaining.map { $0 / 1000 })
+            guard let id = Limits.checkedID(raw.id) else { return nil }
+            return .timerPause(id: id, remaining: try Limits.seconds(ms: raw.remaining))
         case "timer.resume":
-            guard let id = raw.id else { return nil }
-            return .timerResume(id: id, endsAt: date(raw.endsAt))
+            guard let id = Limits.checkedID(raw.id) else { return nil }
+            return .timerResume(id: id, endsAt: try Limits.time(ms: raw.endsAt))
         case "timer.cancel":
-            guard let id = raw.id else { return nil }
+            guard let id = Limits.checkedID(raw.id) else { return nil }
             return .timerCancel(id: id)
         case "timer.end":
-            guard let id = raw.id else { return nil }
+            guard let id = Limits.checkedID(raw.id) else { return nil }
             return .timerEnd(id: id)
         default:
-            return .unknown(type: type)
+            return .unknown(type: String(type.prefix(Limits.text)))
         }
     }
 
@@ -286,12 +297,14 @@ public enum BridgeMessage: Equatable, Sendable {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Key.self)
             func text(_ k: Key) -> String? { (try? c.decodeIfPresent(String.self, forKey: k)) ?? nil }
+            // out of range or not finite: skipped, like a field of the wrong type (`Limits`)
             func number(_ k: Key) -> Int? {
-                guard let d = (try? c.decodeIfPresent(Double.self, forKey: k)) ?? nil, d.isFinite else { return nil }
-                return Int(d.rounded())
+                guard let d = (try? c.decodeIfPresent(Double.self, forKey: k)) ?? nil else { return nil }
+                return (try? Limits.whole(d)) ?? nil
             }
-            date = text(.date); title = text(.title); kind = text(.kind); usualTime = text(.usualTime)
-            screen = text(.screen)
+            func short(_ k: Key) -> String? { text(k).map(Limits.cut) }
+            date = short(.date); title = short(.title); kind = short(.kind); usualTime = short(.usualTime)
+            screen = short(.screen)
             if let b = (try? c.decodeIfPresent(Bool.self, forKey: .done)) ?? nil { done = b } else { done = number(.done).map { $0 != 0 } }
             minutes = number(.minutes); weekDone = number(.weekDone); weekPlanned = number(.weekPlanned)
             streakWeeks = number(.streakWeeks); streak = number(.streak)
@@ -299,7 +312,8 @@ public enum BridgeMessage: Equatable, Sendable {
             streakAtRiskTomorrow = (try? c.decodeIfPresent(Bool.self, forKey: .streakAtRiskTomorrow)) ?? nil
             live = (try? c.decodeIfPresent(Bool.self, forKey: .live)) ?? nil
             if let list = (try? c.decodeIfPresent([Double].self, forKey: .trainingDays)) ?? nil {
-                trainingDays = list.filter { $0.isFinite }.map { Int($0) }
+                // 0 (Sunday) to 6 (Saturday) only, one week at most
+                trainingDays = Array(list.prefix(Limits.days * 2).compactMap { (try? Limits.whole($0, 0...6)) ?? nil }.prefix(Limits.days))
             }
         }
 

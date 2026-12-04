@@ -157,7 +157,9 @@ public enum LeadIn {
         var room = zero.timeIntervalSince(now) - ahead
         if let l = length { room = min(room, l - afterStart) }
         guard room > 0 else { return 0 }
-        return min(Int(seconds), Int((room + 1e-9).rounded(.down)))
+        // in Doubles first, so a zero far ahead can never trap turning into a whole number
+        let fit = min(seconds, (room + 1e-9).rounded(.down))
+        return fit.isFinite ? Int(fit) : 0
     }
 
     /// When the count-in's sound starts: its first beat that fits, or the zero itself.
