@@ -150,7 +150,7 @@ final class SoundKeeperTests: XCTestCase {
         XCTAssertTrue(keeper.contains("setCategory(.ambient, options: [.mixWithOthers])"), "handed back as ambient")
         XCTAssertTrue(keeper.contains("interruptionNotification") && keeper.contains("routeChangeNotification"))
         let spec = try String(contentsOf: root.appendingPathComponent("project.yml"), encoding: .utf8)
-        XCTAssertTrue(spec.contains("UIBackgroundModes: [audio]"))
+        XCTAssertTrue(spec.contains("UIBackgroundModes: [audio, location]"), "audio for the keeper, location for walks (Dec 2026)")
         let engine = try String(contentsOf: root.appendingPathComponent("App/Engine.swift"), encoding: .utf8)
         XCTAssertFalse(engine.contains("UNMutableNotificationContent"), "a timer zero never schedules a notification (Tyler, Nov 27)")
         XCTAssertFalse(engine.contains("requestAuthorization"), "a workout never asks for notification permission")

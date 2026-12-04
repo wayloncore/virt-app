@@ -747,7 +747,8 @@ extension Engine {
         guard var w = walk, w.active else { return }
         let now = Date()
         var kept = 0
-        for f in fixes where w.add(f, now: now) {
+        for f in fixes {
+            guard w.add(f, now: now) else { continue }
             kept += 1
             if walkRoute.count < WalkStore.maxPoints { walkRoute.append([f.latitude, f.longitude, f.at.timeIntervalSince1970]) }
         }
