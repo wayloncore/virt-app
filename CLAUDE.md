@@ -36,8 +36,11 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   `VirtLock.png` and `scripts/intro_video.py` are gone. The launch screen, the intro and the app switcher's cover are
   pure black (#000, the black the artwork sits on); the rest of the app is the page black `#09090A`. **Virt has no
   lock of its own** (below).
-- `Privacy/App/PrivacyInfo.xcprivacy` and `Privacy/Widget/PrivacyInfo.xcprivacy`: the privacy manifests (no tracking,
-  no collected data declared; UserDefaults CA92.1, and the app's file attributes C617.1), resources in project.yml.
+- `Privacy/App/PrivacyInfo.xcprivacy` and `Privacy/Widget/PrivacyInfo.xcprivacy`: the privacy manifests, resources
+  in project.yml. No tracking, no tracking domains; UserDefaults CA92.1 only (no file timestamp API is used). The
+  app's collected data types are the App Privacy answers as published (the website's docs/virt/app-store/listing.md):
+  Name, Email Address, Health, Fitness, Customer Support, Other User Content, User ID, Other Diagnostic Data, each
+  linked, App Functionality, not tracking. Change both together. The widget declares none (it sends nothing).
 - The web view is bound to Training's domains (Info.plist `WKAppBoundDomains`, the same list as
   `Navigation.appBoundDomains`; five of iOS's ten since the studio sign-in's five left in Dec 2026), which is what lets
   Training's service worker run in the app. A main-frame page outside them opens in Safari; only http(s), mailto and
@@ -69,7 +72,9 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   page `#09090A`, surfaces `#111112` and `#18181A`, text `#F4EEE2`, muted `#A4A4A4`, gold `#F2BD6B` (the mark, the
   thing to tap, "now"), on-gold `#1A1206` (a label on a filled gold button), done-green `#5FC38A`, red `#FF5A4A` only
   for what can't be taken back (Delete account). Gold is lines, words and the next tap: no gold-tinted fills (the
-  Live Activity's −15/pause/+15/skip are white on a neutral fill; Log set is the gold button). `AccentColor` is gold.
+  Live Activity's −15/pause/+15/skip are white on a neutral fill; Log set is the gold button). `AccentColor` is gold;
+  Settings' toggles are gold when on (approved Dec 4). The Live Activity, Dynamic Island and widgets cap Dynamic Type
+  (`xLarge` on the lock screen card and the island, `xxLarge` on widgets) and let single lines scale down.
 
 ## The two doors (#578 part 2, #580)
 The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which way in; the choice is saved
@@ -131,6 +136,11 @@ The plan and the contract with the website are wayloncore/tyleralocke#822. The r
   so every older test runs the website path. The status line shows `page <address>` and `bundle <version>`.
 
 ## The bridge (the website owns it)
+Lock-screen buttons go to the page as `{ command, at }` (Dec 2026, audit M2; `PageCommand.button`; today's page reads
+the command as before), and the board keeps a lock-screen Pause's time left when the page answers late. An activity he
+swiped away isn't started again for that countdown (`ActivityDismissal`, M7). A bundle version is proven only by a
+real message (`BundleCheck.healthy`, M5); one that spoke but showed nothing in 20 s on two launches is failed
+(`BundleState.strikes`, added, optional), and Settings has "Load Training from the website" while bundled.
 Between steps (Dec 2026, audit H2): a natural `timer.end` of a countdown whose `upcoming` the page already sent rolls
 straight on to that step (`TimerBoard`), and with nothing on the board mid-workout the Live Activity is kept for 120 s
 showing what's next in words (VirtCore's `ActivityPlan`, `TimerDisplay.between`), only ever updated, so the page's
@@ -201,9 +211,10 @@ the same contract in its docs/kinetic/bridge.md). All additive:
 - The zero sound with the phone locked, and no notifications (Tyler, Nov 27: "I don't want all those
   notifications"; `App/BackgroundSound.swift`, VirtCore's `SoundKeeper`). A workout-timer zero never schedules a
   notification, in any case (build 90's sound-only one was silent: iOS plays a notification's sound only with words to
-  show). Virt plays the zero itself, the way interval-timer apps do. While a zero is coming (within the 45-minute rule)
-  or for 15 s after the last one (`SoundKeeper.margin`; Dec 2026, audit H3: never longer, so it stops between sets
-  and while paused, and a lock-screen button starts it again), Virt is off the screen and Sounds is on, the
+  show). Virt plays the zero itself, the way interval-timer apps do. While a workout is going (a zero ahead within 45
+  minutes, or a live workout between sets or paused with a sign of it within the 45-minute rule:
+  `TimerBoard.recentlyActive`, where a zero still ahead doesn't count as a sign; and 15 s after the last zero,
+  `SoundKeeper.margin`), Virt is off the screen and Sounds is on, the
   **sound keeper** holds the audio session in `.playback` with `.mixWithOthers` (his music keeps playing, untouched;
   no ducking while locked), keeps Virt running with a silent loop (the `audio` background mode, `UIBackgroundModes` in
   project.yml), and schedules every zero ahead (the running step and each `upcoming` one) with

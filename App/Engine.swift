@@ -44,6 +44,7 @@ import WidgetKit
     private var activityUpdating = false
     /// The countdown whose activity he swiped away (audit M7): not brought back until the next one.
     private var dismissal = ActivityDismissal()
+    private var activityShownKey: String?
     private var chimeTimer: Timer?
     /// Looks again when the sound keeper's rule lapses by itself (SoundKeeper.nextCheck).
     private var keeperStopTimer: Timer?
@@ -475,17 +476,20 @@ import WidgetKit
         if let a = activity, a.activityState == .dismissed {
             activity = nil
             activityQueued = nil
-            dismissal.dismissed(key: activityKey(d))
+            // what he swiped away is what it was showing, not what comes next
+            dismissal.dismissed(key: activityShownKey ?? activityKey(d))
         }
         if let a = activity, a.activityState == .active || a.activityState == .stale {
             activityQueued = d
             activityQueuedStale = stale
+            activityShownKey = activityKey(d)
             pumpActivity()
             activityNote = "on"
         } else if allowNew, dismissal.mayStart(key: activityKey(d)) {
             do {
                 activity = try Activity.request(attributes: VirtTimerAttributes(title: board.title),
                                                 content: ActivityContent(state: d, staleDate: stale), pushType: nil)
+                activityShownKey = activityKey(d)
                 activityNote = "on"
             } catch {
                 activity = nil
