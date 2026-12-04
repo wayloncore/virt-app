@@ -41,8 +41,8 @@ struct TimerLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: VirtTimerAttributes.self) { context in
             LockScreenTimer(title: context.attributes.title, d: context.state.current(at: Date()))
-                .activityBackgroundTint(Color.virtBlack.opacity(0.92))
-                .activitySystemActionForegroundColor(.virtAccent)
+                .activityBackgroundTint(Color.virtPage)
+                .activitySystemActionForegroundColor(.virtGold)
         } dynamicIsland: { context in
             let d = context.state.current(at: Date())
             let between = d.betweenSets == true
@@ -50,10 +50,10 @@ struct TimerLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     if between {
                         Label(d.setExercise ?? d.label, systemImage: "dumbbell.fill")
-                            .font(.headline).foregroundStyle(Color.virtAccent).lineLimit(1)
+                            .font(.headline).foregroundStyle(Color.virtGold).lineLimit(1)
                     } else {
                         // "Next exercise" where it fits beside the camera, "Next" where it doesn't (Nov 28)
-                        TimerName(d: d).font(.headline).foregroundStyle(Color.virtAccent)
+                        TimerName(d: d).font(.headline).foregroundStyle(Color.virtGold)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -75,22 +75,22 @@ struct TimerLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: between ? "dumbbell.fill" : symbol(d.kind)).foregroundStyle(Color.virtAccent)
+                Image(systemName: between ? "dumbbell.fill" : symbol(d.kind)).foregroundStyle(Color.virtGold)
             } compactTrailing: {
                 if between {
                     Text(d.logButton.map { $0.replacingOccurrences(of: "Log set", with: "Set") } ?? "Done").font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.virtAccent)
+                        .foregroundStyle(Color.virtGold)
                 } else {
-                    ClockText(d: d).foregroundStyle(Color.virtAccent).frame(maxWidth: 52)
+                    ClockText(d: d).foregroundStyle(Color.virtGold).frame(maxWidth: 52)
                 }
             } minimal: {
                 if between {
-                    Image(systemName: "dumbbell.fill").foregroundStyle(Color.virtAccent)
+                    Image(systemName: "dumbbell.fill").foregroundStyle(Color.virtGold)
                 } else {
-                    ClockText(d: d).font(.caption2).foregroundStyle(Color.virtAccent)
+                    ClockText(d: d).font(.caption2).foregroundStyle(Color.virtGold)
                 }
             }
-            .keylineTint(.virtAccent)
+            .keylineTint(.virtGold)
         }
     }
 }

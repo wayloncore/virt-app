@@ -113,7 +113,7 @@ struct Bar: View {
             }
         }
         .progressViewStyle(.linear)
-        .tint(.virtAccent)
+        .tint(.virtGold)  // "now": a gold line
     }
 }
 
@@ -147,10 +147,10 @@ struct LogButton: View {
             Label(big ? words : "Log", systemImage: "checkmark")
                 .font((big ? Font.title3 : Font.body).weight(.semibold))
                 .frame(maxWidth: big ? .infinity : nil)
-                .foregroundStyle(Color.virtBlack)
+                .foregroundStyle(Color.virtOnGold)
         }
         .buttonStyle(.borderedProminent)
-        .tint(.virtAccent)
+        .tint(.virtGold)
         .accessibilityLabel(words)
     }
 }
@@ -191,7 +191,7 @@ struct NextLine: View {
 
     private func row(_ words: String) -> some View {
         HStack(spacing: 4) {
-            if d.paused { Text("Paused ·").foregroundStyle(Color.virtAccent) }
+            if d.paused { Text("Paused ·").foregroundStyle(Color.virtGold) }
             Text(words)
                 .foregroundStyle(.white.opacity(0.75))
                 .lineLimit(1)
@@ -220,8 +220,9 @@ struct Buttons: View {
             // at the rest's zero the app may be asleep, so Log set stays on the timer too (#573)
             if let words = d.logButton { LogButton(words: words) }
         }
+        // white on a neutral fill: gold is kept for Log set, the next tap (no gold-tinted fills, Dec 2026)
         .buttonStyle(.bordered)
-        .tint(.virtAccent)
+        .tint(.white)
         .font(.body.weight(.semibold))
     }
 }

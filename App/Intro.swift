@@ -1,213 +1,112 @@
-import AVFoundation
 import SwiftUI
 import UIKit
 import VirtCore
 
-/// The video intro (Tyler's Kling clips, Nov 18; App/Intro/, made by scripts/intro_video.py). It replaces the drawn
-/// wordmark intro of Nov 17. The order of events is VirtCore's `IntroFlow`; App/Cover.swift drives it and this plays it:
+/// The intro (Dec 2026 rebrand): a still, not a video. The video clips (Tyler's Kling clips, Nov 18) ended on the old
+/// nested V and can't be remade here, so they're gone. The order of events is still VirtCore's `IntroFlow`, with the
+/// same three stages; App/Cover.swift drives it and this plays it:
 ///
-/// - the launch clip (VIRT, the I, R and T wipe away, the V grows; 2 s since Tyler's "twice as fast", Nov 28) on a fresh launch. It ends on the large V
-///   (VirtLock.png is that exact frame, so the V never jumps);
-/// - straight on, the unlock clip (the camera flies into the V until it's black; about 1.7 s), then Training fades in.
-///   Nothing waits for Face ID or the passcode: Virt has no lock of its own since Nov 28.
+/// - `launch`: the cream V (docs/brand/virt-v-cream.png, as supplied, scaled only) fades in on pure black and holds
+///   (`fadeIn` + `hold`, about 1.1 s). A tap skips to the V, held.
+/// - `unlock`: the V fades back to black (`fadeOut`), then Training fades in (`fadeToTraining`). About 1.8 s in all,
+///   under half the video's.
 ///
-/// The clips and the still are on pure black and are all drawn the same way (fit to the screen's width, centered), so
-/// they line up exactly. The launch clip and the still are 1080 x 1920; the unlock clip is drawn on a taller 1080 x 2400
-/// canvas so its fly-in runs off the real screen's top and bottom (its first frame is the still's, with black above
-/// and below, off screen). No sound: the clips have no audio track and the players are muted. With Reduce Motion
-/// nothing plays: Virt opens straight into Training.
+/// Nothing waits for Face ID or the passcode: Virt has no lock of its own since Nov 28. No sound. With Reduce Motion
+/// nothing plays: Virt opens straight into Training. The V alone is also the app switcher's cover.
 @MainActor final class IntroPlayback {
-    /// The V on black: the launch clip's last frame, under the clips and as the app switcher's cover.
-    static let still = UIImage(named: "VirtLock")
-    /// How long the intro's window takes to fade into Training after the unlock clip.
+    /// The V on black: the intro, and the app switcher's cover. The artwork's black is the screen's (#000).
+    static let still = UIImage(named: "VirtMark")
+    static let fadeIn: TimeInterval = 0.5
+    static let hold: TimeInterval = 0.6
+    static let fadeOut: TimeInterval = 0.4
+    /// How long the intro's window takes to fade into Training after the V has gone.
     static let fadeToTraining: TimeInterval = 0.3
+    /// The launch stage's length at normal speed.
+    static var launchLength: TimeInterval { fadeIn + hold }
 
     let view = IntroStageView()
     var onLaunchEnded: (() -> Void)?
     var onUnlockEnded: (() -> Void)?
 
-    private let launch: AVPlayer?
-    private let unlock: AVPlayer?
-    private var launchEnd: CMTime = .invalid
-    private var launchStarted = false
-    private var unlockStarted = false
-    private var readyWatch: NSKeyValueObservation?
-    private var statusWatches: [NSKeyValueObservation] = []
-    /// Each clip's safety net: if a clip fails or never says it reached its end, it counts as ended a moment after it
-    /// should have, so the intro's window can never be left stuck on a clip. A new play or a stop cancels the old one.
-    private var launchToken = 0
-    private var unlockToken = 0
-    static let launchLength: TimeInterval = 2.0
-    static let unlockLength: TimeInterval = 1.6
+    /// Each play, skip or stop takes a new turn, so a stage's end from an older one never fires.
+    private var turn = 0
 
     init() {
-        launch = Self.player("virt-launch")
-        unlock = Self.player("virt-unlock")
-        view.launchLayer.player = launch
-        view.unlockLayer.player = unlock
-        view.still.image = Self.still
-        if let item = launch?.currentItem {
-            NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.onLaunchEnded?() }
-            }
-            Task { [weak self] in
-                guard let d = try? await item.asset.load(.duration) else { return }
-                // the last frame starts 1/60 s before the end; a seek just inside it shows that frame
-                self?.launchEnd = CMTimeSubtract(d, CMTime(value: 1, timescale: 120))
-            }
-        }
-        if let item = unlock?.currentItem {
-            NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.onUnlockEnded?() }
-            }
-        }
-        // a clip that can't play counts as ended at once
-        for (item, isLaunch) in [(launch?.currentItem, true), (unlock?.currentItem, false)] {
-            guard let item else { continue }
-            statusWatches.append(item.observe(\.status, options: [.new]) { [weak self] item, _ in
-                guard item.status == .failed else { return }
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    if isLaunch, self.launchStarted { self.onLaunchEnded?() }
-                    if !isLaunch, self.unlockStarted { self.onUnlockEnded?() }
-                }
-            })
-        }
+        view.mark.image = Self.still
+        view.mark.alpha = 0
     }
 
-    private func launchSafetyNet(after seconds: TimeInterval) {
-        launchToken += 1
-        let token = launchToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            guard let self, self.launchToken == token, self.launchStarted else { return }
-            self.onLaunchEnded?()
-        }
-    }
+    // MARK: - The launch stage: the V fades in and holds
 
-    private func unlockSafetyNet(after seconds: TimeInterval) {
-        unlockToken += 1
-        let token = unlockToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            guard let self, self.unlockToken == token, self.unlockStarted else { return }
-            self.onUnlockEnded?()
-        }
-    }
-
-    private static func player(_ name: String) -> AVPlayer? {
-        guard let url = Bundle.main.url(forResource: name, withExtension: "mp4") else { return nil }
-        let p = AVPlayer(playerItem: AVPlayerItem(url: url))
-        p.isMuted = true
-        p.actionAtItemEnd = .pause   // holds the last frame
-        p.preventsDisplaySleepDuringVideoPlayback = false
-        p.allowsExternalPlayback = false
-        return p
-    }
-
-    // MARK: - The launch clip
-
-    /// Plays the launch clip from the start (or, in the test build, holds it still `frozenAt` seconds in, or plays it
-    /// at `rate`).
+    /// Fades the V in and holds it (or, in the test build, holds the picture `frozenAt` seconds in, or plays it at
+    /// `rate`).
     func playLaunch(frozenAt: TimeInterval? = nil, rate: Float = 1) {
-        guard let launch else { return onLaunchEnded?() ?? () }
-        launchStarted = true
-        view.show(still: false, launch: true, unlock: false)
+        turn += 1
+        view.mark.layer.removeAllAnimations()
         if let t = frozenAt {
-            launch.pause()
-            launch.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        } else {
-            launch.seek(to: .zero)
-            launch.playImmediately(atRate: rate)
-            launchSafetyNet(after: Self.launchLength / Double(rate) + 1.5)
+            view.mark.alpha = CGFloat(min(1, max(0, t / Self.fadeIn)))
+            return
         }
+        let r = TimeInterval(max(rate, 0.01))
+        view.mark.alpha = 0
+        UIView.animate(withDuration: Self.fadeIn / r, delay: 0, options: [.curveEaseOut]) { self.view.mark.alpha = 1 }
+        after(Self.launchLength / r) { [weak self] in self?.onLaunchEnded?() }
     }
 
-    /// A tap: straight to the launch clip's last frame, the V (the unlock clip plays from there).
+    /// A tap: straight to the V, held (the fade to black follows).
     func skipLaunch() {
-        guard let launch, launchStarted else { return }
-        launchToken += 1
-        launch.pause()
-        if launchEnd.isValid {
-            launch.seek(to: launchEnd, toleranceBefore: .zero, toleranceAfter: .zero)
-        } else {
-            // not loaded yet: the still is the same frame
-            view.show(still: true, launch: false, unlock: false)
-        }
+        turn += 1
+        view.mark.layer.removeAllAnimations()
+        view.mark.alpha = 1
     }
 
-    // MARK: - The unlock clip
+    // MARK: - The unlock stage: the V fades to black
 
-    /// Plays the unlock clip (or, in the test build, holds it still `frozenAt` seconds in). Its first frame is the launch
-    /// clip's last, the V, so it starts over it without a jump; its layer shows once that frame is ready.
+    /// Fades the V out (or, in the test build, holds the picture `frozenAt` seconds in).
     func playUnlock(frozenAt: TimeInterval? = nil) {
-        guard let unlock else { return onUnlockEnded?() ?? () }
-        launch?.pause()
-        unlockStarted = true
-        let start = { [weak self] in
-            guard let self, self.unlockStarted else { return }
-            self.view.show(still: true, launch: self.launchStarted, unlock: true)
-        }
-        if view.unlockLayer.isReadyForDisplay {
-            start()
-        } else {
-            readyWatch = view.unlockLayer.observe(\.isReadyForDisplay, options: [.new]) { layer, _ in
-                guard layer.isReadyForDisplay else { return }
-                DispatchQueue.main.async { start() }
-            }
-            // never left waiting: its first frame is the still's own, so showing it a moment early can't jump
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { start() }
-        }
+        turn += 1
+        view.mark.layer.removeAllAnimations()
         if let t = frozenAt {
-            unlock.pause()
-            unlock.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        } else {
-            unlock.seek(to: .zero)
-            unlock.play()
-            unlockSafetyNet(after: Self.unlockLength + 1.5)
+            view.mark.alpha = CGFloat(min(1, max(0, 1 - t / Self.fadeOut)))
+            return
         }
+        view.mark.alpha = 1
+        UIView.animate(withDuration: Self.fadeOut, delay: 0, options: [.curveEaseIn]) { self.view.mark.alpha = 0 }
+        after(Self.fadeOut) { [weak self] in self?.onUnlockEnded?() }
     }
 
     // MARK: - The still
 
     /// The V alone, with nothing playing: the app switcher's cover, Training opened straight in, or after the app went
-    /// to the background mid-clip. Each clip starts over from its beginning next time.
+    /// to the background mid-intro.
     func showStill() {
-        launch?.pause()
-        unlock?.pause()
-        readyWatch = nil
-        launchToken += 1
-        unlockToken += 1
-        launchStarted = false
-        unlockStarted = false
-        view.show(still: true, launch: false, unlock: false)
-        unlock?.seek(to: .zero)
+        turn += 1
+        view.mark.layer.removeAllAnimations()
+        view.mark.alpha = 1
+    }
+
+    private func after(_ seconds: TimeInterval, _ run: @escaping @MainActor () -> Void) {
+        let mine = turn
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.turn == mine else { return }
+                run()
+            }
+        }
     }
 }
 
-/// The intro's picture: the still, then the launch clip over it, then the unlock clip over that, all the full screen,
-/// fit to its width and centered, on pure black.
+/// The intro's picture: the V, centered on pure black.
 final class IntroStageView: UIView {
-    let still = UIImageView()
-    let launchLayer = AVPlayerLayer()
-    let unlockLayer = AVPlayerLayer()
+    let mark = UIImageView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .introBlack
         isUserInteractionEnabled = false
-        still.contentMode = .scaleAspectFit
-        still.isHidden = true
-        addSubview(still)
-        // the player layers switch by opacity, not isHidden: a hidden player layer may never get its first frame ready
-        for l in [launchLayer, unlockLayer] {
-            l.backgroundColor = UIColor.clear.cgColor
-            l.opacity = 0
-            layer.addSublayer(l)
-        }
-        // the launch clip (9:16) fits the screen's width like the still. The unlock clip's canvas is taller than any
-        // iPhone screen, so filling the screen also scales it by the width: the same size as the still, with the
-        // extra height off screen.
-        launchLayer.videoGravity = .resizeAspect
-        unlockLayer.videoGravity = .resizeAspectFill
+        mark.contentMode = .scaleAspectFit
+        mark.backgroundColor = .introBlack
+        addSubview(mark)
         isAccessibilityElement = false
         accessibilityElementsHidden = true
     }
@@ -216,22 +115,9 @@ final class IntroStageView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        still.frame = bounds
-        launchLayer.frame = bounds
-        unlockLayer.frame = bounds
-        CATransaction.commit()
-    }
-
-    func show(still s: Bool, launch: Bool, unlock: Bool) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        still.isHidden = !s
-        still.alpha = 1
-        launchLayer.opacity = launch ? 1 : 0
-        unlockLayer.opacity = unlock ? 1 : 0
-        CATransaction.commit()
+        // the artwork is square with the V in its middle: about two thirds of the width, never huge on a big phone
+        let side = min(bounds.width * 0.72, 340)
+        mark.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
     }
 }
 
@@ -243,8 +129,8 @@ struct IntroStage: UIViewRepresentable {
 }
 
 extension UIColor {
-    /// The launch screen, the intro and the app switcher's cover: pure black, to match the clips. The rest of the app
-    /// keeps `virtBlack`.
+    /// The launch screen, the intro and the app switcher's cover: pure black, the black the cream V artwork sits on.
+    /// The rest of the app is the brand's page black (`virtPage`, #09090A).
     static let introBlack = UIColor.black
 }
 

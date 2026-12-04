@@ -49,7 +49,7 @@ struct WidgetGallery: View {
 
     func homeTile<V: View>(_ v: V, w: CGFloat, h: CGFloat = 158, _ name: String) -> some View {
         VStack(spacing: 4) {
-            v.padding(16).frame(width: w, height: h).background(Color.virtBlack)
+            v.padding(16).frame(width: w, height: h).background(Color.virtPage)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             Text(name).font(.caption2).foregroundStyle(.white.opacity(0.7))
         }
@@ -112,7 +112,7 @@ struct WidgetGallery: View {
             .background(Color.black)
             let d = TimerDisplay(id: "rest:1", kind: .rest, label: "Rest", next: "set 2 of Squat", endsAt: now.addingTimeInterval(83),
                                  progressFrom: now.addingTimeInterval(-7))
-            lockTile(LockScreenTimer(title: "Legs A", d: d).background(Color.virtBlack.opacity(0.92))
+            lockTile(LockScreenTimer(title: "Legs A", d: d).background(Color.virtPage)
                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)), w: 370, h: 168, "Live Activity, Lock Screen")
             lockTile(LockScreenTimer(title: "Legs A", d: d).environment(\.isLuminanceReduced, true).background(Color.black)
                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)), w: 370, h: 130, "Live Activity, StandBy at night (dimmed)")
@@ -135,7 +135,7 @@ struct WidgetGallery: View {
         var logged = between
         logged.logButton = nil; logged.setDetail = "Logged · set 4 of 4 · 105 × 10"
         func tile(_ d: TimerDisplay, _ name: String, w: CGFloat = 370) -> some View {
-            lockTile(LockScreenTimer(title: "Upper A", d: d).background(Color.virtBlack.opacity(0.92))
+            lockTile(LockScreenTimer(title: "Upper A", d: d).background(Color.virtPage)
                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)), w: w, h: 160, name)
         }
         var paused = resting
@@ -162,7 +162,7 @@ struct WidgetGallery: View {
             lockTile(islandBottom(resting), w: 362, h: 130, "Dynamic Island, expanded (bottom), 393-point iPhone")
             lockTile(islandBottom(nextUp), w: 362, h: 130, "Dynamic Island, expanded, before the next exercise")
             // the corner beside the camera is narrow: there the name falls back to its short form
-            lockTile(TimerName(d: nextUp).font(.headline).foregroundStyle(Color.virtAccent)
+            lockTile(TimerName(d: nextUp).font(.headline).foregroundStyle(Color.virtGold)
                         .frame(width: 100, alignment: .leading).padding(8).background(Color.black),
                      w: 140, h: 44, "Beside the camera, about 100 points: the short form")
             lockTile(islandBottom(paused), w: 362, h: 130, "Dynamic Island, expanded, paused and long")
@@ -175,7 +175,7 @@ struct WidgetGallery: View {
     func islandBottom(_ d: TimerDisplay) -> some View {
         VStack(spacing: 8) {
             HStack {
-                TimerName(d: d).font(.headline).foregroundStyle(Color.virtAccent)
+                TimerName(d: d).font(.headline).foregroundStyle(Color.virtGold)
                 Spacer()
                 ClockText(d: d).font(.title2.weight(.semibold)).foregroundStyle(.white)
             }

@@ -40,7 +40,7 @@ import WebKit
         w.isUserInteractionEnabled = false
         w.accessibilityElementsHidden = true
         w.isOpaque = false
-        w.backgroundColor = .virtBlack
+        w.backgroundColor = .virtPage
         view.insertSubview(w, at: 0)
         web = w
         let work = DispatchWorkItem { [weak self] in self?.timeUp() }

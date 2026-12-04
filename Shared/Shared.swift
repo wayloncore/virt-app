@@ -1,6 +1,7 @@
 import ActivityKit
 import AppIntents
 import SwiftUI
+import UIKit
 import VirtCore
 
 // Compiled into both the app and the timer extension (the Live Activity).
@@ -48,13 +49,53 @@ struct TimerCommandIntent: LiveActivityIntent, AudioPlaybackIntent {
     }
 }
 
+/// Virt's colors, one definition for the app, its widgets and the Live Activity (Dec 2026 rebrand), matching the
+/// website's gold tokens (src/lib/training/gold/tokens.css). The rules: gold is lines, words, the mark, the next tap
+/// and "now", never a tinted fill; green means done; red only for an action that can't be taken back. The launch
+/// screen, the intro and the app switcher's cover stay pure black (#000), the black the cream artwork sits on.
+enum Brand {
+    /// The page: true black.
+    static let page: UInt32 = 0x09090A
+    /// Surfaces on it, the second one raised a step.
+    static let surface: UInt32 = 0x111112
+    static let surface2: UInt32 = 0x18181A
+    /// Text, and muted text.
+    static let text: UInt32 = 0xF4EEE2
+    static let muted: UInt32 = 0xA4A4A4
+    /// The mark, the thing to tap, and "now".
+    static let gold: UInt32 = 0xF2BD6B
+    /// A label on a filled gold button (the website's --g-on-gold).
+    static let onGold: UInt32 = 0x1A1206
+    /// Done.
+    static let done: UInt32 = 0x5FC38A
+    /// Only for actions that can't be taken back.
+    static let danger: UInt32 = 0xFF5A4A
+}
+
+extension UIColor {
+    convenience init(virtHex h: UInt32) {
+        self.init(red: CGFloat((h >> 16) & 0xFF) / 255, green: CGFloat((h >> 8) & 0xFF) / 255, blue: CGFloat(h & 0xFF) / 255, alpha: 1)
+    }
+
+    static let virtPage = UIColor(virtHex: Brand.page)
+    static let virtSurface = UIColor(virtHex: Brand.surface)
+    static let virtSurface2 = UIColor(virtHex: Brand.surface2)
+    static let virtText = UIColor(virtHex: Brand.text)
+    static let virtMuted = UIColor(virtHex: Brand.muted)
+    static let virtGold = UIColor(virtHex: Brand.gold)
+    static let virtOnGold = UIColor(virtHex: Brand.onGold)
+    static let virtDone = UIColor(virtHex: Brand.done)
+    static let virtDanger = UIColor(virtHex: Brand.danger)
+}
+
 extension Color {
-    /// Sampled from the app icon's gold face. Since v3 (#746): the mark and records only, never an action.
-    static let virtGold = Color(red: 0xDF / 255, green: 0xC2 / 255, blue: 0x97 / 255)
-    /// The app's own dark: v3's graphite (the website's --v3-ink, src/lib/training/v3/tokens.css). Was #0B0A09.
-    static let virtBlack = Color(red: 0x15 / 255, green: 0x17 / 255, blue: 0x1B / 255)
-    /// v3's one action color on graphite (--v3-red): buttons, the rest ring, links. 5.4:1 on virtBlack.
-    static let virtAccent = Color(red: 0xFF / 255, green: 0x4B / 255, blue: 0x3A / 255)
-    /// Done (--v3-good on graphite).
-    static let virtDone = Color(red: 0x59 / 255, green: 0xCF / 255, blue: 0x8B / 255)
+    static let virtPage = Color(uiColor: .virtPage)
+    static let virtSurface = Color(uiColor: .virtSurface)
+    static let virtSurface2 = Color(uiColor: .virtSurface2)
+    static let virtText = Color(uiColor: .virtText)
+    static let virtMuted = Color(uiColor: .virtMuted)
+    static let virtGold = Color(uiColor: .virtGold)
+    static let virtOnGold = Color(uiColor: .virtOnGold)
+    static let virtDone = Color(uiColor: .virtDone)
+    static let virtDanger = Color(uiColor: .virtDanger)
 }

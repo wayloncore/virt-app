@@ -1,22 +1,22 @@
 import Foundation
 
-/// The video intro's order of events (App/Intro.swift plays the clips; App/Cover.swift drives this). Virt has no lock
-/// of its own (Tyler, Nov 28: "Do we even need an app lock? ... Remove that"), so nothing here waits for Face ID or the
-/// passcode:
+/// The intro's order of events (App/Intro.swift plays it; App/Cover.swift drives this). Since the Dec 2026 rebrand
+/// the intro is a still, not a video: the stage names are kept (the test build's status line reports them). Virt has
+/// no lock of its own (Tyler, Nov 28), so nothing here waits for Face ID or the passcode:
 ///
-/// 1. A fresh launch plays the launch clip (VIRT, the I, R and T wipe away, the V grows). It ends on the large V.
-/// 2. Straight on, the unlock clip plays (the camera flies into the V until it's black), then Training fades in.
-/// 3. A tap during the launch clip skips to its last frame, and the unlock clip plays from there.
-/// 4. No clip at all, straight into Training: while a workout is live (Virt remembers it across a launch,
+/// 1. `launch`: on a fresh launch the cream V fades in on pure black and holds.
+/// 2. `unlock`: straight on, the V fades to black, then Training fades in.
+/// 3. A tap during `launch` skips to the V, and the fade to black follows.
+/// 4. Nothing at all, straight into Training: while a workout is live (Virt remembers it across a launch,
 ///    `LiveWorkout`), with Reduce Motion, and for a scene iOS builds again (the intro is the app's, once a launch).
-/// 5. Going to the background mid-clip ends the intro: a clip never resumes partway, so Training is there on return.
+/// 5. Going to the background mid-intro ends it: it never resumes partway, so Training is there on return.
 ///
 /// Plain values, so the tests can walk every path without a phone. Nothing here is saved.
 public struct IntroFlow: Equatable, Sendable {
     public enum Stage: String, Sendable {
-        /// The launch clip is playing.
+        /// The V is fading in, or held.
         case launch
-        /// The unlock clip is playing, into black.
+        /// The V is fading to black.
         case unlock
         /// Training shows.
         case done

@@ -7,9 +7,9 @@ import VirtCore
 /// log into the app ever"): it never asks for Face ID or the passcode to open, on any phone. Sign in with Apple's own
 /// sheet is Apple's and isn't touched here.
 ///
-/// - A fresh launch plays the launch clip, then straight on the unlock clip into black, and Training fades in
-///   (VirtCore's `IntroFlow`; Intro.swift plays the clips). Training loads underneath meanwhile. A tap skips the launch
-///   clip. A signed-out phone gets the same intro before its first screen, as before.
+/// - A fresh launch fades the cream V in on black and holds it, then fades it to black, and Training fades in
+///   (VirtCore's `IntroFlow`; Intro.swift plays it; a still since the Dec 2026 rebrand). Training loads underneath
+///   meanwhile. A tap skips to the V. A signed-out phone gets the same intro before its first screen, as before.
 /// - No clip, straight into Training: while a workout is live (Virt remembers it across a launch, `LiveWorkout`), with
 ///   Reduce Motion, and for a scene iOS builds again after discarding one (the intro is the app's, once a launch).
 /// - While Virt is in the background, the cover (the V on black) hides Training, so the app switcher's picture never
@@ -35,7 +35,7 @@ import VirtCore
     private var inBackground = false
     private var window: UIWindow?
     private weak var appWindow: UIWindow?
-    /// The test build's still frames (VIRT_INTRO_AT, VIRT_UNLOCK_AT: seconds into the launch or unlock clip).
+    /// The test build's held pictures (VIRT_INTRO_AT, VIRT_UNLOCK_AT: seconds into the fade in or the fade out).
     private let frozenLaunchAt: TimeInterval?
     private let frozenUnlockAt: TimeInterval?
 

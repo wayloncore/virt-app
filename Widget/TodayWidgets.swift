@@ -35,7 +35,7 @@ struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "virt.today", provider: TodayProvider()) { entry in
             TodayWidgetView(entry: entry)
-                .containerBackground(for: .widget) { Color.virtBlack }
+                .containerBackground(for: .widget) { Color.virtPage }
                 .widgetURL(AppLink.today.url)
         }
         .configurationDisplayName("Today")
@@ -67,7 +67,7 @@ struct WeekWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "virt.week", provider: TodayProvider()) { entry in
             WeekWidgetView(entry: entry)
-                .containerBackground(for: .widget) { Color.virtBlack }
+                .containerBackground(for: .widget) { Color.virtPage }
                 .widgetURL(AppLink.today.url)
         }
         .configurationDisplayName("This week")

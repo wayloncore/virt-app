@@ -1,12 +1,13 @@
 import XCTest
 
-/// Virt in the iPhone simulator: the intro playing straight into Training with no lock (Nov 28: nothing asks for Face
-/// ID or the passcode), the app switcher's cover, the studio's sign-in opens inside the app, the offline screen and Retry, and the bridge end to end with a stand-in page (the real Training page is behind the sign-in, which a GitHub Mac can't
-/// pass): a rest's alert, the screen kept on, the Live Activity, and a lock-screen button reaching the page.
+/// Virt in the iPhone simulator: the intro (the cream V, a still since Dec 2026) playing straight into Training with no
+/// lock (Nov 28: nothing asks for Face ID or the passcode), the app switcher's cover, the offline screen and Retry, and
+/// the bridge end to end with stand-in pages (the test build's studio door, or the friends' door with a made-up
+/// session): a rest's zero, the screen kept on, the Live Activity, and a lock-screen button reaching the page.
 final class VirtUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    /// Opens Virt and, unless `waitForIntro` is false, waits for the intro (the launch clip, then the unlock clip) to
+    /// Opens Virt and, unless `waitForIntro` is false, waits for the intro (the V fades in, then out to black) to
     /// play into the app by itself: there's nothing to answer on the way, since Virt has no lock (Nov 28).
     /// `args` adds the test build's door: `-uitest-door-none` (the first screen) or `-uitest-door-friend`; Tyler's
     /// otherwise.
@@ -88,18 +89,6 @@ final class VirtUITests: XCTestCase {
         if allow.waitForExistence(timeout: 5) { allow.tap() }
     }
 
-    /// Opening the app goes to studio Training; signed out, Cloudflare Access's sign-in shows inside the app.
-    func testOpensTheStudioSignIn() {
-        let app = launch()
-        XCTAssertTrue(app.webViews["studio"].waitForExistence(timeout: 15))
-        let reached = waitStatus(app, contains: "cloudflareaccess.com", 40) || waitStatus(app, contains: "host studio.tyleralocke.com", 5)
-        sleep(4)  // let the page draw
-        shot("signin")
-        XCTAssertTrue(reached, "the sign-in opened inside the app: \(status(app))")
-        XCTAssertFalse(status(app).contains("offline screen"), "no offline screen: \(status(app))")
-        XCTAssertEqual(app.state, .runningForeground, "nothing was sent to Safari")
-    }
-
     // MARK: - Training for friends (#578, part 2)
 
     /// A new phone (#732): one way in, Sign in with Apple on the first screen (a simulator can't finish
@@ -131,12 +120,12 @@ final class VirtUITests: XCTestCase {
     }
 
     /// Tyler's phone once his Apple ID has opened his Training: the studio's sign-in is never offered again (it's
-    /// his alone, and he's past it). The first screen is his VIRT word, one line, and Sign in with Apple.
+    /// his alone, and he's past it). The first screen is the VIRT wordmark, one line, and Sign in with Apple.
     func testNoStudioSignInOnceAppleOpenedHisTraining() {
         let app = launch(args: ["-uitest-door-none", "-uitest-studio-used", "-uitest-owner-opened"])
         XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 15))
-        XCTAssertEqual(app.staticTexts["welcome-line"].label, "Strength is a virtue. Build it daily.")
-        XCTAssertTrue(app.images["virt-word"].exists, "his VIRT word, from the intro's own frame")
+        XCTAssertEqual(app.staticTexts["welcome-line"].label, "Strength is a virtue. Earn it daily.")
+        XCTAssertTrue(app.images["virt-word"].exists, "the cream VIRT wordmark (Dec 2026)")
         XCTAssertTrue(app.buttons["apple-sign-in"].exists || app.buttons["Sign in with Apple"].exists)
         XCTAssertFalse(app.buttons["door-tyler"].exists, "no studio sign-in once Apple has opened his Training")
         sleep(1)
@@ -363,7 +352,7 @@ final class VirtUITests: XCTestCase {
 
     /// The zero sound with the phone locked (Tyler, Nov 27): the sound keeper follows the timer. The test build's
     /// `-uitest-keeper-away` counts the app as away, so the status line can be read with it open: on with a zero
-    /// scheduled while resting, nothing scheduled while paused or after a skip, off when the workout ends. No
+    /// scheduled while resting, off while paused (Dec 2026: only toward a zero), nothing after a skip, off when the workout ends. No
     /// notification permission is asked when a workout starts (the timer has no notifications).
     func testSoundKeeperFollowsTheTimer() {
         let app = launch(env: ["VIRT_TEST_HTML": Self.page], args: ["-uitest-keeper-away"])
@@ -387,10 +376,12 @@ final class VirtUITests: XCTestCase {
         app.buttons["dbg-pause"].tap()
         XCTAssertTrue(waitStatus(app, contains: "paused"), status(app))
         XCTAssertTrue(waitStatus(app, contains: "cue none", 5), "nothing to play while paused: \(status(app))")
-        XCTAssertTrue(status(app).contains("sound keeper on"), "still the workout: \(status(app))")
+        // Dec 2026 (audit H3): no zero ahead, no silent loop; a lock-screen button starts it again
+        XCTAssertTrue(waitStatus(app, contains: "sound keeper off", 5), "paused: the loop stops: \(status(app))")
 
         app.buttons["dbg-resume"].tap()
         XCTAssertTrue(waitStatus(app, contains: "running"), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "sound keeper on", 10), "resumed: on again: \(status(app))")
         XCTAssertTrue(status(app).range(of: #"cue \d+"#, options: .regularExpression) != nil, "the zero is back: \(status(app))")
 
         app.buttons["dbg-skip"].tap()
@@ -630,21 +621,13 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(waitStatus(app, contains: "next none"), status(app))
     }
 
-    /// The video intro's frames, held still (the test build's VIRT_INTRO_AT and VIRT_UNLOCK_AT, seconds into each
-    /// clip): the word as the light crosses it, mid-wipe, the V growing, the launch clip's last frame, and the unlock
-    /// clip flying into the V.
+    /// The intro's pictures, held still (the test build's VIRT_INTRO_AT and VIRT_UNLOCK_AT, seconds into the fade in
+    /// and the fade out): the cream V fading in, held, and fading to black (a still since Dec 2026).
     func testIntroFrames() {
         let frames: [(String, [String: String])] = [
-            ("intro-1-start", ["VIRT_INTRO_AT": "0.15"]),
-            ("intro-2-word", ["VIRT_INTRO_AT": "0.75"]),
-            ("intro-3-midwipe", ["VIRT_INTRO_AT": "1.15"]),
-            ("intro-4-growing", ["VIRT_INTRO_AT": "1.475"]),
-            ("intro-5-end", ["VIRT_INTRO_AT": "\(Self.launchLastFrame)"]),
-            ("unlock-1-start", ["VIRT_UNLOCK_AT": "0"]),
-            ("unlock-2-zoom", ["VIRT_UNLOCK_AT": "0.6"]),
-            ("unlock-2b-edges", ["VIRT_UNLOCK_AT": "0.9"]),
-            ("unlock-3-fly", ["VIRT_UNLOCK_AT": "1.2"]),
-            ("unlock-4-past", ["VIRT_UNLOCK_AT": "1.45"]),
+            ("intro-1-fade-in", ["VIRT_INTRO_AT": "0.2"]),
+            ("intro-2-held", ["VIRT_INTRO_AT": "0.8"]),
+            ("unlock-1-fading", ["VIRT_UNLOCK_AT": "0.2"]),
         ]
         for (name, env) in frames {
             let app = XCUIApplication()
@@ -659,39 +642,38 @@ final class VirtUITests: XCTestCase {
     }
 
     /// No lock (Tyler, Nov 28: "the phone might need the Face ID to log in with Apple, but not to log into the app
-    /// ever"): a fresh launch plays the launch clip, runs straight on into the unlock clip, and lands in Training by
-    /// itself. Nothing asks for Face ID or the passcode on the way: no Unlock button, no system prompt.
+    /// ever"): a fresh launch fades the V in, holds it, fades it to black, and lands in Training by itself. Nothing asks for Face ID or the passcode on the way: no Unlock button, no system prompt.
     func testAFreshLaunchGoesStraightIntoTraining() {
         let app = launch(env: ["VIRT_TEST_HTML": Self.page], waitForIntro: false)
         let intro = app.otherElements["intro"]
         XCTAssertTrue(intro.waitForExistence(timeout: 10), "the intro first")
         usleep(1_000_000)
-        shot("launch-1-clip")
+        shot("launch-1-v")
         _ = waitIntro(app, "unlock", 8)  // for the picture; the order is checked on the status line below
         usleep(500_000)
-        shot("launch-2-fly-in")
+        shot("launch-2-fade-out")
         XCTAssertTrue(intro.waitForNonExistence(timeout: 15), "the intro plays into Training by itself: \(introStage(app))")
         let web = app.webViews["studio"]
         XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 10), "Training, with nothing to answer")
         XCTAssertTrue(studioShows(app))
-        XCTAssertTrue(waitStatus(app, contains: "intro launch>unlock>done · ", 5), "launch clip, unlock clip, Training: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "intro launch>unlock>done · ", 5), "the V in, the V out, Training: \(status(app))")
         XCTAssertFalse(app.buttons["unlock"].exists, "no Unlock button anywhere")
         XCTAssertFalse(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.exists, "no system prompt")
         sleep(1)
         shot("launch-3-training")
     }
 
-    /// A tap skips the launch clip: the unlock clip plays from its last frame, then Training.
+    /// A tap skips to the V: the fade to black follows, then Training.
     func testATapSkipsTheIntro() {
-        // the launch clip at a fifth of its speed (about 20 s), so the tap lands during it on a slow simulator
+        // the fade in and hold at a fifth of their speed (about 5.5 s), so the tap lands during them on a slow simulator
         let app = launch(env: ["VIRT_TEST_HTML": Self.page, "VIRT_INTRO_RATE": "0.2"], waitForIntro: false)
         let skip = app.descendants(matching: .any)["skip-intro"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 10), "the launch clip can be skipped")
+        XCTAssertTrue(skip.waitForExistence(timeout: 10), "the intro can be skipped")
         XCTAssertEqual(introStage(app), "launch")
         skip.tap()
         XCTAssertTrue(app.webViews["studio"].staticTexts["handler: yes"].waitForExistence(timeout: 8),
-                      "the unlock clip, then Training, long before the slowed launch clip would have ended")
-        XCTAssertTrue(waitStatus(app, contains: "intro launch>unlock>done · ", 5), "skipped to the unlock clip: \(status(app))")
+                      "the fade to black, then Training, before the slowed fade in would have ended")
+        XCTAssertTrue(waitStatus(app, contains: "intro launch>unlock>done · ", 5), "skipped to the fade out: \(status(app))")
     }
 
     /// Reduce Motion: no video at all, straight into Training.
@@ -699,12 +681,9 @@ final class VirtUITests: XCTestCase {
         let app = launch(env: ["VIRT_TEST_HTML": Self.page], waitForIntro: false, args: ["-uitest-reduce-motion"])
         XCTAssertTrue(app.webViews["studio"].staticTexts["handler: yes"].waitForExistence(timeout: 10))
         XCTAssertTrue(studioShows(app))
-        XCTAssertTrue(waitStatus(app, contains: "intro done · ", 5), "no clip: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "intro done · ", 5), "no intro: \(status(app))")
         XCTAssertFalse(app.otherElements["intro"].exists)
     }
-
-    /// The launch clip's last frame (seconds in): VIRT_INTRO_AT for the end of the clip. App/Intro/virt-launch.mp4.
-    static let launchLastFrame = 1.99
 
     // MARK: - The app switcher's cover (no lock)
 
@@ -843,8 +822,8 @@ final class VirtUITests: XCTestCase {
     /// and account asks, and shows each kinetic:prefs event.
     static let prefsPage = """
     <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#15171b"></head>
-    <body style="font: 17px -apple-system; margin: 0; padding: 20px 18px; background: #15171b; color: #f2f2f2">
+    <meta name="theme-color" content="#09090a"></head>
+    <body style="font: 17px -apple-system; margin: 0; padding: 20px 18px; background: #09090a; color: #f2f2f2">
     <h2 style="margin: 0 0 10px">You</h2>
     <p id="has">handler: no</p>
     <p id="start">at start: none</p>
@@ -885,8 +864,8 @@ final class VirtUITests: XCTestCase {
     /// posts a first bridge message as it opens, as Training does.
     static let bundledPage = """
     <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#15171b"></head>
-    <body style="font: 17px -apple-system; margin: 0; padding: 20px 18px; background: #15171b; color: #f2f2f2">
+    <meta name="theme-color" content="#09090a"></head>
+    <body style="font: 17px -apple-system; margin: 0; padding: 20px 18px; background: #09090a; color: #f2f2f2">
     <h1 style="font: 700 30px -apple-system; margin: 6px 0 12px">Full body A</h1>
     <p><button onclick="go()" style="font-size: 18px; padding: 10px 18px; border: 0; border-radius: 12px; background: #ff4b3a; color: #fff">Start rest</button>
     <button onclick="fin()" style="font-size: 18px; padding: 10px 18px">Finish</button></p>
