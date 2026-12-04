@@ -38,6 +38,9 @@ public struct TimerDisplay: Codable, Hashable, Sendable {
     /// The steps after this one, each with its own end (the page's `upcoming`), so the activity can move on to the
     /// step that's running when the page is asleep at a zero (`current(at:)`).
     public var later: [LaterStep]?
+    /// A walk (Dec 2026; docs/walk-bridge.md): its distance, pace and steps. Added, optional: the build before reads
+    /// a walk as a stopwatch labeled "Walk" (`countsUpFrom`), and ignores this.
+    public var walk: WalkInfo?
 
     public init(id: String, kind: TimerKind, label: String, next: String, endsAt: Date? = nil, countsUpFrom: Date? = nil,
                 progressFrom: Date? = nil, paused: Bool = false, remaining: TimeInterval? = nil, fraction: Double? = nil,

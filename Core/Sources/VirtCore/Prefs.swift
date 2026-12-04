@@ -96,13 +96,15 @@ public enum AppRequest: Equatable, Sendable {
     case setReminders(Bool)
     /// iOS Settings, at Virt's notifications.
     case openNotificationSettings
+    /// iOS Settings, at Virt's own page (where Location is), for a walk the page was told is `denied`.
+    case openLocationSettings
     /// The app's own Delete account flow (its native confirmation still asks).
     case deleteAccount
     /// The same as the settings sheet's "Switch sign-in" / "Sign out" (its native confirmation asks).
     case signOut
 
     /// The message types this reads; anything else isn't an AppRequest at all.
-    public static let types: Set<String> = ["pref", "openNotificationSettings", "deleteAccount", "signOut"]
+    public static let types: Set<String> = ["pref", "openNotificationSettings", "openLocationSettings", "deleteAccount", "signOut"]
 
     /// True for a message of one of these types, valid or not (so the app never hands it on to the Engine).
     public static func isRequest(object: Any) -> Bool {
@@ -120,6 +122,7 @@ public enum AppRequest: Equatable, Sendable {
         guard let raw = try? JSONDecoder().decode(Raw.self, from: data), let type = raw.type else { return nil }
         switch type {
         case "openNotificationSettings": return .openNotificationSettings
+        case "openLocationSettings": return .openLocationSettings
         case "deleteAccount": return .deleteAccount
         case "signOut": return .signOut
         case "pref": break

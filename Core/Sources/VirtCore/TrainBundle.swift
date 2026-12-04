@@ -385,7 +385,7 @@ public enum PageStart {
         return """
         (() => {
           try {
-            const app = { app: 'virt', version: 2, sounds: ['lead-in', 'zero', 'set', 'finish'], settings: true, build: \(build) };
+            const app = { app: 'virt', version: 2, sounds: ['lead-in', 'zero', 'set', 'finish'], settings: true, walks: true, build: \(build) };
             if (location.protocol === '\(Navigation.bundleScheme):') app.bundled = true;\(prefsLine)
             window.kineticApp = Object.freeze(app);
           } catch (e) {}

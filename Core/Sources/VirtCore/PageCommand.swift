@@ -16,6 +16,10 @@ public enum PageCommand: Equatable, Sendable {
     /// that reads only the command (all of them today: the website's `commandOf`) takes it as before; one that reads
     /// `at` can pause, resume or move the timer from the press, not from when it woke.
     case button(TimerCommand, at: Date)
+    /// A walk's lock-screen button, with its moment: `{ command: 'walk.pause', at }` (docs/walk-bridge.md).
+    case walkButton(WalkCommand, at: Date)
+    /// The walk as it stands: a `kinetic:walk` event (docs/walk-bridge.md).
+    case walk(WalkEvent)
 
     /// The JavaScript that hands it to the page.
     public var script: String {
@@ -28,6 +32,11 @@ public enum PageCommand: Equatable, Sendable {
         case .button(let c, let at):
             let ms = Int((at.timeIntervalSince1970 * 1000).rounded())
             return "window.dispatchEvent(new CustomEvent('kinetic:command', { detail: { command: '\(c.rawValue)', at: \(ms) } }));"
+        case .walkButton(let c, let at):
+            let ms = Int((at.timeIntervalSince1970 * 1000).rounded())
+            return "window.dispatchEvent(new CustomEvent('kinetic:command', { detail: { command: '\(c.rawValue)', at: \(ms) } }));"
+        case .walk(let e):
+            return e.script
         case .log(let at, let id):
             let ms = Int((at.timeIntervalSince1970 * 1000).rounded())
             let safe = id.map(Self.safeID) ?? ""
