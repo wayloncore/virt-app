@@ -30,6 +30,9 @@ targets:
         buildPhase: resources
         optional: true
       - Shared
+      # the privacy manifest (Dec 2026): required-reason APIs, no tracking (Privacy/App/PrivacyInfo.xcprivacy)
+      - path: Privacy/App/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: VirtCore
       - target: VirtTimer
@@ -60,7 +63,7 @@ targets:
         UIBackgroundModes: [audio]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        # pure black, no image: the launch clip (App/Intro.swift) starts from black
+        # pure black, no image: the intro (App/Intro.swift) fades the cream V in on the same black
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -122,6 +125,8 @@ targets:
     sources:
       - Widget
       - Shared
+      - path: Privacy/Widget/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: VirtCore
       - sdk: WidgetKit.framework

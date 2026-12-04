@@ -18,6 +18,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             }
             DoorStore.forget()
             FriendKeeper.clear()
+            CookieKeeper.forget()
         }
         // the test build's doors: `-uitest-door-none` (the first screen), `-uitest-door-friend` (a friend signed in with
         // VIRT_FRIEND_TOKEN, a made-up session), or Tyler's (every other test, as before doors)
@@ -78,7 +79,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             w.rootViewController = UIHostingController(rootView: WidgetGallery())
         }
         #endif
-        w.tintColor = .virtAccent
+        w.tintColor = .virtGold
         w.makeKeyAndVisible()
         window = w
         shell = s
@@ -132,62 +133,26 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidEnterBackground(_ scene: UIScene) {
         cover.didEnterBackground()
         Engine.shared.didEnterBackground()
-        shell?.saveSignIn()
         shell?.cancelStartWatch()
     }
 }
 
-/// Keeps the studio's sign-in across launches. Cloudflare Access's sign-in can be a session cookie, which a web view
-/// forgets when the app is closed; this keeps a copy of those cookies (only for tyleralocke.com and the Access sign-in)
-/// in the Keychain on this phone, and puts them back on the next launch. Access still decides how long a sign-in lasts.
+/// The studio's sign-in copy that builds before Dec 2026 kept in the Keychain (Cloudflare Access's session cookies).
+/// Virt no longer saves or restores it (the studio's sign-in left Virt on Nov 23; only the test build opens that
+/// door). It's still read: a copy on the phone marks Tyler's phone, so an unlinked Apple ID there is asked to link,
+/// never made a friend's account (DoorStore.studioUsed, usedBefore). Signing out of the test door forgets it.
 enum CookieKeeper {
     private static let service = "com.tyleralocke.virt.signin"
     private static let account = "session-cookies"
     private static let domains = ["tyleralocke.com", "cloudflareaccess.com"]
 
-    static func save(from store: WKHTTPCookieStore) {
-        store.getAllCookies { cookies in
-            let keep = cookies.filter { c in
-                c.isSessionOnly && domains.contains { c.domain == $0 || c.domain.hasSuffix("." + $0) }
-            }
-            let list: [[String: Any]] = keep.compactMap { c in
-                guard let p = c.properties else { return nil }
-                var out: [String: Any] = [:]
-                for (k, v) in p where v is String || v is NSNumber || v is Date { out[k.rawValue] = v }
-                return out
-            }
-            guard let data = try? PropertyListSerialization.data(fromPropertyList: list, format: .binary, options: 0) else { return }
-            write(data)
-        }
-    }
-
-    static func restore(into store: WKHTTPCookieStore, then done: @escaping () -> Void) {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-uitest-reset") { write(Data()); return done() }
-        #endif
-        guard let data = read(), !data.isEmpty,
-              let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]] else { return done() }
-        store.getAllCookies { have in
-            let haveKeys = Set(have.map { "\($0.domain)|\($0.path)|\($0.name)" })
-            let cookies = list.compactMap { p -> HTTPCookie? in
-                var props: [HTTPCookiePropertyKey: Any] = [:]
-                for (k, v) in p { props[HTTPCookiePropertyKey(k)] = v }
-                return HTTPCookie(properties: props)
-            }.filter { !haveKeys.contains("\($0.domain)|\($0.path)|\($0.name)") }
-            guard !cookies.isEmpty else { return done() }
-            let group = DispatchGroup()
-            for c in cookies { group.enter(); store.setCookie(c) { group.leave() } }
-            group.notify(queue: .main) { done() }
-        }
-    }
-
     /// A saved copy of the studio's sign-in is on this phone (DoorStore.usedBefore).
     static var hasCopy: Bool { !(read() ?? Data()).isEmpty }
 
-    /// Signs the web view out of the studio and forgets the saved copy (signing out of Tyler's door in Virt's
-    /// settings). Only the sign-in cookies: Training's own copy on this phone (workouts not sent yet) stays.
+    /// Signs the web view out of the studio and forgets the saved copy (the test door's sign out). Only the sign-in
+    /// cookies: Training's own copy on this phone (workouts not sent yet) stays.
     static func signOut(of store: WKHTTPCookieStore, then done: @escaping () -> Void) {
-        write(Data())
+        forget()
         store.getAllCookies { cookies in
             let group = DispatchGroup()
             for c in cookies where domains.contains(where: { c.domain == $0 || c.domain.hasSuffix("." + $0) }) {
@@ -198,21 +163,17 @@ enum CookieKeeper {
         }
     }
 
+    /// The saved copy goes (the test build's reset, and the test door's sign out).
+    static func forget() {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: account]
+        SecItemDelete(q as CFDictionary)
+    }
+
     private static func read() -> Data? {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account, kSecReturnData as String: true]
         var out: AnyObject?
         return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
-    }
-
-    private static func write(_ data: Data) {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account]
-        SecItemDelete(q as CFDictionary)
-        guard !data.isEmpty else { return }
-        var add = q
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
     }
 }

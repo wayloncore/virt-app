@@ -36,11 +36,12 @@ enum RestLength: String, AppEnum {
     var seconds: Int { Int(rawValue) ?? RestRequest.standard }
 }
 
-/// Starts a rest countdown. It runs in the background (the phone can stay locked): the Live Activity and the alert
-/// at zero start right away, and the page gets `rest { seconds }` as soon as Training is open.
+/// Starts a rest countdown. It runs in the background (the phone can stay locked): the Live Activity and the sound
+/// at zero start right away (no notification since Nov 27), and the page gets `rest { seconds }` as soon as Training
+/// is open.
 struct RestTimerIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Start a rest timer"
-    static let description = IntentDescription("Starts a rest countdown in Virt, with the timer on the Lock Screen and an alert at zero. 90 seconds unless you choose.")
+    static let description = IntentDescription("Starts a rest countdown in Virt, with the timer on the Lock Screen and a sound at zero. 90 seconds unless you choose.")
     /// From the Action button or Siri with the phone locked: runs without an unlock, and never opens the app
     /// (docs/lock-screen-buttons.md).
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed

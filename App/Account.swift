@@ -9,8 +9,8 @@ import WebKit
 /// decides whose Training it is (Tyler's linked Apple ID: his own studio Training, as an owner session; anyone else:
 /// their own Time2Play account).
 ///
-/// - The studio's Cloudflare Access sign-in (the `tyler` door, CookieKeeper) stays as Tyler's fallback, shown
-///   only on a phone that has used it.
+/// - The studio's Cloudflare Access sign-in (the `tyler` door) left Virt on Nov 23; only the test build opens that
+///   door, for its stand-in pages. A phone that used it (CookieKeeper's old copy) is still recognized as Tyler's.
 /// - Signing in with Apple is checked by the website's accounts server (tyleralocke.com/live/players/,
 ///   the same accounts the Time2Play app uses), then train.time2play.live with the session handed to the page before
 ///   it runs (VirtCore's `FriendSignIn.handoverScript`). The page swaps it for its own cookie.
@@ -235,10 +235,9 @@ struct DoorsView: View {
     var tryIt: (() -> Void)?
 
     /// Sign in with Apple is on the first screen, and nothing comes before or after it but a new person's name
-    /// (Tyler, Nov 23: no age question). The first screen says Virt is for 13 and up, and signing in confirms it;
-    /// `over13` stays true. The question screen is kept for the day it's wanted again, and nothing leads to it.
-    private enum Step: Equatable { case welcome, age, under13, name, notLinked(String) }
-    @State private var over13 = true
+    /// (Tyler, Nov 23: no age question). The first screen says Virt is for 13 and up, and signing in confirms it.
+    /// (The unreachable age question screens were removed in Dec 2026.)
+    private enum Step: Equatable { case welcome, name, notLinked(String) }
     @State private var step: Step = .welcome
     @State private var busy = false
     @State private var problem: String?
@@ -255,9 +254,9 @@ struct DoorsView: View {
         .accessibilityIdentifier("doors")
     }
 
-    /// The first screen (Tyler, Nov 23): the whole screen, pure black like the intro it comes from. His VIRT word
-    /// (the intro clip's own frame, so the pillar I is his artwork, never re-lettered), one line under it, and
-    /// Sign in with Apple at the bottom with the small print. Nothing else.
+    /// The first screen (Tyler, Nov 23; Dec 2026 rebrand): the whole screen, pure black like the intro it comes from.
+    /// The brushed cream VIRT wordmark (docs/brand/virt-wordmark-cream.png, cropped only, never re-lettered: it sits
+    /// on the same black), one line under it, and Sign in with Apple at the bottom with the small print. Nothing else.
     private var first: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
@@ -265,7 +264,7 @@ struct DoorsView: View {
                 .frame(maxWidth: 440)
                 .accessibilityLabel("Virt")
                 .accessibilityIdentifier("virt-word")
-            Text("Strength is a virtue. Build it daily.")
+            Text("Strength is a virtue. Earn it daily.")
                 .font(.title3.weight(.medium)).foregroundStyle(.white.opacity(0.82))
                 .multilineTextAlignment(.center)
                 .padding(.top, 14)
@@ -274,11 +273,11 @@ struct DoorsView: View {
             Spacer(minLength: 0)
             VStack(spacing: 14) {
                 if let p = problem ?? note {
-                    Text(p).font(.footnote).foregroundStyle(Color.virtAccent).multilineTextAlignment(.center)
+                    Text(p).font(.footnote).foregroundStyle(Color.virtText).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("doors-problem")
                 }
-                if busy { ProgressView().tint(.virtAccent).accessibilityIdentifier("doors-busy") }
+                if busy { ProgressView().tint(.virtGold).accessibilityIdentifier("doors-busy") }
                 appleButton
                 if let tryIt {
                     Button(action: tryIt) {
@@ -310,16 +309,14 @@ struct DoorsView: View {
                     .accessibilityHidden(true)
                 switch step {
                 case .welcome: EmptyView()
-                case .age: age
-                case .under13: under13
                 case .name: name
                 case .notLinked(let code): notLinked(code)
                 }
                 if let p = problem {
-                    Text(p).font(.footnote).foregroundStyle(Color.virtAccent).multilineTextAlignment(.center)
+                    Text(p).font(.footnote).foregroundStyle(Color.virtText).multilineTextAlignment(.center)
                         .accessibilityIdentifier("doors-problem")
                 }
-                if busy { ProgressView().tint(.virtAccent).accessibilityIdentifier("doors-busy") }
+                if busy { ProgressView().tint(.virtGold).accessibilityIdentifier("doors-busy") }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 32)
@@ -353,31 +350,6 @@ struct DoorsView: View {
         .accessibilityIdentifier("apple-sign-in")
     }
 
-    /// Asked after Sign in with Apple, and only when the server says this Apple ID has no account yet.
-    private var age: some View {
-        StepCard(title: "Are you 13 or older?", text: "Virt uses a Time2Play account, and those are for 13 and up.") {
-            Button {
-                over13 = true
-                guard let t = pendingToken else { step = .welcome; return }
-                send(token: t, name: typedName, askOwner: false)
-            } label: {
-                Text("Yes, I'm 13 or older").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-            }
-            .buttonStyle(.borderedProminent).tint(.virtAccent).foregroundStyle(Color.virtBlack)
-            .disabled(busy)
-            .accessibilityIdentifier("age-yes")
-            Button { pendingToken = nil; step = .under13 } label: { Text("No").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
-                .buttonStyle(.bordered).tint(.virtAccent)
-                .disabled(busy)
-                .accessibilityIdentifier("age-no")
-            back
-        }
-    }
-
-    private var under13: some View {
-        StepCard(title: "Not yet", text: "Virt is for 13 and up. Nothing was saved.") { back }
-    }
-
     private var name: some View {
         StepCard(title: "What should we call you?", text: "Your first name or a nickname. Friends you add in Time2Play see it; your training stays yours.") {
             TextField("Name", text: $typedName)
@@ -391,7 +363,7 @@ struct DoorsView: View {
             Button(action: sendName) {
                 Text("Continue").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent).tint(.virtAccent).foregroundStyle(Color.virtBlack)
+            .buttonStyle(.borderedProminent).tint(.virtGold).foregroundStyle(Color.virtOnGold)
             .disabled(busy || FriendSignIn.cleanName(typedName) == nil)
             .accessibilityIdentifier("name-continue")
             back
@@ -409,14 +381,14 @@ struct DoorsView: View {
             } label: {
                 Text("Try again").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent).tint(.virtAccent).foregroundStyle(Color.virtBlack)
+            .buttonStyle(.borderedProminent).tint(.virtGold).foregroundStyle(Color.virtOnGold)
             .disabled(busy)
             .accessibilityIdentifier("link-retry")
             Button {
                 guard let t = pendingToken else { step = .welcome; return }
                 send(token: t, name: typedName, askOwner: false)
             } label: { Text("Use a Time2Play account instead").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
-                .buttonStyle(.bordered).tint(.virtAccent)
+                .buttonStyle(.bordered).tint(.white)
                 .disabled(busy)
                 .accessibilityIdentifier("as-friend")
             back
@@ -468,7 +440,8 @@ struct DoorsView: View {
                     break
                 }
             }
-            let r = await FriendAPI.signIn(identityToken: token, name: name, over13: over13)
+            // the first screen says 13 and up, and signing in confirms it
+            let r = await FriendAPI.signIn(identityToken: token, name: name, over13: true)
             busy = false
             switch r {
             case .signedIn(let s):
@@ -480,8 +453,9 @@ struct DoorsView: View {
                 step = .name
                 if FriendSignIn.cleanName(name) != nil { problem = "Pick a name of at least two characters." }
             case .tooYoung:
-                // a new account: ask the 13+ question once, then send the same sign-in with the answer
-                if over13 { pendingToken = nil; step = .under13 } else { pendingToken = token; step = .age }
+                pendingToken = nil
+                step = .welcome
+                problem = "Virt is for 13 and up. Nothing was saved."
             case .signedOut:
                 problem = "That sign-in didn't go through. Try again."
                 pendingToken = nil

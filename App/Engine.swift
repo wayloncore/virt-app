@@ -33,7 +33,17 @@ import WidgetKit
     private(set) var activityNote = "off"
 
     private var activity: Activity<VirtTimerAttributes>?
+    /// Keeps the activity up between two of the page's steps (VirtCore's ActivityPlan, audit H2).
+    private var activityPlan = ActivityPlan()
+    /// Ends a kept activity once its grace has run out, if nothing else refreshed first.
+    private var activityEndTimer: Timer?
+    /// Updates go to the activity one at a time, newest wins (each refresh used to start its own update, in no
+    /// guaranteed order).
+    private var activityQueued: ActivityContent<TimerDisplay>?
+    private var activityUpdating = false
     private var chimeTimer: Timer?
+    /// Stops the sound keeper once the margin after the last zero is over (SoundKeeper.margin).
+    private var keeperStopTimer: Timer?
     /// True while Virt isn't on the screen (from the moment it starts to leave: the lock, the Home Screen, Control
     /// Center), which is when the lock-screen sound keeper runs. The test build's `-uitest-keeper-away` keeps it true
     /// so the UI tests can watch the keeper with the app open.
@@ -409,40 +419,101 @@ import WidgetKit
     /// notifications"): if the keeper can't play (a call took the audio), that zero is silent and the keeper comes back
     /// after. The Live Activity still shows the timer.
     private func updateKeeper(now: Date) {
-        let run = SoundKeeper.shouldRun(soundsOn: SoundBoard.shared.enabled, away: away || keeperAwayForTest, board: board,
-                                        live: liveWorkout(now: now), now: now)
+        // only toward a zero within the 45-minute rule, and for a short margin after the last one (audit H3)
+        let run = SoundKeeper.shouldRun(soundsOn: SoundBoard.shared.enabled, away: away || keeperAwayForTest, board: board, now: now)
         // Sounds off: no zeros at all (a count-in already sounding stops)
         let cues = SoundBoard.shared.enabled ? SoundKeeper.cues(board: board, style: SoundBoard.shared.style, now: now) : []
         BackgroundSound.shared.update(run: run, cues: cues, now: now)
+        // running on the margin after the last zero: look again when it's over, so the loop stops on time even if
+        // nothing else happens
+        keeperStopTimer?.invalidate()
+        keeperStopTimer = nil
+        if run, cues.isEmpty, let last = board.lastZero(before: now) {
+            let t = Timer(fire: last.addingTimeInterval(SoundKeeper.margin + 0.5), interval: 0, repeats: false) { _ in
+                Task { @MainActor in self.refresh() }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            keeperStopTimer = t
+        }
     }
 
+    /// The Live Activity follows the board (VirtCore's ActivityPlan): shown and updated while there's something to
+    /// show; kept up, with what's next in words, for a short grace between two of the page's steps (iOS won't start a
+    /// new one with Virt in the background, audit H2); ended at once when the workout is over.
     private func updateActivity(now: Date) {
-        let display = board.display(now: now)
-        let title = board.title
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             activityNote = "not allowed"
             return
         }
-        if let d = display {
+        let step = activityPlan.next(display: board.display(now: now), workoutGoing: board.workout != nil, now: now)
+        switch step {
+        case .show(let d):
+            cancelActivityEnd()
             // stale at the zero: the system draws it again then, and the view moves on to the step running now
-            let content = ActivityContent(state: d, staleDate: d.endsAt)
-            if let a = activity, a.activityState == .active || a.activityState == .stale {
-                Task { await a.update(content) }
+            show(ActivityContent(state: d, staleDate: d.endsAt), allowNew: true)
+        case .hold(let d, let until):
+            show(ActivityContent(state: d, staleDate: until), allowNew: false)
+            armActivityEnd(at: until)
+            if activity != nil { activityNote = "on (between)" }
+        case .end:
+            cancelActivityEnd()
+            endActivity()
+        }
+    }
+
+    private func show(_ content: ActivityContent<TimerDisplay>, allowNew: Bool) {
+        if let a = activity, a.activityState == .active || a.activityState == .stale {
+            activityQueued = content
+            pumpActivity()
+            activityNote = "on"
+        } else if allowNew {
+            do {
+                activity = try Activity.request(attributes: VirtTimerAttributes(title: board.title), content: content, pushType: nil)
                 activityNote = "on"
-            } else {
-                do {
-                    activity = try Activity.request(attributes: VirtTimerAttributes(title: title), content: content, pushType: nil)
-                    activityNote = "on"
-                } catch {
-                    activity = nil
-                    activityNote = "error: \(error.localizedDescription)"
-                }
+            } catch {
+                activity = nil
+                activityNote = "error: \(error.localizedDescription)"
             }
-        } else if let a = activity {
+        } else {
             activity = nil
             activityNote = "off"
-            Task { await a.end(nil, dismissalPolicy: .immediate) }
         }
+    }
+
+    /// One update at a time, in order; only the newest waiting one is sent.
+    private func pumpActivity() {
+        guard !activityUpdating else { return }
+        activityUpdating = true
+        Task { @MainActor in
+            while let next = self.activityQueued, let a = self.activity {
+                self.activityQueued = nil
+                await a.update(next)
+            }
+            self.activityQueued = nil
+            self.activityUpdating = false
+        }
+    }
+
+    private func endActivity() {
+        activityQueued = nil
+        guard let a = activity else { return }
+        activity = nil
+        activityNote = "off"
+        Task { await a.end(nil, dismissalPolicy: .immediate) }
+    }
+
+    private func armActivityEnd(at until: Date) {
+        activityEndTimer?.invalidate()
+        let t = Timer(fire: until.addingTimeInterval(0.5), interval: 0, repeats: false) { _ in
+            Task { @MainActor in self.updateActivity(now: Date()) }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        activityEndTimer = t
+    }
+
+    private func cancelActivityEnd() {
+        activityEndTimer?.invalidate()
+        activityEndTimer = nil
     }
 
     /// While the app is open: the zero's sound with its three-second count-in (Nov 27; VirtCore's `LeadIn`: the beats

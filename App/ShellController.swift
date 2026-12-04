@@ -79,8 +79,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .virtBlack
-        statusBack.backgroundColor = .virtBlack
+        view.backgroundColor = .virtPage
+        statusBack.backgroundColor = .virtPage
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()  // cookies (the studio's sign-in) persist between launches
@@ -95,7 +95,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         #endif
         self.bound = bound
         if bound {
-            config.userContentController.add(BridgeHandler(), name: "kinetic")  // the website looks for exactly this name
+            let bridge = BridgeHandler()
+            bridge.shell = self
+            config.userContentController.add(bridge, name: "kinetic")  // the website looks for exactly this name
             // Virt's own: the friend's page says its "Sign out here" was tapped (FriendSignIn.signOutWatchScript)
             let account = AccountHandler()
             account.shell = self
@@ -114,13 +116,13 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
         web.isOpaque = false
-        web.backgroundColor = .virtBlack
-        web.scrollView.backgroundColor = .virtBlack
+        web.backgroundColor = .virtPage
+        web.scrollView.backgroundColor = .virtPage
         // the page (viewport-fit=cover) pads for the home indicator itself; the web view starts below the status bar
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.accessibilityIdentifier = "studio"
 
-        refresher.tintColor = .virtAccent
+        refresher.tintColor = .virtGold
         refresher.addTarget(self, action: #selector(pulled), for: .valueChanged)
         web.scrollView.refreshControl = refresher
 
@@ -147,7 +149,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         Engine.shared.page = self
         PrefsHub.shared.page = self
         if testing { addTestStatus() }
-        CookieKeeper.restore(into: config.websiteDataStore.httpCookieStore) { [weak self] in self?.pickDoor() }
+        pickDoor()
     }
 
     private func loadStart() {
@@ -374,7 +376,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                guard let self else { return }
                if self.guest { self.hideDoors(); self.updateStatusLine() } else { self.openGuest() }
            }))
-        host.view.backgroundColor = .virtBlack
+        host.view.backgroundColor = .virtPage
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
         view.addSubview(host.view)
@@ -395,11 +397,6 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         h.view.removeFromSuperview()
         h.removeFromParent()
         doorsHost = nil
-    }
-
-    /// Saves the sign-in when the app goes to the background (SceneDelegate).
-    func saveSignIn() {
-        CookieKeeper.save(from: web.configuration.websiteDataStore.httpCookieStore)
     }
 
     // MARK: - Page commands (lock-screen buttons, Siri, widgets, reminders)
@@ -512,7 +509,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                 if yes { Reminders.shared.turnOn { [weak self] in Reminders.offerSettings(from: self) } } else { Reminders.shared.turnOff() }
             }
         })
-        host.view.backgroundColor = .virtBlack
+        host.view.backgroundColor = .virtPage
         host.overrideUserInterfaceStyle = .dark
         host.sheetPresentationController?.detents = [.medium()]
         host.sheetPresentationController?.prefersGrabberVisible = true
@@ -591,62 +588,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                                       owner: friendSession?.isOwner == true,
                                       midWorkout: Engine.shared.board.midWorkout(now: Date()),
                                       leave: { [weak self] in self?.leaveDoor() },
-                                      delete: { [weak self] in await self?.deleteFriendAccount() },
-                                      apple: { [weak self] in await self?.appleFromStudio() },
-                                      studio: { [weak self] in self?.studioFromOwner() })
+                                      delete: { [weak self] in await self?.deleteFriendAccount() })
         let host = UIHostingController(rootView: SettingsView(account: account) { [weak self] in self?.dismiss(animated: true) })
         present(host, animated: true)
-    }
-
-    // MARK: - Tyler's own Training with Apple (#732)
-
-    /// Settings → Sign in with Apple, on the studio's sign-in: Sign in with Apple, link that Apple ID to his studio
-    /// Training from the studio page already open here (behind Access, so only he can), then his Training opens on
-    /// the train host. Waits if a workout hasn't been sent yet. The studio's sign-in stays as the fallback. nil when
-    /// it's done; otherwise why not.
-    func appleFromStudio() async -> String? {
-        guard door == .tyler else { return "Open the studio sign-in first." }
-        guard web.url?.host == "studio.tyleralocke.com" else { return "Open the studio's Training first (sign in with the studio's email code), then try again." }
-        if (try? await web.callAsyncJavaScript(OwnerSignIn.waitingScript, arguments: [:], contentWorld: .page)) as? Bool == true {
-            return "A workout on this phone hasn't been sent yet. Open Training with a signal so it sends, then try again."
-        }
-        let token: String
-        do {
-            let c = try await AppleAuth().request()
-            guard let t = c.identityToken.flatMap({ String(data: $0, encoding: .utf8) }) else { return "Couldn't sign in with Apple. Try again." }
-            token = t
-        } catch {
-            if (error as? ASAuthorizationError)?.code == .canceled { return "Not changed." }
-            return "Couldn't sign in with Apple. Try again."
-        }
-        var outcome = await FriendAPI.ownerSignIn(identityToken: token)
-        if case .notLinked(let code) = outcome {
-            let r = try? await web.callAsyncJavaScript(OwnerSignIn.linkScript, arguments: ["code": code], contentWorld: .page)
-            let j = r as? [String: Any]
-            guard j?["ok"] as? Bool == true else {
-                let why = (j?["error"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "The studio didn't answer."
-                return "Couldn't link your Apple ID: \(why) You can link it by hand in the studio: Training, Profile, code \(code)."
-            }
-            outcome = await FriendAPI.ownerSignIn(identityToken: token)
-        }
-        guard case .owner(let s) = outcome else { return "Your Training with Apple isn't on yet. Nothing changed; the studio sign-in still works." }
-        FriendKeeper.save(s)
-        DoorStore.ownerOpened = true
-        if presentedViewController != nil { dismiss(animated: true) }
-        DoorStore.choose(.friend)
-        openDoor(.friend)
-        return nil
-    }
-
-    /// Settings → Use the studio sign-in, from Tyler's Apple sign-in: back to the studio (Cloudflare) door. The
-    /// owner session ends; Sign in with Apple in Settings brings it back.
-    func studioFromOwner() {
-        guard door == .friend, let s = friendSession, s.isOwner else { return }
-        FriendKeeper.clear()
-        Task { await FriendAPI.signOut(s) }
-        if presentedViewController != nil { dismiss(animated: true) }
-        DoorStore.choose(.tyler)
-        openDoor(.tyler)
     }
 
     // MARK: - Looks
@@ -654,10 +598,12 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private func matchStatusBar() {
         if doorsHost != nil { return }  // the first screen is black, whatever's in the web view behind it
         if let c = web.themeColor { return paintStatusBar(c) }
-        // no theme color (Access's sign-in page): the page's own background
+        // no theme color: the page's own background. A true-black page (#09090a, or #000) gets a band of the same
+        // black and light status bar text; a page with a theme-color gets exactly that color
         web.evaluateJavaScript(Self.backgroundScript) { [weak self] v, _ in
             guard let self, self.web.themeColor == nil else { return }
-            self.paintStatusBar(UIColor(css: v as? String) ?? .white)
+            // a color this can't read: the brand's page black (Training is dark), never a white band
+            self.paintStatusBar(UIColor(css: v as? String) ?? .virtPage)
         }
     }
 
@@ -674,7 +620,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     private func showSplash() {
         let s = UIView()
-        s.backgroundColor = .virtBlack
+        // pure black, as the intro before it and the V artwork's own black
+        s.backgroundColor = .black
         let mark = UIImageView(image: UIImage(named: "VirtMark"))
         mark.contentMode = .scaleAspectFit
         mark.translatesAutoresizingMaskIntoConstraints = false
@@ -708,7 +655,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         let detail = "\(ns.localizedDescription) (\(ns.domain) \(ns.code), \(failing))"
         let host = UIHostingController(rootView: OfflineView(detail: detail,
                                                              place: door == .friend ? "Training" : "the studio") { [weak self] in self?.retry() })
-        host.view.backgroundColor = .virtBlack
+        host.view.backgroundColor = .virtPage
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
         view.addSubview(host.view)
@@ -753,8 +700,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             // the bundle's own page was refused as not app-bound (it shouldn't be: "virt-app:" is in the list): the
             // website instead, never a dead end
             if bundled, failing == nil || Navigation.isBundled(failing) { return bundleWouldNotLoad() }
-            // a page outside the studio's domains: Safari, not a dead end
-            if let u = failing { UIApplication.shared.open(u) }
+            // a page outside the app's domains: Safari, not a dead end (web pages only)
+            if let u = failing, Navigation.opensOutside(u) { UIApplication.shared.open(u) }
             return
         }
         let code = e.domain == NSURLErrorDomain ? e.code : nil
@@ -786,8 +733,10 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         let l = PaddedLabel()
         l.text = "No signal. Training keeps working on this phone."
         l.font = .preferredFont(forTextStyle: .footnote)
-        l.textColor = .virtBlack
-        l.backgroundColor = .virtAccent
+        l.textColor = .virtText
+        l.backgroundColor = .virtSurface2
+        l.layer.borderColor = UIColor.virtMuted.withAlphaComponent(0.4).cgColor
+        l.layer.borderWidth = 1
         l.layer.cornerRadius = 14
         l.clipsToBounds = true
         l.textAlignment = .center
@@ -828,7 +777,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             }
             decisionHandler(.allow)
         case .openOutside:
-            if let url = action.request.url { UIApplication.shared.open(url) }
+            if let url = action.request.url, Navigation.opensOutside(url) { UIApplication.shared.open(url) }
             decisionHandler(.cancel)
         case .block:
             decisionHandler(.cancel)
@@ -925,16 +874,27 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // window.open and target=_blank: Training's own pages open here; outside, only web pages, mail and phone
+        // numbers go to iOS (audit M4); anything else is dropped
         if let url = action.request.url {
             if bundled, let page = bundledPage(for: url) {
                 webView.load(URLRequest(url: page))
-            } else if Navigation.choose(url, mainFrame: true, door: door ?? .tyler, bundled: bundled) == .load {
-                webView.load(action.request)
             } else {
-                UIApplication.shared.open(url)
+                switch Navigation.choose(url, mainFrame: true, door: door ?? .friend, bundled: bundled) {
+                case .load: webView.load(action.request)
+                case .openOutside: if Navigation.opensOutside(url) { UIApplication.shared.open(url) }
+                case .block: break
+                }
             }
         }
         return nil
+    }
+
+    /// Whether a bridge message from this origin is Training's own page on the door in use (the main frame is checked
+    /// by the handler). No door, no messages.
+    func acceptsBridge(scheme: String, host: String) -> Bool {
+        guard let door else { return false }
+        return Navigation.isTrainingOrigin(scheme: scheme, host: host, door: door, bundled: bundled)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
@@ -996,7 +956,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         let buttons = UIStackView(arrangedSubviews: actions.map { name, run -> UIButton in
             let b = UIButton(type: .system, primaryAction: UIAction(title: name) { _ in run() })
             b.accessibilityIdentifier = "dbg-\(name)"
-            b.tintColor = .virtAccent
+            b.tintColor = .virtGold
             b.titleLabel?.adjustsFontSizeToFitWidth = true
             return b
         })
@@ -1033,37 +993,39 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
 /// Hands the page's messages to the Engine. A separate object, so WebKit's strong hold on it doesn't keep the
 /// controller alive.
+///
+/// Only Training's own page speaks here (Dec 2026, audit M4): the main frame, on the origin of the door in use
+/// (Navigation.isTrainingOrigin). A message from an embedded frame or any other site, bound or not, is dropped before
+/// it's read. WebKit calls this on the main thread, so each message is handled right here, in the order the page
+/// posted them (no hop through a Task, which could reorder them).
 final class BridgeHandler: NSObject, WKScriptMessageHandler {
+    weak var shell: ShellController?
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        let main = message.frameInfo.isMainFrame
-        // Training's own page: train.time2play.live, or in bundled mode the bundle's origin (virt-app://train)
+        MainActor.assumeIsolated { self.handle(message) }
+    }
+
+    @MainActor private func handle(_ message: WKScriptMessage) {
+        guard let shell, message.frameInfo.isMainFrame else { return }
         let origin = message.frameInfo.securityOrigin
-        let friend = Navigation.isFriendOrigin(scheme: origin.protocol, host: origin.host, bundled: BundleMode.on)
-        // any message from the page's main frame, even one Virt doesn't read, says the page is up (the bundle's start watch)
-        if main { Task { @MainActor in (Engine.shared.page as? ShellController)?.bridgeSpoke() } }
-        // the You tab's settings, sign out and Delete account (VirtCore's AppRequest): only from Training's own main
-        // frame; a bad key or value is ignored, and none of these ever goes to the Engine
-        if AppRequest.isRequest(object: message.body) {
-            guard AppRequest.allowed(isMainFrame: main, scheme: origin.protocol, host: origin.host, bundled: BundleMode.on),
-                  let r = AppRequest.decode(object: message.body) else { return }
-            Task { @MainActor in (Engine.shared.page as? ShellController)?.pageAsked(r) }
+        guard shell.acceptsBridge(scheme: origin.protocol, host: origin.host) else { return }
+        let body = message.body
+        // any message from the page, even one Virt doesn't read, says the page is up (the bundle's start watch)
+        shell.bridgeSpoke()
+        // the You tab's settings, sign out and Delete account (VirtCore's AppRequest): a bad key or value is ignored,
+        // and none of these ever goes to the Engine
+        if AppRequest.isRequest(object: body) {
+            if let r = AppRequest.decode(object: body) { shell.pageAsked(r) }
             return
         }
-        if main, BridgeMessage.isGuestSignIn(object: message.body), friend {
-            Task { @MainActor in (Engine.shared.page as? ShellController)?.guestWantsSignIn() }
-            return
-        }
-        // You's "Account and app settings" row: Virt's own settings sheet (sign out, Delete account), one tap from
-        // inside the app. Only from Training's own pages, and never for a guest (there's no account to manage).
-        if main, BridgeMessage.isOpenSettings(object: message.body), friend || origin.host == "studio.tyleralocke.com" {
-            Task { @MainActor in (Engine.shared.page as? ShellController)?.settingsFromPage() }
-            return
-        }
-        guard let m = BridgeMessage.decode(object: message.body) else { return }
-        Task { @MainActor in
-            Engine.shared.receive(m)
-            if main, let shell = Engine.shared.page as? ShellController { shell.pagePosted() }
-        }
+        // a guest's "Sign in with Apple" on the try-a-workout page: Virt's own first screen
+        if BridgeMessage.isGuestSignIn(object: body) { return shell.guestWantsSignIn() }
+        // You's "Account and app settings" row: Virt's own settings sheet (sign out, Delete account)
+        if BridgeMessage.isOpenSettings(object: body) { return shell.settingsFromPage() }
+        // out of range, too long, or not a message: ignored (VirtCore's Limits)
+        guard let m = BridgeMessage.decode(object: body) else { return }
+        Engine.shared.receive(m)
+        shell.pagePosted()
     }
 }
 
@@ -1098,31 +1060,27 @@ struct OfflineView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Image("VirtMark").resizable().scaledToFit().frame(width: 72, height: 72).opacity(0.9)
-            Text("Can't reach \(place)").font(.title2.weight(.semibold)).foregroundStyle(.white)
+            // the V artwork is on pure black: lighten blends its black into the page, the art itself untouched
+            Image("VirtMark").resizable().scaledToFit().frame(width: 96, height: 96).blendMode(.lighten)
+            Text("Can't reach \(place)").font(.title2.weight(.semibold)).foregroundStyle(Color.virtText)
             Text("Check the connection, then try again. A workout in progress is saved on the page and picks up where it was.")
-                .font(.body).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
-            Text(detail).font(.footnote).foregroundStyle(.white.opacity(0.45)).multilineTextAlignment(.center)
+                .font(.body).foregroundStyle(Color.virtMuted).multilineTextAlignment(.center)
+            Text(detail).font(.footnote).foregroundStyle(Color.virtMuted.opacity(0.7)).multilineTextAlignment(.center)
             Button(action: retry) {
                 Text("Retry").font(.headline).frame(maxWidth: 220).padding(.vertical, 6)
             }
             .buttonStyle(.borderedProminent)
-            .tint(.virtAccent)
-            .foregroundStyle(Color.virtBlack)
+            .tint(.virtGold)
+            .foregroundStyle(Color.virtOnGold)
             .accessibilityIdentifier("retry")
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.virtBlack)
+        .background(Color.virtPage)
     }
 }
 
 extension UIColor {
-    static let virtGold = UIColor(red: 0xDF / 255, green: 0xC2 / 255, blue: 0x97 / 255, alpha: 1)
-    /// v3 (#746): graphite and the one red, as Color's (Shared.swift).
-    static let virtBlack = UIColor(red: 0x15 / 255, green: 0x17 / 255, blue: 0x1B / 255, alpha: 1)
-    static let virtAccent = UIColor(red: 0xFF / 255, green: 0x4B / 255, blue: 0x3A / 255, alpha: 1)
-
     /// A CSS color as getComputedStyle gives it: "rgb(r, g, b)" or "rgba(r, g, b, a)". nil if it's see-through.
     convenience init?(css: String?) {
         guard let css, let open = css.firstIndex(of: "("), let close = css.lastIndex(of: ")") else { return nil }

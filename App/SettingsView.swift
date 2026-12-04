@@ -17,10 +17,6 @@ struct SettingsAccount {
     var leave: () -> Void
     /// Deletes a friend's account: nil when it's done, otherwise why not.
     var delete: () async -> String?
-    /// On the studio's sign-in: Sign in with Apple instead (links it to his studio Training). nil when done.
-    var apple: () async -> String? = { nil }
-    /// Signed in with Apple as Tyler: back to the studio's sign-in.
-    var studio: () -> Void = {}
 }
 
 struct SettingsView: View {
@@ -51,7 +47,7 @@ struct SettingsView: View {
                 }
                 Spacer()
                 if s == style {
-                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.virtAccent)
+                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.virtGold)
                 }
             }
             .contentShape(Rectangle())
@@ -67,24 +63,12 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Signed in", value: account.owner ? "Tyler, with Apple" : account.door == .friend ? (account.name.isEmpty ? "With Apple" : account.name) : "Tyler's studio")
                         .accessibilityIdentifier("signed-in-as")
-                    if account.door == .tyler {
-                        Button("Sign in with Apple") {
-                            deleting = true
-                            deleteNote = nil
-                            Task {
-                                let why = await account.apple()
-                                deleting = false
-                                deleteNote = why
-                            }
-                        }
-                        .disabled(account.midWorkout || deleting)
-                        .accessibilityIdentifier("owner-apple")
-                    }
                     Button(account.owner ? "Sign out" : "Switch sign-in") { confirmLeave = true }
                         .disabled(account.midWorkout || deleting)
                         .accessibilityIdentifier("switch-sign-in")
                     if account.door == .friend && !account.owner {
                         Button("Delete account", role: .destructive) { confirmDelete = true }
+                            .foregroundStyle(Color.virtDanger)  // red only for what can't be taken back
                             .disabled(account.midWorkout || deleting)
                             .accessibilityIdentifier("delete-account")
                     }
@@ -101,7 +85,9 @@ struct SettingsView: View {
                 } header: {
                     Text("Sounds")
                 } footer: {
-                    Text("A sound at each zero, a 3-2-1 before it, a click when a set is logged, and a short finish. They mix with your music and follow the silent switch. With the phone locked during a workout, the 3-2-1 and the zero sound still play. With Sounds off, Virt makes no sound at all, on the Lock Screen too.")
+                    // what really happens (audit M6): in the app they're ambient sounds, except a zero over music, which
+                    // takes the playback session to duck it; locked, the keeper's playback session ignores the switch
+                    Text("A sound at each zero, a 3-2-1 before it, a click when a set is logged, and a short finish. They mix with your music. With Virt open they follow the silent switch, except a zero that plays over your music. With the phone locked during a workout, the 3-2-1 and the zero sound play even with the silent switch on. With Sounds off, Virt makes no sound at all, on the Lock Screen too.")
                 }
 
                 // The styles, one plain list (Nov 27: back to the three): tap one to choose it and hear it (its
@@ -152,8 +138,12 @@ struct SettingsView: View {
             .navigationTitle("Virt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done).accessibilityIdentifier("settings-done") } }
+            // the brand is dark (Dec 2026): true black behind the list, whatever the phone's own appearance
+            .scrollContentBackground(.hidden)
+            .background(Color.virtPage)
         }
-        .tint(.virtAccent)
+        .preferredColorScheme(.dark)
+        .tint(.virtGold)
         .alert(AccountCopy.signOutTitle, isPresented: $confirmLeave) {
             Button("Sign out", role: .destructive) { account.leave() }
             Button("Cancel", role: .cancel) {}
@@ -183,12 +173,12 @@ struct SettingsView: View {
 extension SettingsView {
     var signInFooter: String {
         if account.midWorkout { return AccountAsk.finishFirstLine }
-        if deleting { return account.door == .tyler ? "Signing in with Apple…" : "Deleting…" }
+        if deleting { return "Deleting…" }
         if let n = deleteNote { return n }
         if account.owner { return "Your own Training, signed in with Apple. Only your Apple ID opens it." }
         return account.door == .friend
             ? "Signed in with Apple to your Time2Play account. Only you see your training: no AI and no analytics."
-            : "Studio Training, signed in with the studio's email code. Sign in with Apple to use your Apple ID instead: Virt links it to your Training for you."
+            : "Studio Training (the test build's door only: everyone else signs in with Apple)."
     }
 }
 
@@ -210,7 +200,7 @@ private struct Tip: View {
     var body: some View {
         ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("\(i + 1)").font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Color.virtAccent)
+                Text("\(i + 1)").font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Color.virtGold)
                 Text(l).font(.subheadline)
             }
         }
@@ -240,7 +230,7 @@ struct ReminderAskView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "bell.badge").font(.system(size: 34, weight: .semibold)).foregroundStyle(Color.virtAccent)
+            Image(systemName: "bell.badge").font(.system(size: 34, weight: .semibold)).foregroundStyle(Color.virtGold)
                 .padding(.top, 8)
             Text("A nudge on training days?").font(.title2.weight(.semibold)).foregroundStyle(.white)
                 .multilineTextAlignment(.center)
@@ -250,8 +240,8 @@ struct ReminderAskView: View {
                     Text("Remind me").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.virtAccent)
-                .foregroundStyle(Color.virtBlack)
+                .tint(.virtGold)
+                .foregroundStyle(Color.virtOnGold)
                 .accessibilityIdentifier("remind-yes")
                 Button { answer(false) } label: {
                     Text("Not now").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
@@ -264,6 +254,6 @@ struct ReminderAskView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.virtBlack)
+        .background(Color.virtPage)
     }
 }
