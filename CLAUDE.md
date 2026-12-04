@@ -13,7 +13,7 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   only, so it tests on Linux.
 - `App/`: the app. `ShellController.swift` is the web view (the `kinetic` bridge, sign-in kept inside, pull to
   refresh, the offline screen with Retry, the status bar matched to the page, the page's confirm() as native alerts,
-  downloads to the share sheet). `Engine.swift` turns the timer state into notifications, the Live Activity, the
+  downloads to the share sheet). `Engine.swift` turns the timer state into the sound keeper's zeros, the Live Activity, the
   screen kept awake, and the chime and buzz while the app is open. `AppMain.swift` has the app and scene delegates and
   `CookieKeeper` (keeps Access's session cookies in the Keychain across launches).
 - `Widget/`: the timer extension (`com.tyleralocke.virt.timer`): the Live Activity and Dynamic Island, with −15,
@@ -29,16 +29,23 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
 - `App/Intents.swift`: Siri, Shortcuts and the Action button (Start my workout; Start a rest timer). `App/Reminders.swift`:
   training-day reminders. `App/Sound.swift` and `App/Sounds/`: the sounds (`App/BackgroundSound.swift`: the zero sound while locked) (`LICENSES.md` says where each came from;
   `.github/workflows/sounds.yml` and `scripts/sounds.py` make them). `App/SettingsView.swift`: Virt's own settings and
-  tips sheet. `App/Intro.swift`: the video intro (VirtCore's `IntroFlow` is its order of events; `App/Cover.swift`
-  drives it): on a fresh launch the launch clip plays (2 s: twice as fast since Tyler's Nov 28 ask) and ends on the large V (`App/Intro/VirtLock.png` is the clip's
-  exact last frame), the unlock clip flies straight on into black, then Training fades in. A tap skips the launch
-  clip. No sound; with Reduce Motion, no video. The clips in `App/Intro/` are made from Tyler's Kling clips by
-  `scripts/intro_video.py` (trims and speeds are in its comments); the launch screen, the intro and the app
-  switcher's cover are pure black (#000), the rest of the app keeps its own black. **Virt has no lock of its own**
-  (below).
-- The web view is bound to the studio's domains (Info.plist `WKAppBoundDomains`, the same list as
-  `Navigation.appBoundDomains`), which is what lets Training's service worker run in the app. A main-frame page outside
-  them opens in Safari.
+  tips sheet. `App/Intro.swift`: the intro, a still since the Dec 2026 rebrand (VirtCore's `IntroFlow` is its order
+  of events, stages `launch`, `unlock`, `done`; `App/Cover.swift` drives it): on a fresh launch the cream V (`VirtMark`)
+  fades in on pure black and holds (`launch`, about 1.1 s), fades to black (`unlock`, 0.4 s), then Training fades in.
+  A tap skips to the V. No sound; with Reduce Motion, nothing. The old video clips (they ended on the old nested V),
+  `VirtLock.png` and `scripts/intro_video.py` are gone. The launch screen, the intro and the app switcher's cover are
+  pure black (#000, the black the artwork sits on); the rest of the app is the page black `#09090A`. **Virt has no
+  lock of its own** (below).
+- `Privacy/App/PrivacyInfo.xcprivacy` and `Privacy/Widget/PrivacyInfo.xcprivacy`: the privacy manifests (no tracking,
+  no collected data declared; UserDefaults CA92.1, and the app's file attributes C617.1), resources in project.yml.
+- The web view is bound to Training's domains (Info.plist `WKAppBoundDomains`, the same list as
+  `Navigation.appBoundDomains`; five of iOS's ten since the studio sign-in's five left in Dec 2026), which is what lets
+  Training's service worker run in the app. A main-frame page outside them opens in Safari; only http(s), mailto and
+  tel ever leave the app (`Navigation.opensOutside`), from links and `window.open` alike.
+- What the page may send (Dec 2026, `Core/.../Limits.swift`, `SafetyTests`): a number out of range or not finite
+  makes the message invalid and it's ignored; strings are cut to 120 characters, `upcoming` to 64, `then` to 12; an
+  end more than 3 h away is ignored by the board; a saved board with an unusable time is dropped at launch. Bridge
+  messages count only from the main frame on the door's Training origin (`Navigation.isTrainingOrigin`).
 - `App/Bundle/`: Training's screens for the build to embed (filled by `scripts/fetch_bundle.py`; see the bundle below).
 - `UITests/`: run in the iPhone simulator. `project.yml`: the XcodeGen spec (the project file isn't kept).
 - `.github/workflows/mac.yml`: the batched Mac run (VirtCore tests, build, UI tests, screenshots printed into the log).
@@ -53,24 +60,31 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   offline tests (`scripts/test_asc_listing.py`) on push; a dry run by hand or with `[listing]` in a pushed commit's
   message; `apply: true` (by hand only) sets it. It never submits, and never touches App Privacy, the EU trader
   setting, the seller name or App Review's contact.
-- App icon: `App/Assets.xcassets/AppIcon.appiconset` (the gold nested V on black, 1024 × 1024, no alpha). Colors (v3, #746): graphite `#15171B`, the one action red
-  `#FF4B3A` and done-green `#59CF8B`, matching the website's v3 tokens; gold `#DFC297` (sampled from the icon) is the mark
-  and records only. The launch screen, the intro and the app switcher's cover stay pure black with the gold V.
+- The brand (Dec 2026): the official art is in `docs/brand/` (`virt-v-cream.png`, `virt-wordmark-cream.png`), used
+  only as supplied: scaled or cropped, never redrawn, recolored or re-lettered. The app icon
+  (`AppIcon.appiconset`, the cream V scaled to 1024 × 1024, RGB, no alpha), `VirtMark` (the V) and `VirtWord` (the
+  wordmark, cropped) come from them. On a dark page that isn't pure black the V is drawn with `.blendMode(.lighten)`
+  so its black melts into the page, the art untouched. Colors: one definition, `Brand` in `Shared/Shared.swift`
+  (`Color.virt…` and `UIColor.virt…` from the same hex), matching the website's `src/lib/training/gold/tokens.css`:
+  page `#09090A`, surfaces `#111112` and `#18181A`, text `#F4EEE2`, muted `#A4A4A4`, gold `#F2BD6B` (the mark, the
+  thing to tap, "now"), on-gold `#1A1206` (a label on a filled gold button), done-green `#5FC38A`, red `#FF5A4A` only
+  for what can't be taken back (Delete account). Gold is lines, words and the next tap: no gold-tinted fills (the
+  Live Activity's −15/pause/+15/skip are white on a neutral fill; Log set is the gold button). `AccentColor` is gold.
 
 ## The two doors (#578 part 2, #580)
 The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which way in; the choice is saved
 (`virt.door` in UserDefaults) and Settings' "Switch sign-in" goes back to it.
-- **Tyler's studio:** Cloudflare Access, then studio Training: exactly the path from before doors (`CookieKeeper`).
-  A phone that used Virt before doors (a studio sign-in, a saved `today`, his settings) opens it without asking
-  (`Door.resolve`).
-- **Training for friends:** the 13+ question, Sign in with Apple (`com.apple.developer.applesignin`; `asc.py ready`
+- **Tyler's studio (the test build's door only):** Release never opens it (`Door.atLaunch`); the UI tests' stand-in
+  pages run there. Virt no longer saves or restores the studio's cookies (Dec 2026); `CookieKeeper` only reads the old
+  copy, which marks Tyler's phone (`DoorStore.studioUsed`, `usedBefore`).
+- **Training for friends:** Sign in with Apple (`com.apple.developer.applesignin`; `asc.py ready`
   turns the capability on), `POST tyleralocke.com/live/players/apple` (the Time2Play accounts server), the session in
   this phone's Keychain (`FriendKeeper`, service `com.tyleralocke.virt.friend`), then train.time2play.live with the
   session handed over as `window.T2P_SESSION` before the page runs (`FriendSignIn.handoverScript`, that host only).
   The page's "Sign out here" posts to Virt's own `virtAccount` handler, and Virt signs out too.
-- The first screen (Tyler, Nov 23): pure black, his VIRT word (`VirtWord`, cropped from the launch clip's own frame, so
-  the pillar I is his artwork; never re-letter it), "Strength is a virtue. Build it daily.", Sign in with Apple at the
-  bottom, and "For ages 13 and up. Terms · Privacy". **The studio's Cloudflare sign-in is gone from Virt
+- The first screen (Tyler, Nov 23; rebranded Dec 2026): pure black, the cream VIRT wordmark (`VirtWord`, cropped
+  from `docs/brand/virt-wordmark-cream.png`; never re-letter it), "Strength is a virtue. Earn it daily.", Sign in with
+  Apple at the bottom, and "For ages 13 and up. Terms · Privacy". **The studio's Cloudflare sign-in is gone from Virt
   (Tyler, Nov 23): one sign-in screen for everyone.** Only the test build still opens that door, for its stand-in
   pages (`Door.atLaunch`, `studioAllowed`). On Tyler's phone a sign-in that can't reach his Training says so, and an
   unlinked Apple ID is asked to link in the studio on the web, never made a friend's account (`Door.ownerStep`).
@@ -100,7 +114,7 @@ The plan and the contract with the website are wayloncore/tyleralocke#822. The r
   the manifest means no bundle; a wrong hash fails the TestFlight build.
 - **When it's used:** only when the build shipped with a bundle. Then the friends' door, the owner's session and a
   guest load `virt-app://train/` (a `WKURLSchemeHandler`; `"virt-app:"` in `WKAppBoundDomains` makes the scheme
-  app-bound, the list's tenth and last entry) instead of the website, the page is told `kineticApp.bundled` and
+  app-bound, the list's last entry) instead of the website, the page is told `kineticApp.bundled` and
   `window.T2P_API_BASE`, and its API calls go to https://train.time2play.live with the session as a Bearer token.
   **With no shipped bundle, Virt loads the website exactly as before and never downloads one.**
 - **Updates:** on launch and when the app comes forward (at most every 30 minutes, never during a workout)
@@ -117,6 +131,13 @@ The plan and the contract with the website are wayloncore/tyleralocke#822. The r
   so every older test runs the website path. The status line shows `page <address>` and `bundle <version>`.
 
 ## The bridge (the website owns it)
+Between steps (Dec 2026, audit H2): a natural `timer.end` of a countdown whose `upcoming` the page already sent rolls
+straight on to that step (`TimerBoard`), and with nothing on the board mid-workout the Live Activity is kept for 120 s
+showing what's next in words (VirtCore's `ActivityPlan`, `TimerDisplay.between`), only ever updated, so the page's
+next `timer.start` updates the same activity even with Virt in the background. Activity updates go out one at a time,
+newest wins. A same-id `timer.start` replaces `upcoming` (none means none). Lock-screen Skip moves only an interval on
+to its next phase; on a hold or rest it ends it, as the page does. Walks and push are planned in `docs/next-native.md`
+(not built).
 The contract is the website's `docs/kinetic/bridge.md` (`src/lib/training/kinetic.js`). The page posts to the
 `window.webkit.messageHandlers.kinetic` handler (keep that name: "Kinetic" was the app's working name) and takes
 lock-screen buttons back as `kinetic:command` events. Don't change the website from here: if Virt needs more, open a
@@ -180,8 +201,9 @@ the same contract in its docs/kinetic/bridge.md). All additive:
 - The zero sound with the phone locked, and no notifications (Tyler, Nov 27: "I don't want all those
   notifications"; `App/BackgroundSound.swift`, VirtCore's `SoundKeeper`). A workout-timer zero never schedules a
   notification, in any case (build 90's sound-only one was silent: iOS plays a notification's sound only with words to
-  show). Virt plays the zero itself, the way interval-timer apps do. While a workout is going (a countdown running, or
-  a live workout between sets or paused, within the 45-minute rule), Virt is off the screen and Sounds is on, the
+  show). Virt plays the zero itself, the way interval-timer apps do. While a zero is coming (within the 45-minute rule)
+  or for 15 s after the last one (`SoundKeeper.margin`; Dec 2026, audit H3: never longer, so it stops between sets
+  and while paused, and a lock-screen button starts it again), Virt is off the screen and Sounds is on, the
   **sound keeper** holds the audio session in `.playback` with `.mixWithOthers` (his music keeps playing, untouched;
   no ducking while locked), keeps Virt running with a silent loop (the `audio` background mode, `UIBackgroundModes` in
   project.yml), and schedules every zero ahead (the running step and each `upcoming` one) with
@@ -252,9 +274,9 @@ the same contract in its docs/kinetic/bridge.md). All additive:
   passcode, it was an App Review risk (the website's docs/virt/app-store/listing.md, blocker 3), and it was behind the
   flaky intro test. Build 100's stored setting (`lock.after` in UserDefaults) stays on the phone, never read and never
   cleared, so a rollback to build 100 still finds it.
-- `App/Cover.swift` (`AppCover`): one window above Training's for the intro and the cover. A fresh launch plays the
-  launch clip, then the unlock clip, then Training fades in, with Training loading underneath (VirtCore's
-  `IntroFlow`). Straight into Training, no clip: while a workout is live (remembered across a launch,
+- `App/Cover.swift` (`AppCover`): one window above Training's for the intro and the cover. A fresh launch fades the
+  V in and holds it, fades it to black, then Training fades in, with Training loading underneath (VirtCore's
+  `IntroFlow`). Straight into Training, no intro: while a workout is live (remembered across a launch,
   `virt.workout.live`, VirtCore's `LiveWorkout`), with Reduce Motion, and for a scene iOS builds again. A signed-out
   phone gets the same intro before its first screen, as before (decided Nov 28: one path for everyone, and it ends on
   black, where the first screen starts). The cover (the V on black) shows only in the background, so the app
