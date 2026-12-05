@@ -480,7 +480,11 @@ final class VirtUITests: XCTestCase {
         if !toggle.exists { app.swipeUp() }
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.label, "Streak reminder")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Any days, so no day reminders'")).firstMatch.exists)
+        // The note sits under the switch, and a list only builds the rows on screen: bring it up before reading it.
+        let note = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Any days, so no day reminders'")).firstMatch
+        if !note.waitForExistence(timeout: 3) { app.swipeUp() }
+        if !note.waitForExistence(timeout: 5) { shot("settings-anydays-missing") }
+        XCTAssertTrue(note.exists, "the note under the switch says any days: \(status(app))")
         sleep(1)
         shot("settings-anydays")
         app.buttons["settings-done"].tap()
