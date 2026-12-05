@@ -77,7 +77,8 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   (`Color.virt…` and `UIColor.virt…` from the same hex), matching the website's `src/lib/training/gold/tokens.css`:
   page `#09090A`, surfaces `#111112` and `#18181A`, text `#F4EEE2`, muted `#A4A4A4`, gold `#F2BD6B` (the mark, the
   thing to tap, "now"), on-gold `#1A1206` (a label on a filled gold button), done-green `#5FC38A`, red `#FF5A4A` only
-  for what can't be taken back (Delete account). Gold is lines, words and the next tap: no gold-tinted fills (the
+  for what can't be taken back (Delete account) and the "Personal record" tag (the website's rule, Dec 4; Virt's own
+  screens show no Personal record tag today). Gold is lines, words and the next tap: no gold-tinted fills (the
   Live Activity's −15/pause/+15/skip are white on a neutral fill; Log set is the gold button). `AccentColor` is gold;
   Settings' toggles are gold when on (approved Dec 4). The Live Activity, Dynamic Island and widgets cap Dynamic Type
   (`xLarge` on the lock screen card and the island, `xxLarge` on widgets) and let single lines scale down.
@@ -189,10 +190,29 @@ a repeat. The board is kept on the phone (`virt.board` in UserDefaults) so a pre
 still knows the set. `today` may carry `live: true/false` (a workout is open on the page); Virt reads it
 (`LiveWorkout`: no launch clip during a live workout, the sound keeper, no new bundle mid-workout), and falls back to
 the 45-minute rule without it.
+The week and the day list (Dec 4, the website's rules audit; all additive or the same shape, VirtCore's `Today.swift`,
+`TodayTests`):
+- `trainingDays: []` means **any days** (a number of workouts a week, on whichever days suit), never "no training
+  days" (`TodayInfo.anyDays`, worked out, not saved). No day is a rest day by the calendar: a fresh `today` shows what
+  the page says; a day-old one shows "Training" and the week's count ("2 of 4 this week"), a new week "0 of 4" with
+  the last `weekPlanned` kept, never "Rest day" or "0 of 0" (`TodayStatus.countLine`, `footLine` ("Any days" on the
+  medium widget when the line above it shows the count), `weekDetail`). A list with no usable day in it is skipped,
+  not read as any days; a copy with no `trainingDays` reads as before. The widget gallery's "Any days" page shows it.
+- Reminders with any days (`ReminderLine`): no day reminders (`ReminderPlan.plan` needs days), only the streak's
+  morning nudge. The page's `reminderLine` is "Any days · 9:00 AM nudge when your streak needs it"; Settings' switch is
+  "Streak reminder" over "Any days, so no day reminders. With this on, one nudge at 9:00 AM on a day your streak needs
+  a workout."; the first-time ask ("A nudge to keep your streak?") comes once the page sends `streak`
+  (`ReminderLine.readyToAsk`). Set days read as before ("Training-day reminders", "A nudge on training days?").
+- `weekDone`/`weekPlanned` are the week's count toward its number (the page caps `weekDone` at `weekPlanned`).
+  `streakWeeks`, with the ordered week on, is weeks in a row the number was hit; "1-week streak", "3-week streak",
+  nothing at 0, either way.
+- Two exercises are a "Superset" and three or more a "Circuit" in the page's words. Nothing in Virt keys on either
+  word; a round's rest stays "Rest" with either (or the older "Pair") in front of "round 2 of 3"
+  (`RestWords.isRound`), and a group named next is "Next exercise".
 Settings through the bridge (the You tab; VirtCore's `Prefs.swift`, the app's `App/Prefs.swift`; the website documents
 the same contract in its docs/kinetic/bridge.md). All additive:
 - Before the page's scripts, every load: `kineticApp.prefs = { sounds: bool, soundStyle: <any id in soundStyles>,
-  reminders: bool, reminderLine: '6:00 PM on Mon, Tue and Thu' ('' when off or not known), notifications:
+  reminders: bool, reminderLine: '6:00 PM on Mon, Tue and Thu' (the any-days line with any days; '' when off or not known), notifications:
   'on'|'off', soundStyles: [{ id, name, group }] }` ('off' only when iOS has them off; never asked reads 'on'). No
   `lockAfter` since Nov 28 (Virt has no lock): the website reads it as optional, and absent means no Lock and privacy
   row on You (builds up to 100 still send it). `soundStyles` (Nov 27) is every style in display order, from VirtCore's `SoundStyle` (tested), so the page
