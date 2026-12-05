@@ -313,7 +313,9 @@ public enum BridgeMessage: Equatable, Sendable {
             live = (try? c.decodeIfPresent(Bool.self, forKey: .live)) ?? nil
             if let list = (try? c.decodeIfPresent([Double].self, forKey: .trainingDays)) ?? nil {
                 // 0 (Sunday) to 6 (Saturday) only, one week at most
-                trainingDays = Array(list.prefix(Limits.days * 2).compactMap { (try? Limits.whole($0, 0...6)) ?? nil }.prefix(Limits.days))
+                let kept = Array(list.prefix(Limits.days * 2).compactMap { (try? Limits.whole($0, 0...6)) ?? nil }.prefix(Limits.days))
+                // `[]` is "any days" (Dec 4); a list with no usable day in it isn't, so it's skipped like a wrong type
+                trainingDays = list.isEmpty || !kept.isEmpty ? kept : nil
             }
         }
 

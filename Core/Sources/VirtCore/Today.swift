@@ -17,10 +17,16 @@ public struct TodayInfo: Codable, Equatable, Sendable {
     public var done: Bool?
     /// About how long today's workout takes.
     public var minutes: Int?
+    /// The week's count toward its number (capped by the page since Dec 4: never more than `weekPlanned`).
     public var weekDone: Int?
+    /// The week's number: the workouts the week asks for.
     public var weekPlanned: Int?
+    /// Full weeks in the day streak (the ordered week off), or weeks in a row the person hit their number (on, Dec 4).
+    /// Either way it reads as "3-week streak".
     public var streakWeeks: Int?
-    /// The days he trains, 0 (Sunday) to 6 (Saturday), the way JavaScript counts them.
+    /// The days he trains, 0 (Sunday) to 6 (Saturday), the way JavaScript counts them. Empty (`[]`, Dec 4) means
+    /// "any days": a number of workouts a week, on whichever days suit them (`anyDays`), never "no training days".
+    /// nil from a page that didn't say.
     public var trainingDays: [Int]?
     /// When he usually starts, "HH:MM" (24-hour), from his history.
     public var usualTime: String?
@@ -50,6 +56,11 @@ public struct TodayInfo: Codable, Equatable, Sendable {
         self.live = live
         self.screen = screen
     }
+
+    /// The person trains "any days" (the page sent `trainingDays: []`, Dec 4): no set days, so no day is a rest day
+    /// by the calendar, and the week's number is `weekPlanned`, not a count of days. Worked out, not saved, so the
+    /// stored copy is unchanged; a copy with no `trainingDays`, or with days, reads exactly as before.
+    public var anyDays: Bool { trainingDays?.isEmpty == true }
 
     /// `screen`, read: nil when the page didn't say, or said something this Virt doesn't know.
     public var workoutScreen: WorkoutScreen? { screen.flatMap(WorkoutScreen.init(rawValue:)) }
@@ -152,6 +163,10 @@ public struct NextUp: Equatable, Sendable {
 /// What the widgets show, worked out from the last `today` the page sent and the clock. When that message is from
 /// another day (the app hasn't been opened today), it falls back on the training days: a training day shows as
 /// "Training day", not done; the week's count carries over only within the same week.
+///
+/// "Any days" (Dec 4, `TodayInfo.anyDays`): no day is a training day or a rest day by the calendar. A day-old
+/// message shows "Training" and the week's count (this week's, or a new week's 0 of the same number), never
+/// "Rest day" and never "0 of 0".
 public struct TodayStatus: Equatable, Sendable {
     public enum Day: String, Equatable, Sendable { case workout, rest, unknown }
 
@@ -167,6 +182,8 @@ public struct TodayStatus: Equatable, Sendable {
     public var weekPlanned: Int
     public var streakWeeks: Int?
     public var next: NextUp?
+    /// No set days: the person trains any days (`TodayInfo.anyDays`).
+    public var anyDays: Bool = false
 
     /// The week ring, 0 to 1.
     public var ring: Double { weekPlanned > 0 ? min(1, max(0, Double(weekDone) / Double(weekPlanned))) : 0 }
@@ -179,16 +196,35 @@ public struct TodayStatus: Equatable, Sendable {
         if !hasData { return "Open Virt to load today" }
         if done { return "Done" }
         switch day {
-        case .rest: return next.map { "Next: \(TodayStatus.dayName($0, short: true))" } ?? "No workout today"
+        case .rest:
+            // any days: no next day to name, so the week's count
+            if anyDays { return weekPlanned > 0 ? weekLine : "Rest today" }
+            return next.map { "Next: \(TodayStatus.dayName($0, short: true))" } ?? "No workout today"
         case .workout: return minutes.map { "About \($0) min" } ?? (next?.time.map { "Usually \($0)" } ?? "Not started")
-        case .unknown: return "Open Virt to load today"
+        case .unknown: return anyDays && weekPlanned > 0 ? weekLine : "Open Virt to load today"
         }
     }
 
-    /// "2 of 4 this week".
-    public var weekLine: String { "\(weekDone) of \(weekPlanned) this week" }
+    /// "2 of 4", or just "2" when the week's number isn't known (never "0 of 0").
+    public var countLine: String { weekPlanned > 0 ? "\(weekDone) of \(weekPlanned)" : "\(weekDone)" }
 
-    /// "3-week streak", or nil with no streak.
+    /// "2 of 4 this week".
+    public var weekLine: String { "\(countLine) this week" }
+
+    /// The medium widget's last line: the next training day, or the week's count. With any days, when the line
+    /// above already shows the count: "Any days".
+    public var footLine: String {
+        if let n = next, n.inDays > 0 { return "Next: \(TodayStatus.dayName(n, short: false))" + (n.time.map { " · \($0)" } ?? "") }
+        if anyDays && statusLine == weekLine { return "Any days" }
+        return weekLine
+    }
+
+    /// The Week widget's last line: the streak, else done today, a set rest day, or the day's name.
+    public var weekDetail: String {
+        streakLine ?? (done ? "Done today" : day == .rest && !anyDays ? "Rest day" : title)
+    }
+
+    /// "3-week streak", or nil with no streak. With the ordered week on, weeks in a row the number was hit.
     public var streakLine: String? {
         guard let s = streakWeeks, s > 0 else { return nil }
         return s == 1 ? "1-week streak" : "\(s)-week streak"
@@ -216,16 +252,16 @@ public struct TodayStatus: Equatable, Sendable {
             let detail = [n.time, done ? "done today" : nil].compactMap { $0 }.joined(separator: " · ")
             return ("NEXT WORKOUT", name, detail.isEmpty ? weekLine : detail)
         }
-        return ("THIS WEEK", "\(weekDone) of \(weekPlanned) done", streakLine ?? (done ? "Done today" : title))
+        return ("THIS WEEK", "\(countLine) done", streakLine ?? (done ? "Done today" : title))
     }
 
     /// One line for the Lock Screen's inline widget, above the clock.
     public var inlineLine: String {
         guard hasData else { return "Virt: open to load today" }
-        if done { return "Done today · \(weekDone) of \(weekPlanned)" }
+        if done { return "Done today · \(countLine)" }
         if let n = next, n.inDays == 0 { return [n.title ?? title, n.time].compactMap { $0 }.joined(separator: " · ") }
-        if day == .rest { return "Rest day · \(weekDone) of \(weekPlanned)" }
-        return "\(title) · \(weekDone) of \(weekPlanned)"
+        if day == .rest && !anyDays { return "Rest day · \(countLine)" }
+        return "\(title) · \(countLine)"
     }
 
     /// For the widget gallery and the widget picker.
@@ -241,7 +277,8 @@ extension TodayInfo {
         let theirDay = TodayInfo.day(date, calendar: calendar) ?? receivedAt.map { calendar.startOfDay(for: $0) }
         let fresh = theirDay == today
         let days = validDays
-        let todayIsTraining = days?.contains(TodayInfo.jsWeekday(today, calendar: calendar))
+        // any days: the calendar says nothing about today (neither a training day nor a rest day)
+        let todayIsTraining: Bool? = anyDays ? nil : days?.contains(TodayInfo.jsWeekday(today, calendar: calendar))
 
         var day: TodayStatus.Day
         var title: String
@@ -266,7 +303,9 @@ extension TodayInfo {
         let theirWeek = theirDay.map { TodayInfo.weekStart($0, calendar: calendar) }
         let sameWeek = theirWeek == thisWeek
         let lastWeek = theirWeek.flatMap { calendar.date(byAdding: .day, value: 7, to: $0) } == thisWeek
-        let planned = max(0, (sameWeek ? weekPlanned : nil) ?? days?.count ?? weekPlanned ?? 0)
+        // any days: the week's number is the page's, this week or a new one (there are no days to count)
+        let planned = anyDays ? max(0, weekPlanned ?? 0)
+            : max(0, (sameWeek ? weekPlanned : nil) ?? days?.count ?? weekPlanned ?? 0)
         let weekDone = max(0, sameWeek ? (self.weekDone ?? 0) : 0)
         let streak = (sameWeek || lastWeek) ? streakWeeks : nil
 
@@ -292,7 +331,7 @@ extension TodayInfo {
         }
 
         return TodayStatus(hasData: true, fresh: fresh, day: day, title: title, done: done, minutes: minutes,
-                           weekDone: weekDone, weekPlanned: planned, streakWeeks: streak, next: next)
+                           weekDone: weekDone, weekPlanned: planned, streakWeeks: streak, next: next, anyDays: anyDays)
     }
 }
 
@@ -322,7 +361,8 @@ public struct PlannedReminder: Equatable, Sendable {
 
 /// The reminders to have scheduled: one on each training day at the usual time, for the next week. Today's is left
 /// out once the workout is done (or while one is going); "Move it" pushes today's an hour later. Nothing without
-/// both the training days and the usual time.
+/// both the training days and the usual time, so nothing with "any days" (`trainingDays: []`): there the streak's
+/// morning nudge (`streakPlan`) is the only reminder.
 public enum ReminderPlan {
     /// Days ahead (today included). Timer alerts keep the rest of iOS's 64 pending notifications.
     public static let daysAhead = 7

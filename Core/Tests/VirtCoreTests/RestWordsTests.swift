@@ -236,4 +236,30 @@ final class RestWordsTests: XCTestCase {
         b.apply(.setLogged(exercise: nil), now: s(11))
         XCTAssertEqual(b.loggedExercise, "Chest press machine")
     }
+
+    /// Two exercises are a "Superset" and three or more a "Circuit" in the page's words (Dec 4); the rest between
+    /// rounds is "Rest" whichever word the page puts in front, and a group named next is a different exercise.
+    func testSupersetAndCircuitReadTheSame() {
+        for said in ["round 2 of 3", "Round 2 of 3", "round 2", "Superset · round 2 of 3", "superset round 2",
+                     "Circuit · round 2 of 4", "Circuit B round 2 of 4", "Superset A, round 3 of 3", "Pair · round 2 of 3",
+                     "  Circuit: round 2 of 3  "] {
+            XCTAssertTrue(RestWords.isRound(said), said)
+            XCTAssertEqual(RestWords.label(logged: "Leg curl", nextSet: nil, next: said), "Rest", said)
+            XCTAssertEqual(RestWords.label(logged: "Leg curl", nextSet: legPress, next: said), "Rest",
+                           "a round's rest is Rest even with the next exercise named: \(said)")
+        }
+        for said in ["Superset", "Superset B", "Circuit", "Circuit 2", "Plank", "round the world", "Superset round", "Wall ball round 2 of 3"] {
+            XCTAssertFalse(RestWords.isRound(said), said)
+        }
+        for said in ["Superset B", "Circuit 2"] {
+            XCTAssertEqual(RestWords.label(logged: "Leg curl", nextSet: nil, next: said), "Next exercise", "the next group: \(said)")
+        }
+        // the page's own rest before the next round, worded either way
+        for word in ["Superset", "Circuit"] {
+            var b = board()
+            b.apply(.setLogged(exercise: "Seated row machine"), now: s(40))
+            b.apply(pageRest(40, next: "\(word) · round 2 of 3", nextSet: pushUpRound2), now: s(40))
+            XCTAssertEqual(b.display(now: s(41))?.label, "Rest", word)
+        }
+    }
 }

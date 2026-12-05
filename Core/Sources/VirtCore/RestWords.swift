@@ -5,8 +5,8 @@ import Foundation
 /// reps/sets it's still rest"; the website's v3/up-next.js, `waitWords`):
 ///
 /// - "Next exercise" when the rest leads to a different exercise from the one just logged: the last set of an
-///   exercise before the next one, a pair's or circuit's switch to its next exercise, a timed exercise's turn.
-/// - "Rest" between sets of the same exercise, and for a pair's or circuit's rest between rounds (the website keeps
+///   exercise before the next one, a superset's or circuit's switch to its next exercise, a timed exercise's turn.
+/// - "Rest" between sets of the same exercise, and for a superset's or circuit's rest between rounds (the website keeps
 ///   "Rest" there too, as its circuit card says "Rest · then round 2 of 4").
 /// - "Rest" whenever Virt can't tell (nothing logged yet, a rest from Siri with nothing known after it).
 ///
@@ -27,8 +27,8 @@ public enum RestWords {
     ///   "round 2 of 3", "A2 Seated row machine", "Plank".
     public static func label(logged: String?, loggedLast: Bool = false, nextSet: NextSet?, next: String) -> String {
         let said = next.trimmingCharacters(in: .whitespacesAndNewlines)
-        // a pair's or circuit's rest between rounds stays "Rest", as on the website
-        if said.range(of: #"^round \d+ of \d+$"#, options: [.regularExpression, .caseInsensitive]) != nil { return rest }
+        // a superset's or circuit's rest between rounds stays "Rest", as on the website
+        if isRound(said) { return rest }
         guard let logged = logged?.trimmingCharacters(in: .whitespacesAndNewlines), !logged.isEmpty else { return rest }
         // the set the next Log set would log: its exercise says it
         if let n = nextSet, !n.exercise.isEmpty { return same(n.exercise, logged) ? rest : nextExercise }
@@ -42,6 +42,15 @@ public enum RestWords {
         }
         // a name: the next exercise, or a timed exercise's turn
         return same(said, logged) ? rest : nextExercise
+    }
+
+    /// A rest between a group's rounds, in the page's words: "round 2 of 3", and (Dec 4: two exercises are a
+    /// "Superset", three or more a "Circuit") the same with the group's word in front, "Superset · round 2 of 3",
+    /// "Circuit B round 2 of 4", "Pair, round 2". Superset, Circuit and the older Pair are read the same way.
+    public static func isRound(_ said: String) -> Bool {
+        let s = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.range(of: #"^(?:(?:superset|circuit|pair)(?:\s+[a-z0-9]{1,2})?\s*[·,:\-]?\s*)?round \d+(?: of \d+)?$"#,
+                       options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// The short form of a label, for the narrowest place it shows.

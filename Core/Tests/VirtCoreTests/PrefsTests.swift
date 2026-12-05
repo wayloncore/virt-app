@@ -70,9 +70,45 @@ final class PrefsTests: XCTestCase {
         XCTAssertEqual(ReminderLine.short(TodayInfo(trainingDays: [0, 1, 2, 3, 4, 5, 6], usualTime: "07:05")), "7:05 AM every day")
         XCTAssertEqual(ReminderLine.short(TodayInfo(trainingDays: [3], usualTime: "12:30")), "12:30 PM on Wed")
         XCTAssertEqual(ReminderLine.short(TodayInfo(trainingDays: [1, 3])), "", "no time yet")
-        XCTAssertEqual(ReminderLine.short(TodayInfo(trainingDays: [], usualTime: "18:00")), "", "no days yet")
+        XCTAssertEqual(ReminderLine.short(TodayInfo(usualTime: "18:00")), "", "no days yet")
         XCTAssertEqual(ReminderLine.short(TodayInfo(trainingDays: [9], usualTime: "18:00")), "", "no real days")
         XCTAssertEqual(ReminderLine.short(nil), "")
+    }
+
+    /// "Any days" (`trainingDays: []`, Dec 4): no day reminders, only the streak's morning nudge, said plainly.
+    func testTheRemindersLineWithAnyDays() {
+        let any = TodayInfo(trainingDays: [], usualTime: "18:00", streak: 4)
+        XCTAssertEqual(ReminderLine.streakTime, "9:00 AM")
+        XCTAssertEqual(ReminderLine.short(any), "Any days · 9:00 AM nudge when your streak needs it")
+        XCTAssertEqual(ReminderLine.short(TodayInfo(trainingDays: [])), "Any days · 9:00 AM nudge when your streak needs it",
+                       "no usual time needed: the nudge has its own")
+        XCTAssertLessThanOrEqual(ReminderLine.short(any).count, Limits.text, "the page keeps 120 characters")
+        XCTAssertEqual(ReminderLine.long(any),
+                       "Any days, so no day reminders. With this on, one nudge at 9:00 AM on a day your streak needs a workout.")
+        for line in [ReminderLine.short(any), ReminderLine.long(any), ReminderLine.toggleTitle(any), ReminderLine.askTitle(any)] {
+            XCTAssertFalse(line.contains("Mon") || line.contains("training days") || line.contains("Training-day"),
+                           "nothing implies days were picked: \(line)")
+        }
+        XCTAssertEqual(ReminderLine.toggleTitle(any), "Streak reminder")
+        XCTAssertEqual(ReminderLine.askTitle(any), "A nudge to keep your streak?")
+        // set days read as before
+        let set = TodayInfo(trainingDays: [1, 3, 5], usualTime: "18:30")
+        XCTAssertEqual(ReminderLine.long(set),
+                       "One nudge at 6:30 PM on Mon, Wed and Fri, with the day's workout. It's skipped once you've trained, and Move it pushes it an hour.")
+        XCTAssertEqual(ReminderLine.long(nil),
+                       "One nudge on your training days, at your usual time once Training knows it, with the day's workout. It's skipped once you've trained, and Move it pushes it an hour.")
+        XCTAssertEqual(ReminderLine.toggleTitle(set), "Training-day reminders")
+        XCTAssertEqual(ReminderLine.askTitle(nil), "A nudge on training days?")
+    }
+
+    func testWhenTheFirstRemindersAskComes() {
+        XCTAssertFalse(ReminderLine.readyToAsk(nil))
+        XCTAssertTrue(ReminderLine.readyToAsk(TodayInfo(trainingDays: [1, 3], usualTime: "18:00")), "set days and a time")
+        XCTAssertFalse(ReminderLine.readyToAsk(TodayInfo(trainingDays: [1, 3])), "set days, no time yet")
+        XCTAssertFalse(ReminderLine.readyToAsk(TodayInfo(usualTime: "18:00")), "an older page that didn't say its days")
+        XCTAssertTrue(ReminderLine.readyToAsk(TodayInfo(trainingDays: [], streak: 0)), "any days: the streak's nudge, no time needed")
+        XCTAssertFalse(ReminderLine.readyToAsk(TodayInfo(trainingDays: [], usualTime: "18:00")),
+                       "any days from a page that doesn't keep the streak: nothing to offer")
     }
 
     // MARK: - The page's requests

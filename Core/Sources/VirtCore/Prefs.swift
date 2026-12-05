@@ -76,14 +76,60 @@ public struct AppPrefs: Equatable, Sendable {
     }
 }
 
-/// The reminders' one line for the page: "6:00 PM on Mon, Tue and Thu", "6:00 PM every day", or "" until Training
-/// has said both the time and the days (the settings sheet's longer copy covers the rest).
+/// The reminders' words: the page's one line ("6:00 PM on Mon, Tue and Thu", "6:00 PM every day", "" until Training
+/// has said both the time and the days), the settings sheet's longer line, and when the first-time ask comes.
+///
+/// "Any days" (`TodayInfo.anyDays`, Dec 4): there are no days to remind on, so there are no day reminders; the only
+/// one left is the streak's morning nudge (`ReminderPlan.streakPlan`). The words say so plainly and never name days
+/// the person didn't pick.
 public enum ReminderLine {
+    /// "9:00 AM", when the streak's nudge comes (`ReminderPlan.streakHour`).
+    public static var streakTime: String {
+        TodayInfo.clockLabel(String(format: "%02d:00", ReminderPlan.streakHour)) ?? "9:00 AM"
+    }
+
+    /// The page's line (`reminderLine`).
     public static func short(_ t: TodayInfo?) -> String {
+        if t?.anyDays == true { return "Any days · \(streakTime) nudge when your streak needs it" }
         guard let time = TodayInfo.clockLabel(t?.usualTime) else { return "" }
         let days = TodayInfo.daysLine((t?.trainingDays ?? []).filter { (0...6).contains($0) })
         if days.isEmpty { return "" }
         return days == "every day" ? "\(time) every day" : "\(time) on \(days)"
+    }
+
+    /// The settings sheet's line under the switch, and the first-time ask's: what turning reminders on does.
+    public static func long(_ t: TodayInfo?) -> String {
+        if t?.anyDays == true {
+            return "Any days, so no day reminders. With this on, one nudge at \(streakTime) on a day your streak needs a workout."
+        }
+        let time = TodayInfo.clockLabel(t?.usualTime)
+        let days = t?.trainingDays.map(TodayInfo.daysLine) ?? ""
+        let when: String
+        switch (time, days.isEmpty) {
+        case (let time?, false): when = days == "every day" ? "at \(time) every day" : "at \(time) on \(days)"
+        case (let time?, true): when = "at \(time) on your training days"
+        case (nil, false): when = "on \(days), at your usual time once Training knows it"
+        default: when = "on your training days, at your usual time once Training knows it"
+        }
+        return "One nudge \(when), with the day's workout. It's skipped once you've trained, and Move it pushes it an hour."
+    }
+
+    /// The settings sheet's switch.
+    public static func toggleTitle(_ t: TodayInfo?) -> String {
+        t?.anyDays == true ? "Streak reminder" : "Training-day reminders"
+    }
+
+    /// The first-time ask's question.
+    public static func askTitle(_ t: TodayInfo?) -> String {
+        t?.anyDays == true ? "A nudge to keep your streak?" : "A nudge on training days?"
+    }
+
+    /// Whether the first-time ask has something to offer yet: set days and the usual time (the day reminders), or
+    /// any days from a page that keeps the day streak (the morning nudge needs no days and no time).
+    public static func readyToAsk(_ t: TodayInfo?) -> Bool {
+        guard let t else { return false }
+        if t.anyDays { return t.streak != nil }
+        return TodayInfo.time(t.usualTime) != nil && !(t.trainingDays ?? []).isEmpty
     }
 }
 
