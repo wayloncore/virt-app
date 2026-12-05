@@ -8,7 +8,7 @@ import VirtCore
 ///
 /// - `launch`: the flat cream VIRT wordmark (docs/brand/virt-wordmark-flat.svg, cropped only; the word since Dec 5,
 ///   the V alone before) fades in on pure black and holds
-///   (`fadeIn` + `hold`, about 1.9 s; the hold is 1.4 s since Dec 5, Tyler: a moment longer so the word is seen). A tap skips to the V, held.
+///   (`fadeIn` + `hold`, about 1.4 s; the hold is 0.9 s since Dec 5, Tyler: a moment longer so the word is seen, but 1.9 s was too long). A tap skips to the V, held.
 /// - `unlock`: the V fades back to black (`fadeOut`), then Training fades in (`fadeToTraining`). About 1.8 s in all,
 ///   under half the video's.
 ///
@@ -19,7 +19,7 @@ import VirtCore
     /// The word, not the V alone (Tyler, Dec 5: "only shows the letter V ... I want to show the word").
     static let still = UIImage(named: "VirtWord")
     static let fadeIn: TimeInterval = 0.5
-    static let hold: TimeInterval = 1.4
+    static let hold: TimeInterval = 0.9
     static let fadeOut: TimeInterval = 0.4
     /// How long the intro's window takes to fade into Training after the V has gone.
     static let fadeToTraining: TimeInterval = 0.3
