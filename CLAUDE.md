@@ -30,7 +30,7 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   training-day reminders. `App/Sound.swift` and `App/Sounds/`: the sounds (`App/BackgroundSound.swift`: the zero sound while locked) (`LICENSES.md` says where each came from;
   `.github/workflows/sounds.yml` and `scripts/sounds.py` make them). `App/SettingsView.swift`: Virt's own settings and
   tips sheet. `App/Intro.swift`: the intro, a still since the Dec 2026 rebrand (VirtCore's `IntroFlow` is its order
-  of events, stages `launch`, `unlock`, `done`; `App/Cover.swift` drives it): on a fresh launch the flat cream V (`VirtMark`)
+  of events, stages `launch`, `unlock`, `done`; `App/Cover.swift` drives it): on a fresh launch the flat cream VIRT wordmark (`VirtWord`; the word since Dec 5, Tyler: "I want to show the word"; the V alone before; also the app switcher's cover)
   fades in on pure black and holds (`launch`, about 1.1 s), fades to black (`unlock`, 0.4 s), then Training fades in.
   A tap skips to the V. No sound; with Reduce Motion, nothing. The old video clips (they ended on the old nested V),
   `VirtLock.png` and `scripts/intro_video.py` are gone. The launch screen, the intro and the app switcher's cover are

@@ -6,7 +6,8 @@ import VirtCore
 /// nested V and can't be remade here, so they're gone. The order of events is still VirtCore's `IntroFlow`, with the
 /// same three stages; App/Cover.swift drives it and this plays it:
 ///
-/// - `launch`: the flat cream V (docs/brand/virt-v-flat.svg, as supplied, scaled only) fades in on pure black and holds
+/// - `launch`: the flat cream VIRT wordmark (docs/brand/virt-wordmark-flat.svg, cropped only; the word since Dec 5,
+///   the V alone before) fades in on pure black and holds
 ///   (`fadeIn` + `hold`, about 1.1 s). A tap skips to the V, held.
 /// - `unlock`: the V fades back to black (`fadeOut`), then Training fades in (`fadeToTraining`). About 1.8 s in all,
 ///   under half the video's.
@@ -15,7 +16,8 @@ import VirtCore
 /// nothing plays: Virt opens straight into Training. The V alone is also the app switcher's cover.
 @MainActor final class IntroPlayback {
     /// The V on black: the intro, and the app switcher's cover. The flat V is transparent; the black is the screen's (#000).
-    static let still = UIImage(named: "VirtMark")
+    /// The word, not the V alone (Tyler, Dec 5: "only shows the letter V ... I want to show the word").
+    static let still = UIImage(named: "VirtWord")
     static let fadeIn: TimeInterval = 0.5
     static let hold: TimeInterval = 0.6
     static let fadeOut: TimeInterval = 0.4
@@ -119,9 +121,11 @@ final class IntroStageView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // the artwork is square with the V in its middle: about two thirds of the width, never huge on a big phone
-        let side = min(bounds.width * 0.72, 340)
-        mark.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
+        // the VIRT wordmark as the first screen draws it (cropped to 1819 x 437): the width less the first screen's
+        // 24 pt margins, never wider than 440
+        let w = min(bounds.width - 48, 440)
+        let h = w * 437 / 1819
+        mark.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
     }
 }
 
