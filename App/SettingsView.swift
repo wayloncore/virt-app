@@ -114,7 +114,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Toggle("Training-day reminders", isOn: $remindersOn)
+                    Toggle(ReminderLine.toggleTitle(today), isOn: $remindersOn)
                         .onChange(of: remindersOn) { _, on in PrefsHub.shared.setRemindersFromSheet(on) }
                         .accessibilityIdentifier("reminders-toggle")
                     if alertsDenied {
@@ -223,22 +223,13 @@ private struct Tip: View {
 }
 
 enum ReminderCopy {
-    /// "One nudge at 6:30 PM on Mon, Wed and Fri, with the day's workout..."
-    static func line(_ t: TodayInfo?) -> String {
-        let time = TodayInfo.clockLabel(t?.usualTime)
-        let days = t?.trainingDays.map(TodayInfo.daysLine) ?? ""
-        let when: String
-        switch (time, days.isEmpty) {
-        case (let time?, false): when = days == "every day" ? "at \(time) every day" : "at \(time) on \(days)"
-        case (let time?, true): when = "at \(time) on your training days"
-        case (nil, false): when = "on \(days), at your usual time once Training knows it"
-        default: when = "on your training days, at your usual time once Training knows it"
-        }
-        return "One nudge \(when), with the day's workout. It's skipped once you've trained, and Move it pushes it an hour."
-    }
+    /// "One nudge at 6:30 PM on Mon, Wed and Fri, with the day's workout..." or, with any days, what the streak's
+    /// morning nudge does (VirtCore's `ReminderLine.long`, tested there).
+    static func line(_ t: TodayInfo?) -> String { ReminderLine.long(t) }
 }
 
-/// The friendly first ask, as a small sheet, the first time Training says which days he trains.
+/// The friendly first ask, as a small sheet, the first time Training says which days he trains (or, with any days,
+/// once the page keeps the streak: then it offers the streak's morning nudge).
 struct ReminderAskView: View {
     let today: TodayInfo?
     var answer: (Bool) -> Void
@@ -247,7 +238,7 @@ struct ReminderAskView: View {
         VStack(spacing: 18) {
             Image(systemName: "bell.badge").font(.system(size: 34, weight: .semibold)).foregroundStyle(Color.virtGold)
                 .padding(.top, 8)
-            Text("A nudge on training days?").font(.title2.weight(.semibold)).foregroundStyle(.white)
+            Text(ReminderLine.askTitle(today)).font(.title2.weight(.semibold)).foregroundStyle(.white)
                 .multilineTextAlignment(.center)
             Text(ReminderCopy.line(today)).font(.body).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
             VStack(spacing: 10) {

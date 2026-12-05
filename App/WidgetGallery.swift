@@ -6,7 +6,9 @@ import VirtCore
 /// run can screenshot them (a UI test can't place a widget on the Home Screen). Sizes are Apple's for a 6.1-6.3 inch
 /// iPhone: small 158 × 158, medium 338 × 158, Lock Screen circular 76 × 76, rectangular 172 × 76.
 struct WidgetGallery: View {
-    enum Page: String, CaseIterable { case home = "Home", lock = "Lock", standBy = "StandBy", activity = "Activity" }
+    enum Page: String, CaseIterable {
+        case home = "Home", lock = "Lock", standBy = "StandBy", activity = "Activity", anyDays = "Any days"
+    }
     @State private var page = Page.home
 
     let now = Date()
@@ -26,6 +28,24 @@ struct WidgetGallery: View {
     var rest: TodayStatus { info { $0.kind = "rest"; $0.title = "Rest day"; $0.minutes = nil }.status(now: now) }
     var empty: TodayStatus { Optional<TodayInfo>.none.status(now: now) }
 
+    // "Any days" (Dec 4, `trainingDays: []`): four a week on whichever days suit. On fixed dates, so the cases are
+    // the same whatever day the run is on: the page's message on Wednesday, Nov 18 2026, read that day, the next
+    // day (Virt not opened since) and the next Monday (a new week).
+    func anyDaysInfo(_ change: (inout TodayInfo) -> Void = { _ in }) -> TodayInfo {
+        var t = TodayInfo(date: "2026-11-18", title: "Legs A", kind: "workout", done: false, minutes: 45, weekDone: 2,
+                          weekPlanned: 4, streakWeeks: 3, trainingDays: [], usualTime: "18:30")
+        change(&t)
+        return t
+    }
+    func nov(_ day: Int, _ hour: Int) -> Date {
+        Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour)) ?? now
+    }
+    var anyFresh: TodayStatus { anyDaysInfo().status(now: nov(18, 12)) }
+    var anyDone: TodayStatus { anyDaysInfo { $0.done = true; $0.weekDone = 3 }.status(now: nov(18, 20)) }
+    var anyLater: TodayStatus { anyDaysInfo().status(now: nov(19, 9)) }
+    var anyLaterNoStreak: TodayStatus { anyDaysInfo { $0.streakWeeks = 0 }.status(now: nov(19, 9)) }
+    var anyNewWeek: TodayStatus { anyDaysInfo { $0.streakWeeks = 1 }.status(now: nov(23, 8)) }
+
     var body: some View {
         VStack(spacing: 10) {
             Picker("Page", selection: $page) {
@@ -39,6 +59,7 @@ struct WidgetGallery: View {
                 case .lock: lock
                 case .standBy: standBy
                 case .activity: activity
+                case .anyDays: anyDaysPage
                 }
             }
         }
@@ -97,6 +118,33 @@ struct WidgetGallery: View {
                 lockTile(NextRectangular(s: empty), w: 172, h: 76, "Before any data")
             }
             lockTile(TodayInline(s: workout).font(.system(size: 17, weight: .semibold)), w: 300, h: 26, "Inline")
+        }
+        .padding(.vertical, 8)
+    }
+
+    /// "Any days": no set days, so never "Rest day" or "0 of 0"; a day-old message shows "Training" and the week.
+    var anyDaysPage: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 20) {
+                homeTile(TodaySmall(s: anyFresh), w: 158, "Small: any days, today")
+                homeTile(TodaySmall(s: anyLater), w: 158, "Small: any days, next day")
+            }
+            homeTile(TodayMedium(s: anyLater), w: 338, "Medium: any days, next day")
+            homeTile(TodayMedium(s: anyNewWeek), w: 338, "Medium: any days, a new week")
+            HStack(spacing: 14) {
+                lockTile(WeekCircular(s: anyNewWeek), w: 76, h: 76, "Week: new week")
+                lockTile(NextCircular(s: anyLater, background: circleBack), w: 76, h: 76, "Next: next day")
+                lockTile(NextCircular(s: anyDone, background: circleBack), w: 76, h: 76, "Next: done")
+            }
+            HStack(spacing: 12) {
+                lockTile(NextRectangular(s: anyLater), w: 172, h: 76, "Next workout: next day")
+                lockTile(WeekRectangular(s: anyLaterNoStreak), w: 172, h: 76, "This week: no streak")
+            }
+            HStack(spacing: 12) {
+                lockTile(NextRectangular(s: anyDone), w: 172, h: 76, "Next workout: done today")
+                lockTile(WeekRectangular(s: anyNewWeek), w: 172, h: 76, "This week: a new week")
+            }
+            lockTile(TodayInline(s: anyLater).font(.system(size: 17, weight: .semibold)), w: 300, h: 26, "Inline: next day")
         }
         .padding(.vertical, 8)
     }

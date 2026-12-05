@@ -214,11 +214,12 @@ import WidgetKit
         onChange?()
     }
 
-    /// The friendly ask, once, the first time Training says which days he trains and when (never mid-workout).
+    /// The friendly ask, once, the first time Training says which days he trains and when, or that he trains any
+    /// days (then it offers the streak's morning nudge; VirtCore's `ReminderLine.readyToAsk`). Never mid-workout.
     private func maybeAskAboutReminders() {
         guard Reminders.shared.enabled == nil, !askedAboutReminders else { return }
         guard board.workout == nil else { askNote = "later (mid-workout)"; return }
-        guard let t = today, TodayInfo.time(t.usualTime) != nil, !(t.trainingDays ?? []).isEmpty else {
+        guard ReminderLine.readyToAsk(today) else {
             askNote = "waiting for days and time"
             return
         }

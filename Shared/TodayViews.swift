@@ -36,7 +36,7 @@ struct WeekCount: View {
             WeekRing(fraction: s.ring, lineWidth: lineWidth).widgetAccentable()
             VStack(spacing: -2) {
                 Text("\(s.weekDone)").font(.system(size: size * 0.32, weight: .bold, design: .rounded)).foregroundStyle(.white)
-                if showOf {
+                if showOf && s.weekPlanned > 0 {
                     Text("of \(s.weekPlanned)").font(.system(size: size * 0.13, weight: .medium)).foregroundStyle(.white.opacity(0.65))
                 }
             }
@@ -85,7 +85,7 @@ struct TodaySmall: View {
         HStack(spacing: 8) {
             WeekCount(s: s, size: 38, lineWidth: 4.5, showOf: false)
             VStack(alignment: .leading, spacing: 0) {
-                Text("\(s.weekDone) of \(s.weekPlanned)").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                Text(s.countLine).font(.caption.weight(.semibold)).foregroundStyle(.white)
                 Text(s.streakLine ?? "this week").font(.caption2).foregroundStyle(.white.opacity(0.6))
             }
             .lineLimit(1).minimumScaleFactor(0.8)
@@ -116,12 +116,8 @@ struct TodayMedium: View {
                     Label(streak, systemImage: "flame.fill").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
                         .labelStyle(.titleAndIcon).lineLimit(1).minimumScaleFactor(0.8)
                 }
-                if let n = s.next, n.inDays > 0 {
-                    Text("Next: \(TodayStatus.dayName(n, short: false))" + (n.time.map { " · \($0)" } ?? ""))
-                        .font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1).minimumScaleFactor(0.8)
-                } else {
-                    Text(s.weekLine).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1).minimumScaleFactor(0.8)
-                }
+                // the next training day, or the week's count ("Any days" when the line above already shows it)
+                Text(s.footLine).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -139,7 +135,7 @@ struct WeekCircular: View {
         Gauge(value: Double(min(s.weekDone, max(1, s.weekPlanned))), in: 0...Double(max(1, s.weekPlanned))) {
             Image(systemName: "figure.strengthtraining.traditional")
         } currentValueLabel: {
-            Text("\(s.weekDone)/\(s.weekPlanned)").font(.system(size: 17, weight: .bold, design: .rounded)).minimumScaleFactor(0.6)
+            Text(s.weekPlanned > 0 ? "\(s.weekDone)/\(s.weekPlanned)" : "\(s.weekDone)").font(.system(size: 17, weight: .bold, design: .rounded)).minimumScaleFactor(0.6)
         }
         .gaugeStyle(.accessoryCircularCapacity)
         .tint(.white)
@@ -211,9 +207,9 @@ struct WeekRectangular: View {
             .frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 0) {
                 Text("THIS WEEK").font(.system(size: 11, weight: .bold)).kerning(0.4).widgetAccentable()
-                Text("\(s.weekDone) of \(s.weekPlanned) done").font(.system(size: 17, weight: .semibold, design: .rounded))
+                Text("\(s.countLine) done").font(.system(size: 17, weight: .semibold, design: .rounded))
                     .lineLimit(1).minimumScaleFactor(0.7)
-                Text(s.streakLine ?? (s.done ? "Done today" : s.day == .rest ? "Rest day" : s.title)).font(.system(size: 13))
+                Text(s.weekDetail).font(.system(size: 13))
                     .opacity(0.8).lineLimit(1).minimumScaleFactor(0.8)
             }
         }

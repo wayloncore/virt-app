@@ -457,6 +457,35 @@ final class VirtUITests: XCTestCase {
         app.buttons["settings-done"].tap()
     }
 
+    /// "Any days" (Dec 4, `trainingDays: []`): the first-time ask offers the streak's morning nudge, with no day
+    /// reminders, and the settings sheet says "Any days" instead of naming days.
+    func testAnyDaysReminders() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.page])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20))
+        web.buttons["Post any days"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "today Legs A"), status(app))
+        let ask = app.buttons["remind-yes"]
+        if !ask.waitForExistence(timeout: 10) { shot("reminder-ask-anydays-missing") }
+        XCTAssertTrue(ask.exists, "any days: the ask still comes: \(status(app))")
+        XCTAssertTrue(app.staticTexts["A nudge to keep your streak?"].exists)
+        sleep(1)
+        shot("reminder-ask-anydays")
+        ask.tap()
+        allowAlerts()
+        XCTAssertTrue(waitStatus(app, contains: "reminders 0"), "no day reminders, and the streak isn't at risk: \(status(app))")
+        app.buttons["dbg-settings"].tap()
+        XCTAssertTrue(app.buttons["settings-done"].waitForExistence(timeout: 10), "the settings sheet opens")
+        let toggle = app.switches["reminders-toggle"]
+        if !toggle.exists { app.swipeUp() }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.label, "Streak reminder")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Any days, so no day reminders'")).firstMatch.exists)
+        sleep(1)
+        shot("settings-anydays")
+        app.buttons["settings-done"].tap()
+    }
+
     /// The widgets' own views at real size (a UI test can't add a widget to the Home Screen).
     func testWidgetGallery() {
         let app = launch(args: ["-uitest-widgets"])
@@ -477,6 +506,18 @@ final class VirtUITests: XCTestCase {
         app.swipeUp()
         sleep(1)
         shot("widgets-activity-3")
+        // "any days" (Dec 4, trainingDays []): never "Rest day" or "0 of 0"
+        app.buttons["Any days"].tap()
+        sleep(1)
+        app.swipeDown()  // from the top, whatever the last page's scroll
+        app.swipeDown()
+        sleep(1)
+        shot("widgets-anydays")
+        app.swipeUp()
+        sleep(1)
+        shot("widgets-anydays-2")
+        XCTAssertFalse(app.staticTexts["Rest day"].exists, "any days: no rest day by the calendar")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'of 0'")).firstMatch.exists, "never 0 of 0")
     }
 
     /// Log set (wayloncore/tyleralocke#573): the page names the next set, the Live Activity shows it between sets,
@@ -1046,7 +1087,7 @@ final class VirtUITests: XCTestCase {
     <p id="has">handler: no</p>
     <p><button onclick="go()" style="font-size: 20px">Start rest</button> <button onclick="fin()" style="font-size: 20px">Finish</button></p>
     <p><button onclick="today(false)">Post today</button> <button onclick="today(true)">Post done</button> <button onclick="post({ type: 'set.logged' })">Log set</button></p>
-    <p><button onclick="openEx()">Open exercise</button> <button onclick="nextUp()">Next exercise rest</button></p>
+    <p><button onclick="openEx()">Open exercise</button> <button onclick="nextUp()">Next exercise rest</button> <button onclick="anyDays()">Post any days</button></p>
     <p id="cmd">command: none</p>
     <p id="logged">logged: 0</p>
     <p id="logid">log id: none</p>
@@ -1062,6 +1103,13 @@ final class VirtUITests: XCTestCase {
       post({ type: 'today', date: n.getFullYear() + '-' + p(n.getMonth() + 1) + '-' + p(n.getDate()), title: 'Legs A', kind: 'workout',
         done, minutes: 45, weekDone: done ? 3 : 2, weekPlanned: 4, streakWeeks: 3, trainingDays: [0, 1, 2, 3, 4, 5, 6],
         usualTime: p(later.getHours()) + ':' + p(later.getMinutes()) });
+    }
+    // "any days" (Dec 4): trainingDays [], four a week, the day streak kept (not at risk today)
+    function anyDays() {
+      const n = new Date(), p = (x) => String(x).padStart(2, '0');
+      post({ type: 'today', date: n.getFullYear() + '-' + p(n.getMonth() + 1) + '-' + p(n.getDate()), title: 'Legs A', kind: 'workout',
+        done: false, minutes: 45, weekDone: 2, weekPlanned: 4, streakWeeks: 3, trainingDays: [], usualTime: '18:30',
+        streak: 9, streakAtRisk: false, streakAtRiskTomorrow: false });
     }
     // Log set (#573): the open exercise's next set, as Training sends it, and the log command
     let setNo = 2, logged = 0;
