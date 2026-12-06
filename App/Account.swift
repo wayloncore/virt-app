@@ -296,7 +296,7 @@ struct DoorsView: View {
                     .disabled(busy)
                     .accessibilityIdentifier("try-workout")
                 }
-                Text("For ages 13 and up. [Terms](https://train.time2play.live/terms) · [Privacy](https://train.time2play.live/privacy)")
+                Text("For ages 13 and up. [Terms](https://virtstrength.com/terms) · [Privacy](https://virtstrength.com/privacy)")
                     .font(.footnote).foregroundStyle(.white.opacity(0.55)).tint(.white.opacity(0.8))
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("first-small-print")
@@ -359,7 +359,7 @@ struct DoorsView: View {
     }
 
     private var name: some View {
-        StepCard(title: "What should we call you?", text: "Your first name or a nickname. Friends you add in Time2Play see it; your training stays yours.") {
+        StepCard(title: "What should we call you?", text: "Your first name or a nickname. Friends you add see it; your training stays yours.") {
             TextField("Name", text: $typedName)
                 .textContentType(.givenName)
                 .submitLabel(.continue)
@@ -395,7 +395,7 @@ struct DoorsView: View {
             Button {
                 guard let t = pendingToken else { step = .welcome; return }
                 send(token: t, name: typedName, askOwner: false)
-            } label: { Text("Use a Time2Play account instead").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+            } label: { Text("Use a separate Virt account instead").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
                 .buttonStyle(.bordered).tint(.white)
                 .disabled(busy)
                 .accessibilityIdentifier("as-friend")
@@ -442,7 +442,7 @@ struct DoorsView: View {
                 case .sayUnreachable:
                     // his phone, and his Training didn't answer: say so; never open a friend's account by accident
                     busy = false
-                    problem = "Couldn't reach your Training just now. Check the connection and try again."
+                    problem = "Couldn't reach your account just now. Check the connection and try again."
                     return
                 case .goOnAsFriend:
                     break

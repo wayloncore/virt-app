@@ -85,7 +85,11 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
 
 ## The two doors (#578 part 2, #580)
 The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which way in; the choice is saved
-(`virt.door` in UserDefaults) and Settings' "Switch sign-in" goes back to it.
+(`virt.door` in UserDefaults) and Settings' "Sign out" goes back to it.
+- **No "Time2Play" anywhere a person reads in Virt** (Tyler, Dec 5): the account is "your Virt account" (it's the
+  Time2Play accounts server underneath; only code, comments and identifiers say so), the screens are "Virt" ("Load
+  Virt from the website", "Can't reach Virt right now"). Identifiers (`kinetic`, `T2P_SESSION`, keychain services,
+  UserDefaults keys) keep their names.
 - **Tyler's studio (the test build's door only):** Release never opens it (`Door.atLaunch`); the UI tests' stand-in
   pages run there. Virt no longer saves or restores the studio's cookies (Dec 2026); `CookieKeeper` only reads the old
   copy, which marks Tyler's phone (`DoorStore.studioUsed`, `usedBefore`).
@@ -96,7 +100,8 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
   The page's "Sign out here" posts to Virt's own `virtAccount` handler, and Virt signs out too.
 - The first screen (Tyler, Nov 23; rebranded Dec 2026): pure black, the flat cream VIRT wordmark (`VirtWord`, cropped
   from `docs/brand/virt-wordmark-flat.svg`; never re-letter it), "Strength is a virtue. Earn it daily.", Sign in with
-  Apple at the bottom, and "For ages 13 and up. Terms · Privacy". **The studio's Cloudflare sign-in is gone from Virt
+  Apple at the bottom, and "For ages 13 and up. Terms · Privacy" (virtstrength.com/terms and /privacy since Dec 5;
+  SwiftUI links, so they open in Safari). **The studio's Cloudflare sign-in is gone from Virt
   (Tyler, Nov 23): one sign-in screen for everyone.** Only the test build still opens that door, for its stand-in
   pages (`Door.atLaunch`, `studioAllowed`). On Tyler's phone a sign-in that can't reach his Training says so, and an
   unlinked Apple ID is asked to link in the studio on the web, never made a friend's account (`Door.ownerStep`).
@@ -147,7 +152,7 @@ Lock-screen buttons go to the page as `{ command, at }` (Dec 2026, audit M2; `Pa
 the command as before), and the board keeps a lock-screen Pause's time left when the page answers late. An activity he
 swiped away isn't started again for that countdown (`ActivityDismissal`, M7). A bundle version is proven only by a
 real message (`BundleCheck.healthy`, M5); one that spoke but showed nothing in 20 s on two launches is failed
-(`BundleState.strikes`, added, optional), and Settings has "Load Training from the website" while bundled.
+(`BundleState.strikes`, added, optional), and Settings has "Load Virt from the website" while bundled.
 Between steps (Dec 2026, audit H2): a natural `timer.end` of a countdown whose `upcoming` the page already sent rolls
 straight on to that step (`TimerBoard`), and with nothing on the board mid-workout the Live Activity is kept for 120 s
 showing what's next in words (VirtCore's `ActivityPlan`, `TimerDisplay.between`), only ever updated, so the page's
@@ -223,8 +228,13 @@ the same contract in its docs/kinetic/bridge.md). All additive:
   whenever one changes, from the page or Virt's sheet, and each time Virt comes forward.
 - The page posts `{ type: 'pref', key: 'sounds'|'soundStyle'|'reminders', value }` (an older page's `lockAfter` is
   ignored quietly, like any key Virt doesn't know),
-  `{ type: 'openNotificationSettings' }`, `{ type: 'deleteAccount' }` (the sheet's own confirmation still asks; a
-  friend's door only, never a guest) and `{ type: 'signOut' }` (the sheet's confirmation; waits during a workout).
+  `{ type: 'openNotificationSettings' }`, `{ type: 'deleteAccount' }` (a friend's door only, never a guest) and
+  `{ type: 'signOut' }` (waits during a workout). **Ask once** (Tyler, Dec 5; VirtCore's `AccountAsk`): the page
+  confirms both before it posts (the gold You's "Sign out of Virt?" and "Delete your account?" dialogs, the older
+  Account's Keep it / Delete account box), so Virt shows no second alert: sign out happens at once, and Delete
+  account goes straight to Apple's sheet (which can still cancel it) and the server. The settings sheet's own Sign
+  out and Delete account keep their one native confirmation ("Sign out of Virt?", "Delete your account?"). The
+  website's docs/kinetic/bridge.md still says the app's alert confirms after the page's; that line is out of date.
   Unknown keys and values are ignored; only from Training's own main frame. Virt's sheet stays, on the same values.
 - Sounds off is quiet everywhere Virt controls: no sound in the app and no sound keeper (so nothing on the Lock
   Screen either). The reminders keep iOS's sound.

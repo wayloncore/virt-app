@@ -162,6 +162,23 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Delete account"].waitForExistence(timeout: 5), "Delete account is there, one tap from the page")
         sleep(1)
         shot("settings-from-page")
+
+        // the sheet's own buttons keep their one native confirmation (no page asked in front of them); cancelled here
+        app.buttons["switch-sign-in"].tap()
+        let leave = app.alerts["Sign out of Virt?"]
+        XCTAssertTrue(leave.waitForExistence(timeout: 8), "the sheet's Sign out asks once")
+        shot("settings-sign-out-confirm")
+        leave.buttons["Cancel"].tap()
+        XCTAssertTrue(leave.waitForNonExistence(timeout: 5))
+        app.buttons["Delete account"].tap()
+        let del = app.alerts["Delete your account?"]
+        XCTAssertTrue(del.waitForExistence(timeout: 8), "the sheet's Delete account asks once")
+        XCTAssertTrue(del.staticTexts["This deletes your Virt account and everything in it, for good. Apple asks you to confirm it's you."].exists,
+                      "Virt's own words, no other app's name")
+        shot("delete-confirm")
+        del.buttons["Cancel"].tap()
+        XCTAssertTrue(del.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Delete account"].exists, "cancelled: still signed in, the sheet still up")
     }
 
     /// A friend's phone (never used the studio): no studio sign-in anywhere on the first screen.
@@ -795,8 +812,8 @@ final class VirtUITests: XCTestCase {
     /// The page's You tab and Virt's settings sheet are two views of the same values: the page reads
     /// `kineticApp.prefs` at load (with no `lockAfter`: Virt has no lock since Nov 28), changes one with
     /// `{ type: 'pref' }`, and hears `kinetic:prefs` back; an older page's Lock after and a bad value are ignored; the
-    /// next load starts with the new value; the sheet shows it; and the page's sign out asks with the sheet's own
-    /// confirmation (cancelled here), while Delete account isn't offered on this door at all.
+    /// next load starts with the new value; the sheet shows it; and the page's sign out signs out with no second
+    /// confirmation (the page asked already), while Delete account isn't offered on this door at all.
     func testThePageChangesASettingAndHearsIt() {
         let app = launch(env: ["VIRT_TEST_HTML": Self.prefsPage])
         let web = app.webViews["studio"]
@@ -852,17 +869,15 @@ final class VirtUITests: XCTestCase {
         app.buttons["settings-done"].tap()
         XCTAssertTrue(sounds.waitForNonExistence(timeout: 5))
 
-        // sign out from the page: the sheet's own confirmation asks (cancelled); Delete account: not on this door
+        // Delete account: not on this door. Sign out from the page: the page asked already (Dec 5, ask once), so
+        // Virt signs out at once, with no second alert of its own, back to the first screen
         web.buttons["Delete account"].tap()
         sleep(2)
         XCTAssertFalse(app.alerts.firstMatch.exists, "the studio's door has no Delete account: ignored")
         web.buttons["Sign out"].tap()
-        let ask = app.alerts["Switch sign-in?"]
-        XCTAssertTrue(ask.waitForExistence(timeout: 8), "the page's sign out asks first")
+        XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 10), "signed out: the first screen: \(status(app))")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "no second confirmation")
         shot("prefs-sign-out")
-        ask.buttons["Cancel"].tap()
-        XCTAssertTrue(ask.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(web.staticTexts["handler: yes"].exists, "cancelled: still signed in, same page")
     }
 
     // MARK: - Walks (Dec 2026, docs/walk-bridge.md)

@@ -185,7 +185,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         if plain == .tyler && d == nil {
             DoorStore.appleAsked = true
             DoorStore.studioUsed = true  // this is Tyler's phone: an unlinked Apple ID is asked to link, never made a friend
-            return openDoor(nil, note: "Sign in with Apple to open your Training.")
+            return openDoor(nil, note: "Sign in with Apple to open Virt.")
         }
         if saved == nil, d == .tyler { DoorStore.choose(.tyler) }
         openDoor(d)
@@ -348,7 +348,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     /// Delete account (Virt's settings, a friend only): a fresh Sign in with Apple so the server can revoke it, then
-    /// the server deletes the Time2Play account and all of its Training. nil when it's done; otherwise why not.
+    /// the server deletes the account and all of its Training. nil when it's done; otherwise why not.
     func deleteFriendAccount() async -> String? {
         guard door == .friend, let s = friendSession, !s.isOwner else { return "Only a friend's account can be deleted here." }
         var code: String?
@@ -362,7 +362,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         guard await FriendAPI.delete(s, authorizationCode: code) else {
             return "Couldn't delete the account. Check the connection and try again."
         }
-        leaveDoor(note: "Your account and its training are deleted.", signOutOnServer: false)
+        leaveDoor(note: "Your Virt account and everything in it are deleted.", signOutOnServer: false)
         return nil
     }
 
@@ -491,7 +491,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         updateStatusLine()
     }
 
-    /// Settings' "Load Training from the website": no bundle for the rest of this launch, held against no version
+    /// Settings' "Load Virt from the website": no bundle for the rest of this launch, held against no version
     /// (the escape hatch if the screens inside the app misbehave; the next launch tries them again).
     func loadFromWebsite() {
         guard bundled else { return }
@@ -570,7 +570,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     /// What the page asked on the bridge (VirtCore's AppRequest; the handler has checked it's Training's own main
-    /// frame). Sign out and Delete account follow the settings sheet's rules and show its own confirmations.
+    /// frame). Sign out and Delete account follow the settings sheet's rules, with no second confirmation: the page
+    /// asked already (Dec 5, ask once).
     func pageAsked(_ r: AppRequest) {
         guard door != nil, doorsHost == nil else { return }
         let hub = PrefsHub.shared
@@ -589,31 +590,32 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         }
     }
 
+    private var deletingFromPage = false
+
+    /// Ask once (Dec 5): the page confirmed before it posted, so sign out happens now and Delete account goes
+    /// straight to Apple's sheet and the server (VirtCore's `AccountAsk`). Only "finish the workout first" is said.
     private func accountAsk(_ ask: AccountAsk) {
-        let a: UIAlertController
         switch ask {
         case .ignore:
             return
         case .finishFirst:
-            a = UIAlertController(title: nil, message: AccountAsk.finishFirstLine, preferredStyle: .alert)
+            let a = UIAlertController(title: nil, message: AccountAsk.finishFirstLine, preferredStyle: .alert)
             a.addAction(UIAlertAction(title: "OK", style: .cancel))
-        case .confirmSignOut:
-            a = UIAlertController(title: AccountCopy.signOutTitle, message: AccountCopy.signOutMessage(door), preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: "Sign out", style: .destructive) { [weak self] _ in self?.leaveDoor() })
-            a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        case .confirmDelete:
-            a = UIAlertController(title: AccountCopy.deleteTitle, message: AccountCopy.deleteMessage, preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, let why = await self.deleteFriendAccount() else { return }
-                    let n = UIAlertController(title: nil, message: why, preferredStyle: .alert)
-                    n.addAction(UIAlertAction(title: "OK", style: .cancel))
-                    self.presentOrSkip(n) {}
-                }
-            })
-            a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            presentOrSkip(a) {}
+        case .signOutNow:
+            leaveDoor()
+        case .deleteNow:
+            guard !deletingFromPage else { return }  // a second tap while Apple's sheet is up counts once
+            deletingFromPage = true
+            Task { @MainActor in
+                let why = await self.deleteFriendAccount()
+                self.deletingFromPage = false
+                guard let why else { return }
+                let n = UIAlertController(title: nil, message: why, preferredStyle: .alert)
+                n.addAction(UIAlertAction(title: "OK", style: .cancel))
+                self.presentOrSkip(n) {}
+            }
         }
-        presentOrSkip(a) {}
     }
 
     /// The page asked for Virt's settings (its Account row).
@@ -699,7 +701,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // the reason in full (what failed, where), so a screenshot of this screen says what to fix
         let detail = "\(ns.localizedDescription) (\(ns.domain) \(ns.code), \(failing))"
         let host = UIHostingController(rootView: OfflineView(detail: detail,
-                                                             place: door == .friend ? "Training" : "the studio") { [weak self] in self?.retry() })
+                                                             place: door == .friend ? "Virt right now" : "the studio") { [weak self] in self?.retry() })
         host.view.backgroundColor = .virtPage
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
@@ -776,7 +778,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private func showNoSignal() {
         noSignal?.removeFromSuperview()
         let l = PaddedLabel()
-        l.text = "No signal. Training keeps working on this phone."
+        l.text = "No signal. Virt keeps working on this phone."
         l.font = .preferredFont(forTextStyle: .footnote)
         l.textColor = .virtText
         l.backgroundColor = .virtSurface2
@@ -1113,7 +1115,7 @@ final class PaddedLabel: UILabel {
 /// The plain offline screen: what happened, and Retry.
 struct OfflineView: View {
     let detail: String
-    /// "the studio" (Tyler's door) or "Training" (a friend's).
+    /// "the studio" (Tyler's door, the test build's) or "Virt right now" (everyone's): "Can't reach Virt right now".
     var place = "the studio"
     let retry: () -> Void
 

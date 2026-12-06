@@ -108,8 +108,8 @@ public enum ReminderLine {
         switch (time, days.isEmpty) {
         case (let time?, false): when = days == "every day" ? "at \(time) every day" : "at \(time) on \(days)"
         case (let time?, true): when = "at \(time) on your training days"
-        case (nil, false): when = "on \(days), at your usual time once Training knows it"
-        default: when = "on your training days, at your usual time once Training knows it"
+        case (nil, false): when = "on \(days), at your usual time once Virt knows it"
+        default: when = "on your training days, at your usual time once Virt knows it"
         }
         return "One nudge \(when), with the day's workout. It's skipped once you've trained, and Move it pushes it an hour."
     }
@@ -144,9 +144,9 @@ public enum AppRequest: Equatable, Sendable {
     case openNotificationSettings
     /// iOS Settings, at Virt's own page (where Location is), for a walk the page was told is `denied`.
     case openLocationSettings
-    /// The app's own Delete account flow (its native confirmation still asks).
+    /// The app's own Delete account flow, after the page's confirmation (Apple's sheet next; no second alert).
     case deleteAccount
-    /// The same as the settings sheet's "Switch sign-in" / "Sign out" (its native confirmation asks).
+    /// The page's Sign out, after its own confirmation (Virt asks no second time: `AccountAsk`).
     case signOut
 
     /// The message types this reads; anything else isn't an AppRequest at all.
@@ -210,13 +210,17 @@ public enum AppRequest: Equatable, Sendable {
     }
 }
 
-/// What the app does with the page's `signOut` and `deleteAccount`, by the settings sheet's own rules.
+/// What the app does with the page's `signOut` and `deleteAccount` (Dec 5: ask once). The page has already asked
+/// before it posts either one (the gold You's "Sign out of Virt?" and "Delete your account?" dialogs; the older
+/// Account's "Keep it / Delete account" box), so Virt acts without a second alert of its own. Sign out can be taken
+/// back (sign in with Apple again); Delete account still shows Apple's own sheet, which can cancel it. The settings
+/// sheet's own buttons keep their one native confirmation (that path has no page confirmation in front of it).
 public enum AccountAsk: Equatable, Sendable {
-    /// Show the sheet's own "Switch sign-in?" confirmation.
-    case confirmSignOut
-    /// Show the sheet's own "Delete your account?" confirmation.
-    case confirmDelete
-    /// Mid-workout: say "Finish the workout first, then you can switch." and do nothing else.
+    /// Sign out now, no second confirmation (the page asked).
+    case signOutNow
+    /// Start Delete account now (Apple's sheet, then the server), no second confirmation (the page asked).
+    case deleteNow
+    /// Mid-workout: say "Finish the workout first, then you can sign out." and do nothing else.
     case finishFirst
     /// Not here: a guest (no account), no one signed in, or Delete account where the sheet doesn't offer it.
     case ignore
@@ -227,14 +231,14 @@ public enum AccountAsk: Equatable, Sendable {
         guard let door, !guest else { return .ignore }
         switch r {
         case .signOut:
-            return midWorkout ? .finishFirst : .confirmSignOut
+            return midWorkout ? .finishFirst : .signOutNow
         case .deleteAccount:
             guard door == .friend, !owner else { return .ignore }
-            return midWorkout ? .finishFirst : .confirmDelete
+            return midWorkout ? .finishFirst : .deleteNow
         default:
             return .ignore
         }
     }
 
-    public static let finishFirstLine = "Finish the workout first, then you can switch."
+    public static let finishFirstLine = "Finish the workout first, then you can sign out."
 }

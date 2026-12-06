@@ -76,7 +76,7 @@ targets:
         # kept for a page's photo picker (iOS offers Take Photo there, and needs this to open the camera); no page in
         # Virt asks for one today
         NSCameraUsageDescription: "Virt uses the camera only when you choose to take a photo."
-        NSPhotoLibraryAddUsageDescription: "Virt saves a picture you share from Training to your photos only when you ask."
+        NSPhotoLibraryAddUsageDescription: "Virt saves a picture you share to your photos only when you ask."
         # no Face ID key: Virt has no lock of its own (Nov 28). Sign in with Apple's sheet is Apple's and needs none.
         # virt://today (the widgets), virt://start, virt://rest?seconds=90, virt://settings
         CFBundleURLTypes:

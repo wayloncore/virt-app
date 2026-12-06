@@ -111,6 +111,11 @@ final class DoorTests: XCTestCase {
         XCTAssertEqual(choose("https://tyleralocke.com/", door: .friend), .openOutside)
         XCTAssertEqual(choose("https://proud-unit-177a.cloudflareaccess.com/cdn-cgi/access/login/x", door: .friend), .openOutside)
         XCTAssertEqual(choose("https://time2play.live/", door: .friend), .openOutside)
+        // the first screen's Terms and Privacy (Dec 5): virtstrength.com, never inside the app, always allowed to Safari
+        XCTAssertEqual(choose("https://virtstrength.com/terms", door: .friend), .openOutside)
+        XCTAssertEqual(choose("https://virtstrength.com/privacy", door: .friend), .openOutside)
+        XCTAssertTrue(Navigation.opensOutside(URL(string: "https://virtstrength.com/terms")))
+        XCTAssertTrue(Navigation.opensOutside(URL(string: "https://virtstrength.com/privacy")))
         XCTAssertEqual(choose("https://train.time2play.live.example.com/", door: .friend), .openOutside, "a look-alike")
         XCTAssertEqual(choose("http://train.time2play.live/", door: .friend), .openOutside, "https only")
         XCTAssertEqual(choose("javascript:alert(1)", door: .friend), .block)

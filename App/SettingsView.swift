@@ -67,7 +67,7 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Signed in", value: account.owner ? "Tyler, with Apple" : account.door == .friend ? (account.name.isEmpty ? "With Apple" : account.name) : "Tyler's studio")
                         .accessibilityIdentifier("signed-in-as")
-                    Button(account.owner ? "Sign out" : "Switch sign-in") { confirmLeave = true }
+                    Button("Sign out") { confirmLeave = true }
                         .disabled(account.midWorkout || deleting)
                         .accessibilityIdentifier("switch-sign-in")
                     if account.door == .friend && !account.owner {
@@ -104,12 +104,12 @@ struct SettingsView: View {
 
                 if account.bundled {
                     Section {
-                        Button("Load Training from the website") { account.reload() }
+                        Button("Load Virt from the website") { account.reload() }
                             .accessibilityIdentifier("load-from-website")
                     } header: {
-                        Text("Training's screens")
+                        Text("Virt's screens")
                     } footer: {
-                        Text("If something in Training looks wrong, this loads it from the website until you next open Virt.")
+                        Text("If something in Virt looks wrong, this loads its screens from the website until you next open Virt.")
                     }
                 }
 
@@ -190,23 +190,24 @@ extension SettingsView {
         if account.midWorkout { return AccountAsk.finishFirstLine }
         if deleting { return "Deleting…" }
         if let n = deleteNote { return n }
-        if account.owner { return "Your own Training, signed in with Apple. Only your Apple ID opens it." }
+        if account.owner { return "Your own account, signed in with Apple. Only your Apple ID opens it." }
         return account.door == .friend
-            ? "Signed in with Apple to your Time2Play account. Only you see your training: no AI and no analytics."
+            ? "Signed in with Apple to your Virt account. Only you see your training: no AI and no analytics."
             : "Studio Training (the test build's door only: everyone else signs in with Apple)."
     }
 }
 
-/// The sign-out and Delete account confirmations, the same words in the sheet and when the page asks.
+/// The settings sheet's sign-out and Delete account confirmations. The page's own requests don't show them: the page
+/// asked already (Dec 5, ask once: VirtCore's `AccountAsk`).
 enum AccountCopy {
-    static let signOutTitle = "Switch sign-in?"
+    static let signOutTitle = "Sign out of Virt?"
     static func signOutMessage(_ door: Door?) -> String {
         door == .friend
             ? "You're signed out on this phone and Virt goes back to its first screen. Your training stays in your account."
-            : "This phone signs out of the studio and Virt goes back to its first screen. Training's copy on this phone stays."
+            : "This phone signs out of the studio and Virt goes back to its first screen. The copy on this phone stays."
     }
     static let deleteTitle = "Delete your account?"
-    static let deleteMessage = "This deletes your Time2Play account and all of your training, for good. Apple asks you to confirm it's you."
+    static let deleteMessage = "This deletes your Virt account and everything in it, for good. Apple asks you to confirm it's you."
 }
 
 private struct Tip: View {

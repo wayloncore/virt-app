@@ -96,7 +96,7 @@ final class PrefsTests: XCTestCase {
         XCTAssertEqual(ReminderLine.long(set),
                        "One nudge at 6:30 PM on Mon, Wed and Fri, with the day's workout. It's skipped once you've trained, and Move it pushes it an hour.")
         XCTAssertEqual(ReminderLine.long(nil),
-                       "One nudge on your training days, at your usual time once Training knows it, with the day's workout. It's skipped once you've trained, and Move it pushes it an hour.")
+                       "One nudge on your training days, at your usual time once Virt knows it, with the day's workout. It's skipped once you've trained, and Move it pushes it an hour.")
         XCTAssertEqual(ReminderLine.toggleTitle(set), "Training-day reminders")
         XCTAssertEqual(ReminderLine.askTitle(nil), "A nudge on training days?")
     }
@@ -182,16 +182,18 @@ final class PrefsTests: XCTestCase {
         XCTAssertFalse(AppRequest.allowed(isMainFrame: true, scheme: "https", host: "studio.tyleralocke.com.evil.example", bundled: false))
     }
 
-    func testSignOutAndDeleteFollowTheSheetsRules() {
+    /// Ask once (Dec 5): the page has already confirmed, so the page's sign out and Delete account act with no second
+    /// alert from Virt. A workout still comes first, and the doors that can't do it still ignore it.
+    func testSignOutAndDeleteFromThePageAskOnce() {
         let d = AccountAsk.decide
-        XCTAssertEqual(d(.signOut, .friend, false, false, false), .confirmSignOut)
-        XCTAssertEqual(d(.signOut, .tyler, false, false, false), .confirmSignOut)
-        XCTAssertEqual(d(.signOut, .friend, true, false, false), .confirmSignOut, "Tyler's own Training with Apple: Sign out")
+        XCTAssertEqual(d(.signOut, .friend, false, false, false), .signOutNow, "the page asked: no second alert")
+        XCTAssertEqual(d(.signOut, .tyler, false, false, false), .signOutNow)
+        XCTAssertEqual(d(.signOut, .friend, true, false, false), .signOutNow, "Tyler's own Training with Apple: Sign out")
         XCTAssertEqual(d(.signOut, .friend, false, false, true), .finishFirst, "waits during a workout")
         XCTAssertEqual(d(.signOut, .friend, false, true, false), .ignore, "never for a guest")
         XCTAssertEqual(d(.signOut, nil, false, false, false), .ignore, "no one signed in")
 
-        XCTAssertEqual(d(.deleteAccount, .friend, false, false, false), .confirmDelete)
+        XCTAssertEqual(d(.deleteAccount, .friend, false, false, false), .deleteNow, "the page asked: Apple's sheet next, no second alert")
         XCTAssertEqual(d(.deleteAccount, .friend, false, false, true), .finishFirst)
         XCTAssertEqual(d(.deleteAccount, .friend, false, true, false), .ignore, "never for a guest")
         XCTAssertEqual(d(.deleteAccount, .friend, true, false, false), .ignore, "not Tyler's own account: the sheet doesn't offer it")
@@ -199,7 +201,21 @@ final class PrefsTests: XCTestCase {
         XCTAssertEqual(d(.deleteAccount, nil, false, false, false), .ignore)
 
         XCTAssertEqual(d(.setSounds(true), .friend, false, false, false), .ignore, "settings aren't account asks")
-        XCTAssertEqual(AccountAsk.finishFirstLine, "Finish the workout first, then you can switch.")
+        XCTAssertEqual(AccountAsk.finishFirstLine, "Finish the workout first, then you can sign out.")
+        for r: AppRequest in [.signOut, .deleteAccount] {
+            for door: Door? in [.friend, .tyler, nil] {
+                for owner in [false, true] {
+                    for guest in [false, true] {
+                        for mid in [false, true] {
+                            let a = d(r, door, owner, guest, mid)
+                            XCTAssertTrue(a != .deleteNow || (door == .friend && !owner && !guest && !mid),
+                                          "Delete starts only for a friend's own account, out of a workout")
+                            XCTAssertTrue(!mid || a == .finishFirst || a == .ignore, "never mid-workout")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - today's screen
