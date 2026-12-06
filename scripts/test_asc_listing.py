@@ -130,7 +130,7 @@ class Plan(unittest.TestCase):
             self.assertNotRegex(s.get("path") or "", r"(?i)submission")
 
     def test_the_version_text(self):
-        attrs = self.by["Version 1.0 text"]["body"]["data"]["attributes"]
+        attrs = self.by["Version 1.1 text"]["body"]["data"]["attributes"]
         self.assertEqual(set(attrs), set(asc.VERSION_TEXT))
         self.assertEqual(attrs["supportUrl"], "https://virtstrength.com/support")
 
@@ -157,7 +157,7 @@ class Plan(unittest.TestCase):
 
     def test_content_rights_and_release(self):
         self.assertEqual(self.by["Content rights"]["body"]["data"]["attributes"], {"contentRightsDeclaration": "USES_THIRD_PARTY_CONTENT"})
-        self.assertEqual(self.by["Version 1.0"]["body"]["data"]["attributes"], {"copyright": LISTING["copyright"], "releaseType": "MANUAL"})
+        self.assertEqual(self.by["Version 1.1"]["body"]["data"]["attributes"], {"copyright": LISTING["copyright"], "releaseType": "MANUAL"})
 
     def test_review_notes_only(self):
         s = self.by["App Review notes (new)"]
@@ -227,7 +227,7 @@ class Plan(unittest.TestCase):
     def test_a_missing_localization_is_made(self):
         r = empty_record()
         r["versionLoc"] = None
-        s = by_what(asc.plan_listing(LISTING, r, FILES, "free-usa")[0])["Version 1.0 text (en-US, new)"]
+        s = by_what(asc.plan_listing(LISTING, r, FILES, "free-usa")[0])["Version 1.1 text (en-US, new)"]
         asc.guard(s["method"], s["path"], s["body"])
         self.assertEqual(s["body"]["data"]["attributes"]["locale"], "en-US")
 
