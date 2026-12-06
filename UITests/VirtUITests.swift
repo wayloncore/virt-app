@@ -539,6 +539,20 @@ final class VirtUITests: XCTestCase {
         shot("widgets-anydays-2")
         XCTAssertFalse(app.staticTexts["Rest day"].exists, "any days: no rest day by the calendar")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'of 0'")).firstMatch.exists, "never 0 of 0")
+        // a day-old message with set days (Dec 6, C8): never "Rest day" or "Training day" by the calendar
+        app.buttons["Day old"].tap()
+        sleep(1)
+        app.swipeDown()
+        app.swipeDown()
+        sleep(1)
+        shot("widgets-dayold")
+        app.swipeUp()
+        sleep(1)
+        shot("widgets-dayold-2")
+        for word in ["Rest day", "Training day", "Legs A"] {
+            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", word)).firstMatch.exists,
+                           "day old: no \(word)")
+        }
     }
 
     /// Log set (wayloncore/tyleralocke#573): the page names the next set, the Live Activity shows it between sets,

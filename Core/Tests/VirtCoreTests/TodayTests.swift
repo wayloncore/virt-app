@@ -119,35 +119,92 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(s.inlineLine, "Rest day · 1 of 3")
     }
 
-    func testThursdayWithWednesdaysMessage() {
-        // the app wasn't opened Thursday: Thursday isn't a training day, Friday is
-        let thu = at(19, 9)
-        let s = wed().status(now: thu, calendar: cal)
-        XCTAssertFalse(s.fresh)
+    // MARK: - A day-old message with set days (C8, Dec 6): never "Rest day" or "Training day" by the calendar
+
+    /// What every day-old set-days message shows: "Training", the week, the streak, no next day or workout name.
+    func assertDayOld(_ s: TodayStatus, done: Int, of planned: Int, streak: String?, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(s.hasData, file: file, line: line)
+        XCTAssertFalse(s.fresh, file: file, line: line)
+        XCTAssertEqual(s.day, .unknown, file: file, line: line)
+        XCTAssertEqual(s.title, "Training", file: file, line: line)
+        XCTAssertFalse(s.done, file: file, line: line)
+        XCTAssertNil(s.minutes, file: file, line: line)
+        XCTAssertNil(s.next, "a day-old message names no next day", file: file, line: line)
+        XCTAssertEqual(s.weekDone, done, file: file, line: line)
+        XCTAssertEqual(s.weekPlanned, planned, file: file, line: line)
+        XCTAssertEqual(s.streakLine, streak, file: file, line: line)
+        XCTAssertEqual(s.statusLine, "\(done) of \(planned) this week", file: file, line: line)
+        XCTAssertEqual(s.footLine, "Mon, Wed and Fri", file: file, line: line)
+        XCTAssertEqual(s.inlineLine, "Training · \(done) of \(planned)", file: file, line: line)
+        XCTAssertEqual(s.nextLines.caption, "THIS WEEK", file: file, line: line)
+        XCTAssertEqual(s.nextLines.title, "\(done) of \(planned) done", file: file, line: line)
+        XCTAssertEqual(s.nextLines.detail, streak ?? "Training", file: file, line: line)
+        XCTAssertEqual(s.weekDetail, streak ?? "Training", file: file, line: line)
+        for l in lines(s) {
+            XCTAssertFalse(l.contains("Rest day") || l.contains("Training day") || l.contains("Legs A") || l.contains("of 0")
+                           || l.contains("Next") || l.contains("Tomorrow") || l.contains("No workout") || l.contains("Open Virt"),
+                           l, file: file, line: line)
+        }
+    }
+
+    func testADayOldMessageOnACalendarRestDay() {
+        // Wednesday's message, read Thursday (not one of Mon, Wed, Fri): not a rest day, just the week
+        assertDayOld(wed().status(now: at(19, 9), calendar: cal), done: 1, of: 3, streak: "3-week streak")
+        assertDayOld(wed { $0.streakWeeks = nil }.status(now: at(19, 9), calendar: cal), done: 1, of: 3, streak: nil)
+        // and Saturday, Sunday: the same
+        assertDayOld(wed().status(now: at(21, 9), calendar: cal), done: 1, of: 3, streak: "3-week streak")
+        assertDayOld(wed().status(now: at(22, 20), calendar: cal), done: 1, of: 3, streak: "3-week streak")
+    }
+
+    func testADayOldMessageOnACalendarTrainingDay() {
+        // read Friday (a set day): no "Training day" claim, no "Legs A" (it may be done or skipped by now)
+        let f = wed().status(now: at(20, 9), calendar: cal)
+        assertDayOld(f, done: 1, of: 3, streak: "3-week streak")
+        // a message from a rest day the page reported, read the next (set) day: the page's rest isn't carried over
+        let restWed = wed { $0.kind = "rest"; $0.title = "Rest"; $0.minutes = nil }
+        assertDayOld(restWed.status(now: at(20, 9), calendar: cal), done: 1, of: 3, streak: "3-week streak")
+        // the ordered week's number can differ from the count of days: the page's number is kept
+        let five = wed { $0.weekPlanned = 5; $0.weekDone = 2 }.status(now: at(20, 9), calendar: cal)
+        XCTAssertEqual(five.weekLine, "2 of 5 this week")
+    }
+
+    func testAFreshRestDayFromThePageIsUnchanged() {
+        // a rest day the page itself reports, today: shown exactly as the page says
+        let s = wed { $0.kind = "rest"; $0.title = "Rest day"; $0.minutes = nil }.status(now: wedNoon, calendar: cal)
+        XCTAssertTrue(s.fresh)
         XCTAssertEqual(s.day, .rest)
         XCTAssertEqual(s.title, "Rest day")
-        XCTAssertEqual(s.weekDone, 1, "same week: the count carries over")
-        XCTAssertEqual(s.streakWeeks, 3)
-        XCTAssertEqual(s.next?.inDays, 1)
-        XCTAssertEqual(s.nextLines.title, "Tomorrow")
-        // Friday: a training day, not known to be done
-        let f = wed().status(now: at(20, 9), calendar: cal)
-        XCTAssertEqual(f.day, .workout)
-        XCTAssertEqual(f.title, "Training day")
-        XCTAssertFalse(f.done)
-        XCTAssertNil(f.minutes)
-        XCTAssertEqual(f.next?.title, nil, "only today's title is ever known")
-        XCTAssertEqual(f.nextLines.title, "Training day")
+        XCTAssertEqual(s.statusLine, "Next: Fri")
+        XCTAssertEqual(s.footLine, "Next: Friday · 6:30 PM")
+        XCTAssertEqual(s.weekDetail, "3-week streak")
+        XCTAssertEqual(wed { $0.kind = "rest"; $0.streakWeeks = nil }.status(now: wedNoon, calendar: cal).weekDetail, "Rest day")
+        XCTAssertEqual(s.inlineLine, "Rest day · 1 of 3")
+        // a fresh message with no kind (an older page) still fills in from the calendar, as before
+        XCTAssertEqual(wed { $0.kind = nil }.status(now: wedNoon, calendar: cal).day, .workout)
+        XCTAssertEqual(TodayInfo(date: "2026-11-19", trainingDays: [1, 3, 5]).status(now: at(19, 9), calendar: cal).day, .rest)
     }
 
     func testANewWeekStartsAtZero() {
         let mon = at(23, 8)
         let s = wed { $0.done = true; $0.weekDone = 3 }.status(now: mon, calendar: cal)
-        XCTAssertEqual(s.weekDone, 0)
-        XCTAssertEqual(s.weekPlanned, 3, "from the training days")
-        XCTAssertEqual(s.streakWeeks, 3, "last week's streak still shows")
+        // Monday is a set day: still no "Training day" claim, a new week's 0 of the same number
+        assertDayOld(s, done: 0, of: 3, streak: "3-week streak")
+        XCTAssertEqual(s.ring, 0)
+        let four = wed { $0.weekPlanned = 4 }.status(now: mon, calendar: cal)
+        XCTAssertEqual(four.weekLine, "0 of 4 this week", "the last number the page sent, not the count of days")
+        XCTAssertEqual(wed { $0.weekPlanned = nil }.status(now: mon, calendar: cal).weekLine, "0 of 3 this week",
+                       "no number sent: the count of days")
         let later = wed().status(now: at(30, 8), calendar: cal)
         XCTAssertNil(later.streakWeeks, "two weeks on, the streak is unknown")
+        XCTAssertEqual(later.weekDetail, "Training")
+    }
+
+    func testDayOldRemindersStillGoByTheSetDays() {
+        // the widgets say nothing about today, but Friday's reminder (a set day) is still set from Wednesday's copy
+        let r = ReminderPlan.plan(wed(), now: at(20, 9), calendar: cal)
+        XCTAssertEqual(r.first?.fireAt, at(20, 18, 30))
+        XCTAssertEqual(r.first?.title, "Today: training day")
+        XCTAssertEqual(ReminderPlan.plan(wed(), now: at(19, 9), calendar: cal).first?.fireAt, at(20, 18, 30), "none on Thursday")
     }
 
     func testNoDateUsesWhenItArrived() {
@@ -351,10 +408,8 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(s.day, .unknown)
         XCTAssertEqual(s.statusLine, "Open Virt to load today")
         XCTAssertEqual(s.weekLine, "1 of 3 this week")
-        // set days: a non-training day is still a rest day
-        XCTAssertEqual(wed().status(now: at(19, 9), calendar: cal).weekDetail, "3-week streak")
-        XCTAssertEqual(wed { $0.streakWeeks = nil }.status(now: at(19, 9), calendar: cal).weekDetail, "Rest day")
-        XCTAssertEqual(wed().status(now: at(19, 9), calendar: cal).footLine, "Next: Tomorrow · 6:30 PM")
+        XCTAssertEqual(s.title, "Training")
+        XCTAssertEqual(s.footLine, "1 of 3 this week")
     }
 
     func testTheWeekStreakWords() {

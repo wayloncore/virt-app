@@ -7,7 +7,8 @@ import VirtCore
 /// iPhone: small 158 × 158, medium 338 × 158, Lock Screen circular 76 × 76, rectangular 172 × 76.
 struct WidgetGallery: View {
     enum Page: String, CaseIterable {
-        case home = "Home", lock = "Lock", standBy = "StandBy", activity = "Activity", anyDays = "Any days"
+        case home = "Home", lock = "Lock", standBy = "StandBy", activity = "Activity", anyDays = "Any days",
+             dayOld = "Day old"
     }
     @State private var page = Page.home
 
@@ -46,6 +47,20 @@ struct WidgetGallery: View {
     var anyLaterNoStreak: TodayStatus { anyDaysInfo { $0.streakWeeks = 0 }.status(now: nov(19, 9)) }
     var anyNewWeek: TodayStatus { anyDaysInfo { $0.streakWeeks = 1 }.status(now: nov(23, 8)) }
 
+    // "Day old, set days" (Dec 6, C8): Mon, Wed and Fri, the page's message on Wednesday, Nov 18, read Thursday (a
+    // calendar rest day), Friday (a calendar training day) and the next Monday (a new week). Never "Rest day" or
+    // "Training day" by the calendar: "Training", the week and the streak.
+    func setDaysInfo(_ change: (inout TodayInfo) -> Void = { _ in }) -> TodayInfo {
+        var t = TodayInfo(date: "2026-11-18", title: "Legs A", kind: "workout", done: false, minutes: 45, weekDone: 1,
+                          weekPlanned: 3, streakWeeks: 3, trainingDays: [1, 3, 5], usualTime: "18:30")
+        change(&t)
+        return t
+    }
+    var oldThu: TodayStatus { setDaysInfo().status(now: nov(19, 9)) }
+    var oldFri: TodayStatus { setDaysInfo().status(now: nov(20, 9)) }
+    var oldFriNoStreak: TodayStatus { setDaysInfo { $0.streakWeeks = 0 }.status(now: nov(20, 9)) }
+    var oldNewWeek: TodayStatus { setDaysInfo { $0.done = true; $0.weekDone = 3 }.status(now: nov(23, 8)) }
+
     var body: some View {
         VStack(spacing: 10) {
             Picker("Page", selection: $page) {
@@ -60,6 +75,7 @@ struct WidgetGallery: View {
                 case .standBy: standBy
                 case .activity: activity
                 case .anyDays: anyDaysPage
+                case .dayOld: dayOldPage
                 }
             }
         }
@@ -145,6 +161,34 @@ struct WidgetGallery: View {
                 lockTile(WeekRectangular(s: anyNewWeek), w: 172, h: 76, "This week: a new week")
             }
             lockTile(TodayInline(s: anyLater).font(.system(size: 17, weight: .semibold)), w: 300, h: 26, "Inline: next day")
+        }
+        .padding(.vertical, 8)
+    }
+
+    /// "Day old, set days": a message from another day never says "Rest day" or "Training day" by the calendar.
+    var dayOldPage: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 20) {
+                homeTile(TodaySmall(s: oldThu), w: 158, "Small: day old, a calendar rest day")
+                homeTile(TodaySmall(s: oldFri), w: 158, "Small: day old, a calendar training day")
+            }
+            homeTile(TodayMedium(s: oldThu), w: 338, "Medium: day old, a calendar rest day")
+            homeTile(TodayMedium(s: oldNewWeek), w: 338, "Medium: day old, a new week")
+            HStack(spacing: 14) {
+                lockTile(WeekCircular(s: oldNewWeek), w: 76, h: 76, "Week: new week")
+                lockTile(NextCircular(s: oldThu, background: circleBack), w: 76, h: 76, "Next: rest by calendar")
+                lockTile(NextCircular(s: oldFri, background: circleBack), w: 76, h: 76, "Next: set day")
+            }
+            HStack(spacing: 12) {
+                lockTile(NextRectangular(s: oldThu), w: 172, h: 76, "Next workout: rest by calendar")
+                lockTile(NextRectangular(s: oldFriNoStreak), w: 172, h: 76, "Next workout: set day, no streak")
+            }
+            HStack(spacing: 12) {
+                lockTile(WeekRectangular(s: oldThu), w: 172, h: 76, "This week: day old")
+                lockTile(WeekRectangular(s: oldNewWeek), w: 172, h: 76, "This week: a new week")
+            }
+            lockTile(TodayInline(s: oldThu).font(.system(size: 17, weight: .semibold)), w: 300, h: 26, "Inline: rest by calendar")
+            lockTile(TodayInline(s: oldFri).font(.system(size: 17, weight: .semibold)), w: 300, h: 26, "Inline: set day")
         }
         .padding(.vertical, 8)
     }

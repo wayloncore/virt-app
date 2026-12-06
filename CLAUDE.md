@@ -203,6 +203,19 @@ The week and the day list (Dec 4, the website's rules audit; all additive or the
   the last `weekPlanned` kept, never "Rest day" or "0 of 0" (`TodayStatus.countLine`, `footLine` ("Any days" on the
   medium widget when the line above it shows the count), `weekDetail`). A list with no usable day in it is skipped,
   not read as any days; a copy with no `trainingDays` reads as before. The widget gallery's "Any days" page shows it.
+- **A day-old `today` never says what today is by the calendar, set days too** (Dec 6, final pass C8; the ordered
+  week: the next workout in order is simply next, and a missed day doesn't make today a rest day). The page sends no
+  field saying whether the ordered week is on, so this holds for every copy from another day. A fresh copy shows
+  exactly what the page says (a rest day it reports included; with no `kind`, an older page's, the set days fill it in
+  as before). A day-old one with set days shows what any days shows: "Training", the week's count ("1 of 3 this
+  week"; a new week "0 of 3", the last `weekPlanned` kept, the count of days only when the page never sent one), the
+  streak, and no next day or workout name (`next` is nil: the old name may be done or skipped by now). The medium
+  widget's last line is then the set days ("Mon, Wed and Fri", `TodayStatus.days`), the plan's days, not a claim
+  about today. Each family, Thursday after Wednesday's copy: small "Training / 1 of 3 this week" over the ring row;
+  medium the same with the streak and "Mon, Wed and Fri"; Lock Screen circular the figure icon, rectangular "THIS
+  WEEK / 1 of 3 done / 3-week streak", inline "Training · 1 of 3"; Week circular "1/3", rectangular "1 of 3 done /
+  3-week streak" (or "Training"). The reminders still go by the set days (`ReminderPlan.plan` reads the calendar
+  for a day-old copy, as before). The widget gallery's "Day old" page shows it.
 - Reminders with any days (`ReminderLine`): no day reminders (`ReminderPlan.plan` needs days), only the streak's
   morning nudge. The page's `reminderLine` is "Any days · 9:00 AM nudge when your streak needs it"; Settings' switch is
   "Streak reminder" over "Any days, so no day reminders. With this on, one nudge at 9:00 AM on a day your streak needs

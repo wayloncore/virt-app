@@ -160,13 +160,15 @@ public struct NextUp: Equatable, Sendable {
     public var at: Date?
 }
 
-/// What the widgets show, worked out from the last `today` the page sent and the clock. When that message is from
-/// another day (the app hasn't been opened today), it falls back on the training days: a training day shows as
-/// "Training day", not done; the week's count carries over only within the same week.
+/// What the widgets show, worked out from the last `today` the page sent and the clock. A message from today shows
+/// exactly what the page says (a rest day the page itself reports included).
 ///
-/// "Any days" (Dec 4, `TodayInfo.anyDays`): no day is a training day or a rest day by the calendar. A day-old
-/// message shows "Training" and the week's count (this week's, or a new week's 0 of the same number), never
-/// "Rest day" and never "0 of 0".
+/// A message from another day (Virt not opened today) never says what today is by the calendar, with set days or
+/// any days (Dec 6, final pass C8): with the ordered week (live for everyone from Dec 7) the next workout in order is
+/// simply next, and a missed day doesn't make today a rest day. So it shows "Training", the week's count (this
+/// week's, or a new week's 0 of the last number the page sent), the streak, and no next day or workout name (the
+/// old name may be done or skipped by now). Never "Rest day", "Training day" or "0 of 0". The reminders still go
+/// by the set days (`ReminderPlan`).
 public struct TodayStatus: Equatable, Sendable {
     public enum Day: String, Equatable, Sendable { case workout, rest, unknown }
 
@@ -184,6 +186,12 @@ public struct TodayStatus: Equatable, Sendable {
     public var next: NextUp?
     /// No set days: the person trains any days (`TodayInfo.anyDays`).
     public var anyDays: Bool = false
+    /// The set days (0 Sunday to 6 Saturday), empty with any days or when the page didn't say. Named only on a
+    /// day-old message's last line, as the plan's days, never as what today is.
+    public var days: [Int] = []
+
+    /// A day-old message with set days: shows the week, as any days does.
+    var staleSetDays: Bool { hasData && !fresh && !anyDays && !days.isEmpty }
 
     /// The week ring, 0 to 1.
     public var ring: Double { weekPlanned > 0 ? min(1, max(0, Double(weekDone) / Double(weekPlanned))) : 0 }
@@ -201,7 +209,7 @@ public struct TodayStatus: Equatable, Sendable {
             if anyDays { return weekPlanned > 0 ? weekLine : "Rest today" }
             return next.map { "Next: \(TodayStatus.dayName($0, short: true))" } ?? "No workout today"
         case .workout: return minutes.map { "About \($0) min" } ?? (next?.time.map { "Usually \($0)" } ?? "Not started")
-        case .unknown: return anyDays && weekPlanned > 0 ? weekLine : "Open Virt to load today"
+        case .unknown: return (anyDays || staleSetDays) && weekPlanned > 0 ? weekLine : "Open Virt to load today"
         }
     }
 
@@ -211,11 +219,15 @@ public struct TodayStatus: Equatable, Sendable {
     /// "2 of 4 this week".
     public var weekLine: String { "\(countLine) this week" }
 
-    /// The medium widget's last line: the next training day, or the week's count. With any days, when the line
-    /// above already shows the count: "Any days".
+    /// The medium widget's last line: the next training day, or the week's count. When the line above already
+    /// shows the count: "Any days", or a day-old message's set days ("Mon, Wed and Fri").
     public var footLine: String {
         if let n = next, n.inDays > 0 { return "Next: \(TodayStatus.dayName(n, short: false))" + (n.time.map { " · \($0)" } ?? "") }
         if anyDays && statusLine == weekLine { return "Any days" }
+        if staleSetDays && statusLine == weekLine {
+            let line = TodayInfo.daysLine(days)
+            return line.prefix(1).uppercased() + String(line.dropFirst())
+        }
         return weekLine
     }
 
@@ -277,7 +289,8 @@ extension TodayInfo {
         let theirDay = TodayInfo.day(date, calendar: calendar) ?? receivedAt.map { calendar.startOfDay(for: $0) }
         let fresh = theirDay == today
         let days = validDays
-        // any days: the calendar says nothing about today (neither a training day nor a rest day)
+        // any days: the calendar says nothing about today (neither a training day nor a rest day). Used only to fill
+        // in a message from today that has no `kind` (an older page); a day-old message never reads the calendar.
         let todayIsTraining: Bool? = anyDays ? nil : days?.contains(TodayInfo.jsWeekday(today, calendar: calendar))
 
         var day: TodayStatus.Day
@@ -295,21 +308,23 @@ extension TodayInfo {
             title = self.title?.trimmingCharacters(in: .whitespaces).nonEmpty
                 ?? (day == .rest ? "Rest day" : day == .workout ? "Today's workout" : "Training")
         } else {
-            day = todayIsTraining == true ? .workout : todayIsTraining == false ? .rest : .unknown
-            title = day == .rest ? "Rest day" : day == .workout ? "Training day" : "Training"
+            // a day-old message (C8): not a rest day or a training day by the calendar, set days or any days
+            day = .unknown
+            title = "Training"
         }
 
         let thisWeek = TodayInfo.weekStart(today, calendar: calendar)
         let theirWeek = theirDay.map { TodayInfo.weekStart($0, calendar: calendar) }
         let sameWeek = theirWeek == thisWeek
         let lastWeek = theirWeek.flatMap { calendar.date(byAdding: .day, value: 7, to: $0) } == thisWeek
-        // any days: the week's number is the page's, this week or a new one (there are no days to count)
-        let planned = anyDays ? max(0, weekPlanned ?? 0)
-            : max(0, (sameWeek ? weekPlanned : nil) ?? days?.count ?? weekPlanned ?? 0)
+        // the week's number is the last one the page sent, this week or a new one; with set days, the count of days
+        // only when the page never sent one (any days: there are no days to count)
+        let planned = anyDays ? max(0, weekPlanned ?? 0) : max(0, weekPlanned ?? days?.count ?? 0)
         let weekDone = max(0, sameWeek ? (self.weekDone ?? 0) : 0)
         let streak = (sameWeek || lastWeek) ? streakWeeks : nil
 
-        // the next workout: today's if it's still to do, else the next training day within a week
+        // the next workout: today's if it's still to do, else the next training day within a week. Only from a message
+        // from today: a day-old one can't know whether today's was done, skipped or moved (C8)
         var next: NextUp?
         let time = TodayInfo.clockLabel(usualTime)
         let at = { (d: Date) -> Date? in
@@ -319,7 +334,7 @@ extension TodayInfo {
         if day == .workout && !done {
             next = NextUp(day: today, inDays: 0, weekday: TodayInfo.jsWeekday(today, calendar: calendar),
                           title: fresh ? title : nil, time: time, at: at(today))
-        } else if let days, !days.isEmpty {
+        } else if fresh, let days, !days.isEmpty {
             for n in 1...7 {
                 guard let d = calendar.date(byAdding: .day, value: n, to: today) else { break }
                 let wd = TodayInfo.jsWeekday(d, calendar: calendar)
@@ -331,7 +346,8 @@ extension TodayInfo {
         }
 
         return TodayStatus(hasData: true, fresh: fresh, day: day, title: title, done: done, minutes: minutes,
-                           weekDone: weekDone, weekPlanned: planned, streakWeeks: streak, next: next, anyDays: anyDays)
+                           weekDone: weekDone, weekPlanned: planned, streakWeeks: streak, next: next, anyDays: anyDays,
+                           days: anyDays ? [] : (days ?? []))
     }
 }
 
@@ -381,7 +397,11 @@ public enum ReminderPlan {
                   var at = calendar.date(bySettingHour: t.hour, minute: t.minute, second: 0, of: d) else { continue }
             let isToday = n == 0
             if isToday {
-                guard status.day == .workout, !status.done, !workoutGoing else { continue }
+                // a day-old message says nothing about today on the widgets (C8); the reminders still go by the set
+                // days, as they always have
+                let todayIsTraining = status.fresh ? status.day == .workout
+                    : days.contains(TodayInfo.jsWeekday(today, calendar: calendar))
+                guard todayIsTraining, !status.done, !workoutGoing else { continue }
                 if let m = movedTo, calendar.isDate(m, inSameDayAs: d), m > at { at = m }
             } else if !days.contains(TodayInfo.jsWeekday(d, calendar: calendar)) {
                 continue
