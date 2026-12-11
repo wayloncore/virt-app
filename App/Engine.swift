@@ -583,16 +583,14 @@ import WidgetKit
         let beats = LeadIn.beats(zero: next.fireAt, now: now, length: next.length)
         let soundAt = next.fireAt.addingTimeInterval(-TimeInterval(beats))
         let zeroAt = next.fireAt
-        // a little ahead, so the player is set to start on the beat itself (play(atTime:)), not on the timer's tick
-        let armAt = soundAt.addingTimeInterval(-0.15)
+        // a second ahead of the first beat: SoundBoard turns the music down first (which can take most of a second),
+        // then works out the beats and the start from that moment, so the zero sound still lands on the zero
+        let armAt = soundAt.addingTimeInterval(-SoundBoard.armLead)
+        let length = next.length
         if armAt > now {
-            let length = next.length
-            tickTimers.append(exactTimer(at: armAt) {
-                let n = LeadIn.beats(zero: zeroAt, now: Date(), length: length)
-                self.zeroSound(cue, key: key, beats: n, zeroAt: zeroAt)
-            })
+            tickTimers.append(exactTimer(at: armAt) { self.zeroSound(cue, key: key, zeroAt: zeroAt, length: length) })
         } else {
-            zeroSound(cue, key: key, beats: beats, zeroAt: zeroAt)
+            zeroSound(cue, key: key, zeroAt: zeroAt, length: length)
         }
     }
 
@@ -605,12 +603,12 @@ import WidgetKit
 
     /// The zero's sound with its count-in, while the app is open. Once per zero, and never one the sound keeper has
     /// played.
-    private func zeroSound(_ cue: SoundCue, key: String, beats: Int, zeroAt: Date) {
+    private func zeroSound(_ cue: SoundCue, key: String, zeroAt: Date, length: TimeInterval?) {
         guard soundStarted != key else { return }
         soundStarted = key
         // the lock-screen sound keeper has it (scheduled or already sounding): never twice
         if BackgroundSound.shared.covers(key) { return }
-        if UIApplication.shared.applicationState == .active, SoundBoard.shared.playZero(cue, beats: beats, key: key, zeroAt: zeroAt) {
+        if UIApplication.shared.applicationState == .active, SoundBoard.shared.playZero(cue, key: key, zeroAt: zeroAt, length: length) {
             // the app's count-in has started: if Virt leaves the screen during it, it plays on, and the keeper doesn't
             // start a second one
             BackgroundSound.shared.appStarted(key)

@@ -24,7 +24,11 @@ import VirtCore
     private var players: [String: AVAudioPlayer] = [:]
     /// The zero's sound playing now with the app open (its count-in, then the zero), and which zero it is.
     private var countIn: (player: AVAudioPlayer, key: String, zeroAt: Date)?
+    /// How far ahead of the count-in's first beat Engine calls `playZero`.
+    static let armLead: TimeInterval = 1.0
     private var restoreWork: DispatchWorkItem?
+    /// The zero whose count-in is waiting for the music to go down (`playZero`); nil when none is.
+    private var pendingZero: String?
     /// For the test build's status line: the last sound played.
     private(set) var last = "none"
 
@@ -45,31 +49,61 @@ import VirtCore
         CountInSound.warm(style)
     }
 
-    /// A zero's sound with its count-in, now, while the app is open: from its first beat that fits (`beats`), so it
-    /// ends on the zero. Engine starts it at that beat.
-    @discardableResult func playZero(_ cue: SoundCue, beats: Int, key: String, zeroAt: Date) -> Bool {
+    /// A zero's sound with its count-in, while the app is open: from its first beat that still fits, so it ends on
+    /// the zero. Engine calls this about a second before the first beat.
+    ///
+    /// Music down first, then the timing (Tyler, Dec 11: with music playing, "when it gets to 4 seconds something
+    /// happens and it freezes for a second and then it starts the beeping ... when it hits 0 it waits one more second
+    /// and does the release or the go sound"). Turning the music down changes the audio session, which can take up to
+    /// a second. That used to run on the main thread, after the start time had been worked out, so the app stalled
+    /// and the whole count-in landed late by the length of the stall. Now the session change runs off the main
+    /// thread, and the beats and the start time are worked out only once it's done.
+    @discardableResult func playZero(_ cue: SoundCue, key: String, zeroAt: Date, length: TimeInterval?) -> Bool {
         guard enabled, UIApplication.shared.applicationState == .active else { return false }
+        guard ZeroMix.choose(otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying) == .duck else {
+            return startZero(cue, key: key, zeroAt: zeroAt, length: length) != nil
+        }
+        pendingZero = key
+        restoreWork?.cancel()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let s = AVAudioSession.sharedInstance()
+            try? s.setCategory(.playback, options: [.mixWithOthers, .duckOthers])
+            try? s.setActive(true)
+            Task { @MainActor in
+                let board = SoundBoard.shared
+                // paused, moved, skipped or Sounds turned off while the music was going down: nothing plays
+                let wanted = board.pendingZero == key && board.enabled
+                board.pendingZero = nil
+                let ends = wanted ? board.startZero(cue, key: key, zeroAt: zeroAt, length: length) : nil
+                board.restore(after: ends ?? 0)
+            }
+        }
+        return true
+    }
+
+    /// Starts the count-in player now, timed from this moment. Returns how long until its sound is over, or nil if
+    /// there's nothing to play.
+    private func startZero(_ cue: SoundCue, key: String, zeroAt: Date, length: TimeInterval?) -> TimeInterval? {
         let st = style
+        let beats = LeadIn.beats(zero: zeroAt, now: Date(), length: length)
         let c = SoundKeeper.Cue(key: key, cue: cue, file: st.file(cue), tick: st.countInTick(cue), beats: beats,
                                 playAt: zeroAt.addingTimeInterval(-TimeInterval(beats)), zeroAt: zeroAt,
                                 tickVolume: st.tickVolume)
-        guard let made = CountInSound.player(for: c) else { return false }
+        guard let made = CountInSound.player(for: c) else { return nil }
         let (p, at) = made
         countIn?.player.stop()
         last = "\(st.rawValue)-\(cue.rawValue) \(beats)"
-        let wait = max(0, at.timeIntervalSinceNow)
-        if ZeroMix.choose(otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying) == .duck {
-            duck(for: wait + p.duration)
-        }
         p.volume = Self.volume(cue)
+        let wait = max(0, at.timeIntervalSinceNow)
         if wait > 0.02 { _ = p.play(atTime: p.deviceCurrentTime + wait) } else { _ = p.play() }
         countIn = (p, key, zeroAt)
-        return true
+        return wait + p.duration
     }
 
     /// Stops a count-in still before its zero when that zero isn't the one ahead any more (a pause, ±15, skip, or
     /// Sounds off). A zero sound already ringing plays out.
     func stopCountIn(keeping key: String?, now: Date) {
+        if let p = pendingZero, p != key { pendingZero = nil }
         guard let c = countIn else { return }
         let sounding = c.player.isPlaying
         if SoundKeeper.keeps(playAt: .distantPast, zeroAt: c.zeroAt, sounding: sounding, wanted: c.key == key, now: now) { return }
@@ -114,6 +148,12 @@ import VirtCore
         let s = AVAudioSession.sharedInstance()
         try? s.setCategory(.playback, options: [.mixWithOthers, .duckOthers])
         try? s.setActive(true)
+        restore(after: seconds)
+    }
+
+    /// The music back up, and the session back to ambient, once the sound is over.
+    private func restore(after seconds: TimeInterval) {
+        let s = AVAudioSession.sharedInstance()
         restoreWork?.cancel()
         let work = DispatchWorkItem {
             // the lock-screen sound keeper took the session in the meantime (Virt went to the background): it's the
