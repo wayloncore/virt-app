@@ -446,8 +446,12 @@ import WidgetKit
     /// after. The Live Activity still shows the timer.
     private func updateKeeper(now: Date) {
         // while the workout is live, as build 111 does, never on a far-off zero alone (audit H3)
-        let run = SoundKeeper.shouldRun(soundsOn: SoundBoard.shared.enabled, away: away || keeperAwayForTest, board: board,
-                                        live: liveWorkout(now: now), now: now)
+        // Off for now (Tyler, Dec 12: switching to another app mid-workout quieted, then stopped, his music; "take it
+        // out of the lock screen and figure out and build that later"). With the phone locked or Virt away there's no
+        // sound and Virt never touches the audio session; the Live Activity still shows the timer. Only the UI tests'
+        // -uitest-keeper-away still runs the keeper, so its tests keep checking it for when it comes back.
+        let run = keeperAwayForTest && SoundKeeper.shouldRun(soundsOn: SoundBoard.shared.enabled, away: true, board: board,
+                                                             live: liveWorkout(now: now), now: now)
         // Sounds off: no zeros at all (a count-in already sounding stops)
         let cues = SoundBoard.shared.enabled ? SoundKeeper.cues(board: board, style: SoundBoard.shared.style, now: now) : []
         BackgroundSound.shared.update(run: run, cues: cues, now: now)
