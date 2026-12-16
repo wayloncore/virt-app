@@ -83,9 +83,13 @@ Added Dec 16 (the review of #39; additive, the same names on the website):
   minutes (its seconds tick then). iOS 18's format styles would allow dropping the seconds, but Virt supports iOS 17.
   The small circle has no room for that text, so it shows words its timeline changes (`FastingPlan.circleLeft`):
   "1 day" over "17 hr", "6 hr", "29 min" in the last hour, "<1 min"; an entry at each whole hour left and each minute in
-  the last hour, up to the next midnight's refresh (`circleMoments`; each entry shows the words from that moment on).
-  The bar is still the system's live progress. It walks `now`, `next` and `later`: its timeline has an entry at each start and end still ahead and
-  at each midnight before the last one (where "Tue" becomes today), at most 8 days out, so it flips with Virt closed.
+  the last hour, until 12 hours past the next midnight's refresh, so a refresh iOS runs late never leaves it on the
+  night's word through the morning (`circleMoments`, `circleBeyondReload`; each entry shows the words from that moment
+  on). When the 240-entry cap applies, every start, end and midnight entry is kept first, then the circle's, soonest
+  first. The bar is still the system's live progress.
+- **When it draws again:** it walks `now`, `next` and `later`: its timeline has an entry at each start and end still
+  ahead and at each midnight before the last one (where "Tue" becomes today), at most 8 days out, so it flips with Virt
+  closed.
   It always asks for a fresh timeline by the next local midnight, and in 15 minutes when the copy couldn't be read
   (before the phone's first unlock: never "no more"). The app asks it to draw again at launch, each time Virt comes
   forward, when the clock or the time zone changes (so "ends 8:30 AM" follows the phone's zone), and when a message

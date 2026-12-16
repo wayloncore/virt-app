@@ -384,18 +384,28 @@ public enum FastingPlan {
         return (dates.sorted(), midnight)
     }
 
-    /// Every moment the widget is drawn again by itself: the timeline's (`timeline`), and, up to its `reloadAt`, each
-    /// moment the small circle's words change during a fast (`circleMoments`: hourly, and each minute in the last hour).
-    /// The other families' time left is the system's own text, which counts by itself. At most `maxEntries`.
+    /// Every moment the widget is drawn again by itself: the timeline's (`timeline`: now, every start and end, midnight),
+    /// and each moment the small circle's words change during a fast (`circleMoments`: hourly, and each minute in the last
+    /// hour) until `circleBeyondReload` past the timeline's `reloadAt` (or the fast's end, if sooner). The other families'
+    /// time left is the system's own text, which counts by itself. At most `maxEntries`: the timeline's own moments are
+    /// always kept (42 at most: now, 16 fasts' starts and ends, 9 midnights), then the circle's, soonest first.
     public static let maxEntries = 240
+
+    /// How long past `reloadAt` (the next midnight) the circle's entries go on, so a refresh iOS runs late never leaves it
+    /// on the night's word through the morning (an 8 PM to noon fast would otherwise say "11 hr" until the refresh came).
+    /// `reloadAt` itself is unchanged.
+    public static let circleBeyondReload: TimeInterval = 12 * 60 * 60
 
     public static func entries(_ info: FastingInfo?, from now: Date, calendar: Calendar = .current,
                                readable: Bool = true) -> (dates: [Date], reloadAt: Date) {
         let base = timeline(info, from: now, calendar: calendar, readable: readable)
         guard readable else { return base }
-        var dates = Set(base.dates)
-        for f in info?.fasts ?? [] { dates.formUnion(circleMoments(f, after: now, through: base.reloadAt)) }
-        return (Array(dates.sorted().prefix(maxEntries)), base.reloadAt)
+        let kept = Set(base.dates)
+        let limit = base.reloadAt.addingTimeInterval(circleBeyondReload)
+        var circle = Set<Date>()
+        for f in info?.fasts ?? [] { circle.formUnion(circleMoments(f, after: now, through: limit)) }
+        let room = max(0, maxEntries - kept.count)
+        return (kept.union(circle.subtracting(kept).sorted().prefix(room)).sorted(), base.reloadAt)
     }
 
     /// What the widget shows at `now`: the kept copy's fasts, or, when it couldn't be read at all, a neutral state that

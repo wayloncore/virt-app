@@ -516,10 +516,58 @@ final class FastingTests: XCTestCase {
         XCTAssertTrue(Set(FastingPlan.timeline(info([]), from: wedNoon, calendar: cal).dates).isSubset(of: Set(plan.dates)))
         XCTAssertTrue(Set(moments).isSubset(of: Set(plan.dates)))
         XCTAssertLessThanOrEqual(plan.dates.count, FastingPlan.maxEntries)
-        // a 3-day fast on day 2: hourly to midnight only (the refresh does the rest)
+        // a 3-day fast on day 2: hourly until noon the day after (12 hours past the midnight refresh; the refresh does the
+        // rest)
         let long = FastingPlan.entries(FastingInfo(now: FastingSpan(start: at(17, 8), end: at(20, 8))), from: wedNoon, calendar: cal)
-        XCTAssertEqual(long.dates.count, 15, "now, each whole hour left up to midnight (12, midnight among them), Friday's midnight, the end")
-        XCTAssertTrue(long.dates.contains(at(18, 13)) && long.dates.contains(at(18, 23)) && !long.dates.contains(at(19, 1)))
+        XCTAssertEqual(long.reloadAt, at(19, 0))
+        XCTAssertEqual(long.dates.count, 27, "now, each whole hour left 1 PM through noon Thursday (24, midnight among them), Friday's midnight, the end")
+        XCTAssertTrue(long.dates.contains(at(18, 13)) && long.dates.contains(at(19, 12)) && !long.dates.contains(at(19, 13)))
+    }
+
+    /// If iOS runs the midnight refresh late, the circle still has its words through the morning (Dec 16 review): an
+    /// 8 PM to noon fast, its timeline built at 9 PM, has an entry at every whole hour left until noon and each minute of
+    /// the last hour, so with no refresh at all the word in effect at 7 AM is the word for 7 AM.
+    func testTheCircleLastsThroughTheMorningWithoutARefresh() {
+        let f = FastingInfo(now: FastingSpan(start: at(18, 20), end: at(19, 12)))
+        let plan = FastingPlan.entries(f, from: at(18, 21), calendar: cal)
+        XCTAssertEqual(plan.reloadAt, at(19, 0), "the refresh is still asked for at midnight")
+        for h in [22, 23] { XCTAssertTrue(plan.dates.contains(at(18, h)), "\(h):00") }
+        for h in 0...11 { XCTAssertTrue(plan.dates.contains(at(19, h)), "\(h):00, every whole hour left through the morning") }
+        XCTAssertEqual(plan.dates.filter { $0 > at(19, 11) && $0 < at(19, 12) }.count, 59, "each minute of the last hour")
+        XCTAssertEqual(plan.dates.last, at(19, 12), "the end")
+        // with no refresh, the entry in effect (the last one at or before the moment) says what a fresh reading would
+        func inEffect(_ t: Date) -> FastingDisplay {
+            f.display(at: plan.dates.last { $0 <= t } ?? plan.dates[0], calendar: cal)
+        }
+        for t in [at(18, 23, 30), at(19, 2, 10), at(19, 6, 59), at(19, 7), at(19, 7, 30), at(19, 9, 45), at(19, 11, 30)] {
+            XCTAssertEqual(inEffect(t).circle, f.display(at: t, calendar: cal).circle, "\(t)")
+        }
+        XCTAssertEqual(inEffect(at(19, 6, 59)).circle, ["5 hr"], "6:59 AM, 5 hr 1 min left")
+        XCTAssertEqual(inEffect(at(19, 7)).circle, ["4 hr"], "7 AM, 5 hours left: the words from this moment on")
+        XCTAssertEqual(inEffect(at(19, 7, 30)).circle, ["4 hr"], "7:30 AM, 4 hr 30 min left")
+        XCTAssertEqual(inEffect(at(19, 11, 30)).circle, ["29 min"])
+        // built only to the midnight refresh, the morning would have kept midnight's word
+        XCTAssertEqual(f.display(at: at(19, 0), calendar: cal).circle, ["11 hr"])
+    }
+
+    /// When the 240 cap applies (six one-hour fasts, each with a minute-by-minute last hour), every start, end and
+    /// midnight entry is kept first, then the circle's, soonest first.
+    func testTheCapKeepsTheTimelinesOwnMomentsFirst() {
+        func fast(_ h: Int, _ m: Int) -> FastingSpan { FastingSpan(start: at(18, h, m), end: at(18, h + 1, m)) }
+        let f = FastingInfo(next: fast(12, 30), later: [fast(14, 0), fast(15, 30), fast(17, 0), fast(18, 30), fast(20, 0)])
+        let base = FastingPlan.timeline(f, from: wedNoon, calendar: cal)
+        let plan = FastingPlan.entries(f, from: wedNoon, calendar: cal)
+        XCTAssertEqual(plan.dates.count, FastingPlan.maxEntries)
+        XCTAssertEqual(base.dates.count, 13, "now, six starts and six ends")
+        XCTAssertTrue(Set(base.dates).isSubset(of: Set(plan.dates)), "every start, end and midnight kept")
+        XCTAssertTrue(plan.dates.contains(at(18, 21)), "the last fast's end, past where the circle's were cut")
+        XCTAssertEqual(plan.dates, plan.dates.sorted())
+        XCTAssertEqual(plan.reloadAt, base.reloadAt)
+        // the circle's, soonest first: the fourth fast's last hour is cut partway, the fifth's and sixth's are gone
+        XCTAssertTrue(plan.dates.contains(at(18, 17, 50)))
+        XCTAssertFalse(plan.dates.contains(at(18, 17, 51)))
+        XCTAssertFalse(plan.dates.contains(at(18, 19, 0)))
+        XCTAssertFalse(plan.dates.contains(at(18, 20, 30)))
     }
 
     /// Before the phone's first unlock: a neutral state that claims nothing, never "No fast running".
