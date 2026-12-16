@@ -89,8 +89,9 @@ public struct TimerBoard: Equatable, Sendable {
     // MARK: - The page's messages (the page is the source of truth)
 
     public mutating func apply(_ message: BridgeMessage, now: Date) {
-        // today's plan says nothing about a workout going (the page sends it on every load)
+        // today's plan says nothing about a workout going (the page sends it on every load), and neither does fasting
         if case .today = message { return }
+        if case .fasting = message { return }
         // an end hours away is ignored, and isn't a sign of the workout either (audit H1, H3)
         guard Self.accepts(message, now: now) else { return }
         lastMessageAt = now
@@ -171,7 +172,7 @@ public struct TimerBoard: Equatable, Sendable {
                 loggedExercise = e
                 loggedLastSet = false
             }
-        case .today, .unknown:
+        case .today, .fasting, .unknown:
             break
         }
     }

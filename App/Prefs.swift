@@ -21,6 +21,9 @@ import VirtCore
     weak var page: PrefsPage?
     /// False only when iOS has Virt's notifications off (denied). Read when Virt starts and each time it comes forward.
     private(set) var notificationsAllowed = true
+    /// False while iOS has never asked on this phone (Dec 16, fasting's "Turn on"). nil until iOS has been read once this
+    /// launch: the page is told nothing about it until then (a guess would flash a "Turn on" after an update).
+    private(set) var notificationsAsked: Bool?
     /// The last prefs the page was told, so an unchanged value isn't sent again.
     private var told: AppPrefs?
     /// For the test build's status line: how many `kinetic:prefs` events went to the page.
@@ -29,7 +32,7 @@ import VirtCore
     var current: AppPrefs {
         AppPrefs(sounds: SoundBoard.shared.enabled, soundStyle: SoundBoard.shared.style,
                  reminders: Reminders.shared.enabled == true, reminderLine: ReminderLine.short(Engine.shared.today),
-                 notifications: notificationsAllowed)
+                 notifications: notificationsAllowed, notificationsAsked: notificationsAsked)
     }
 
     /// Tells the page, if anything changed since it was last told (or always, with `force`).
@@ -50,9 +53,21 @@ import VirtCore
         }
     }
 
+    /// After fasting's ask (the page's `fastingAlertsAsk`, once iOS's question has closed or at once if it was decided
+    /// already): the page's answer, `kinetic:prefs` with `notificationsAsked` and the real `notifications`, even when
+    /// nothing changed.
+    func answerFastingAsk() async {
+        await readNotifications()
+        update(force: true)
+    }
+
     private func readNotifications() async {
         let s = await UNUserNotificationCenter.current().notificationSettings()
-        notificationsAllowed = s.authorizationStatus != .denied
+        // the same reading as fasting's (VirtCore's NotificationPermission): `notifications` is off only when denied (a
+        // state a later iOS adds reads on, as it always has); asked unless iOS hasn't yet
+        let p = FastingHub.readPermission(s.authorizationStatus)
+        notificationsAllowed = p.pageSaysOn
+        notificationsAsked = p.asked
     }
 
     // MARK: - Changes (the sheet and the page)

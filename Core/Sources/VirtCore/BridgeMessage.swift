@@ -175,6 +175,10 @@ public enum BridgeMessage: Equatable, Sendable {
     case setLogged(exercise: String?)
     /// The set Log set would log now, or nil when there's none (wayloncore/tyleralocke#573).
     case setNext(NextSet?)
+    /// Fasting (Dec 15, 2026): the running fast, the next one, and the notifications to have pending (`FastingInfo`,
+    /// docs/fasting-2026-12.md). Posted on load and whenever fasting changes. Never a sign of a workout: the app hands
+    /// it to its fasting side, not the timer's.
+    case fasting(FastingInfo)
     case unknown(type: String)
 
     /// Reads one message from its JSON. nil if it isn't a message at all (no `type`, or a timer message with no `id`),
@@ -198,6 +202,9 @@ public enum BridgeMessage: Equatable, Sendable {
             return .setLogged(exercise: name.isEmpty ? nil : Limits.cut(name))
         case "set.next":
             return .setNext(try NextSet.checked((try? JSONDecoder().decode(NextOnly.self, from: data))?.next))
+        case "fasting":
+            // a number out of range, a fast that isn't one, or no list of alerts: the whole message is ignored
+            return .fasting(try FastingInfo.checked(data))
         default:
             break
         }

@@ -13,7 +13,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if ProcessInfo.processInfo.arguments.contains("-uitest-reset") {
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
             for k in [Reminders.Key.enabled, Reminders.Key.movedTo, SoundBoard.Key.enabled, SoundBoard.Key.style, SharedStore.localKey,
-                      TimerBoard.Snapshot.key, LiveWorkout.Memory.key, PendingLogs.key] {
+                      SharedStore.localFastingKey, TimerBoard.Snapshot.key, LiveWorkout.Memory.key, PendingLogs.key] {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             DoorStore.forget()

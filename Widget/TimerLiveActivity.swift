@@ -10,6 +10,8 @@ struct VirtWidgets: WidgetBundle {
         TimerLiveActivity()
         TodayWidget()
         WeekWidget()
+        // fasting (Dec 15, 2026): a widget, never a Live Activity (iOS ends those after 8 hours)
+        FastingWidget()
         if #available(iOS 18.0, *) { LogSetControl() }
     }
 }

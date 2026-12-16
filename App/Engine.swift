@@ -111,6 +111,8 @@ import WidgetKit
         today = SharedStore.loadToday()
         Reminders.shared.registerCategory()
         refreshReminders()
+        // fasting's kept copy and what iOS has pending (nothing is changed at launch: App/Fasting.swift)
+        FastingHub.shared.launched()
         // an activity left from before the app was closed: keep one to update, end any extra
         let left = Activity<VirtTimerAttributes>.activities
         activity = left.first
@@ -366,6 +368,8 @@ import WidgetKit
         clearDeliveredTimerAlerts(everything: true)
         // iOS's notification setting may have changed in Settings: the page hears the prefs again
         PrefsHub.shared.cameForward()
+        // and fasting's notifications go in place again (none while iOS has them off)
+        FastingHub.shared.cameForward()
     }
 
     // MARK: - The screen kept awake (only in the workout)

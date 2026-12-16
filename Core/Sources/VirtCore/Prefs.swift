@@ -29,18 +29,26 @@ public struct AppPrefs: Equatable, Sendable {
     /// False only when iOS has Virt's notifications turned off (he said no once, or switched them off in Settings).
     /// Never asked yet reads as on: Virt asks when it needs them, and Settings can't help until iOS has asked.
     public var notifications: Bool
+    /// False while iOS has never asked on this phone (its setting is "not determined"), so the page can offer a "Turn on"
+    /// that asks (fasting's `fastingAlertsAsk`, Dec 16). nil until iOS has been read once this launch: then it's left out
+    /// of the object, and the page says nothing (no "Turn on" that flashes and goes). `notifications` keeps its meaning.
+    public var notificationsAsked: Bool?
 
-    public init(sounds: Bool, soundStyle: SoundStyle, reminders: Bool, reminderLine: String, notifications: Bool) {
+    public init(sounds: Bool, soundStyle: SoundStyle, reminders: Bool, reminderLine: String, notifications: Bool,
+                notificationsAsked: Bool? = nil) {
         self.sounds = sounds; self.soundStyle = soundStyle; self.reminders = reminders
-        self.reminderLine = reminderLine; self.notifications = notifications
+        self.reminderLine = reminderLine; self.notifications = notifications; self.notificationsAsked = notificationsAsked
     }
 
-    /// The object as JSON (valid JavaScript), keys always in this order; `soundStyles` last (added Nov 27). No
-    /// `lockAfter` since Nov 28: Virt has no lock (the website reads it as optional).
+    /// The object as JSON (valid JavaScript), keys always in this order; `soundStyles` (added Nov 27), then
+    /// `notificationsAsked` (added Dec 16, only once iOS has been read) last. No `lockAfter` since Nov 28: Virt has no
+    /// lock (the website reads it as optional).
     public var json: String {
-        "{\"sounds\":\(sounds),\"soundStyle\":\(Self.quote(soundStyle.rawValue)),\"reminders\":\(reminders),"
+        let asked = notificationsAsked.map { ",\"notificationsAsked\":\($0)" } ?? ""
+        return "{\"sounds\":\(sounds),\"soundStyle\":\(Self.quote(soundStyle.rawValue)),\"reminders\":\(reminders),"
             + "\"reminderLine\":\(Self.quote(reminders ? reminderLine : "")),"
-            + "\"notifications\":\(Self.quote(notifications ? "on" : "off")),\"soundStyles\":\(SoundStyle.listJSON)}"
+            + "\"notifications\":\(Self.quote(notifications ? "on" : "off")),\"soundStyles\":\(SoundStyle.listJSON)"
+            + asked + "}"
     }
 
     /// The `kinetic:prefs` event, and `kineticApp.prefs` brought up to date in place.
@@ -148,9 +156,15 @@ public enum AppRequest: Equatable, Sendable {
     case deleteAccount
     /// The page's Sign out, after its own confirmation (Virt asks no second time: `AccountAsk`).
     case signOut
+    /// The person turned on fasting notifications in the page (Dec 15, 2026): iOS asks for permission if it never has,
+    /// then, once its question has closed (or at once, if it was decided already), the page hears `kinetic:prefs` with
+    /// `notificationsAsked: true` and the real `notifications`: that event is the page's answer. The only place fasting
+    /// may ask.
+    case fastingAlertsAsk
 
     /// The message types this reads; anything else isn't an AppRequest at all.
-    public static let types: Set<String> = ["pref", "openNotificationSettings", "openLocationSettings", "deleteAccount", "signOut"]
+    public static let types: Set<String> = ["pref", "openNotificationSettings", "openLocationSettings", "deleteAccount", "signOut",
+                                            "fastingAlertsAsk"]
 
     /// True for a message of one of these types, valid or not (so the app never hands it on to the Engine).
     public static func isRequest(object: Any) -> Bool {
@@ -171,6 +185,7 @@ public enum AppRequest: Equatable, Sendable {
         case "openLocationSettings": return .openLocationSettings
         case "deleteAccount": return .deleteAccount
         case "signOut": return .signOut
+        case "fastingAlertsAsk": return .fastingAlertsAsk
         case "pref": break
         default: return nil
         }

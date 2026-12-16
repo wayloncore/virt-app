@@ -322,6 +322,11 @@ public enum AccountPlan {
         /// sign in again, never on a sign-out or a delete.
         public var keepsPageData: Bool { self == .signInAgain || self == .signInToDelete }
 
+        /// Fasting's pending and delivered notifications and the Fasting widget's copy go (Dec 15, 2026): on a sign-out, a
+        /// delete or a session that ran out, so the next person sees nothing of the last one's fast. Kept only when the
+        /// same person is asked to sign in again (their fast is still going, and the page still has it).
+        public var clearsFasting: Bool { !keepsPageData }
+
         /// What the first screen says.
         public var note: String? {
             switch self {

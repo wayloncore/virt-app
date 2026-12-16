@@ -502,6 +502,14 @@ final class VirtAccountTests: XCTestCase {
         XCTAssertEqual(AccountPlan.Leave.signInAgain.note, "Sign in with Apple again to keep going.")
     }
 
+    /// Fasting's notifications and the Fasting widget's copy (Dec 15, 2026) go with the person: on a sign-out, a delete
+    /// or a session that ran out. The same person asked to sign in again keeps them (their fast is still going).
+    func testLeavingClearsFastingUnlessTheSamePersonSignsInAgain() {
+        for l in [AccountPlan.Leave.signOut, .deleted, .ranOut] { XCTAssertTrue(l.clearsFasting, "\(l)") }
+        XCTAssertFalse(AccountPlan.Leave.signInAgain.clearsFasting, "the same person: their fast is still going")
+        XCTAssertFalse(AccountPlan.Leave.signInToDelete.clearsFasting, "nothing was deleted, so nothing on the phone goes either")
+    }
+
     func testOnlyTheServersWordIsADelete() {
         XCTAssertEqual(DeleteAnswer.read(status: 200, body: body(#"{"ok":true,"deleted":true,"appleRevoked":true,"trainingDeleted":true}"#)), .deleted)
         XCTAssertEqual(DeleteAnswer.read(status: 200, body: body(#"{"ok":true,"deleted":false}"#)), .notFinished)

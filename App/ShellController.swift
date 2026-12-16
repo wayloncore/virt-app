@@ -7,7 +7,8 @@ import WebKit
 /// The web view around Training: studio Training through Tyler's door, or app.virtstrength.com (or the bundle's copy
 /// of it) through a friend's (Account.swift), with the `kinetic` bridge, the sign-in kept inside the app, pull to refresh, a plain offline screen
 /// with Retry, and the status bar matched to the page. With no door yet, the first screen (DoorsView) asks.
-final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, PageCommands, PrefsPage {
+final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, PageCommands, PrefsPage,
+                             FastingDoor {
     private var web: WKWebView!
     private let statusBack = UIView()
     private let refresher = UIRefreshControl()
@@ -33,6 +34,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// the website's /try page. Never saved: the next launch shows the first screen again, and the page keeps the
     /// guest's workout on the phone.
     private var guest = false
+    /// For fasting (FastingDoor): a guest never has it.
+    var isGuest: Bool { guest }
     private var startURL: URL {
         if let o = startOverride { return o }
         if bundled { return guest ? Navigation.bundledGuestHome : Navigation.bundledHome }
@@ -61,6 +64,10 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private var readyWork: DispatchWorkItem?
     /// The last load error, for the test build's status line.
     private var lastError = "none"
+    /// For the test build's status line: pages the web view finished loading, and times WebKit's content process ended
+    /// and Training was started again (so a stalled first load says where it stalled).
+    private var loadsFinished = 0
+    private var contentRestarts = 0
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -152,6 +159,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         showSplash()
         Engine.shared.page = self
         PrefsHub.shared.page = self
+        FastingHub.shared.doors = self
         if testing { addTestStatus() }
         pickDoor()
     }
@@ -190,6 +198,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         let held = FriendKeeper.load()
         FriendKeeper.clearAll()
         if let v = held.virt { Task { await FriendAPI.signOut(v) } }
+        // and fasting's: an older build's sign-out leaves its notifications and the widget's copy, and a reinstall keeps
+        // the copy (the keychain outlives the app); nobody is signed in now
+        FastingHub.shared.clear()
     }
 
     private func launchDoor(saved: String?, usedBefore: Bool) {
@@ -298,6 +309,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private func openGuest() {
         friendSession = nil
         guest = true
+        // a guest has no account: no fasting notifications or widget (the guest's own page never sets them up)
+        FastingHub.shared.clear()
         door = .friend
         installScripts()
         hideDoors()
@@ -469,6 +482,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         DoorStore.leave()
         installScripts()
         if !why.keepsPageData { Engine.shared.startFresh() }
+        // fasting's notifications, pending and delivered, and the Fasting widget's copy (VirtCore's AccountPlan.Leave)
+        if why.clearsFasting { FastingHub.shared.clear() }
         if presentedViewController != nil { dismiss(animated: true) }
         web.stopLoading()
         let data = web.configuration.websiteDataStore
@@ -795,7 +810,19 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             let ask = AccountAsk.decide(r, door: door, owner: friendSession?.isOwner == true, guest: guest,
                                         midWorkout: Engine.shared.board.midWorkout(now: Date()))
             accountAsk(ask)
+        case .fastingAlertsAsk:
+            // the person turned fasting notifications on: the one moment fasting may ask iOS (never for a guest)
+            if !guest { FastingHub.shared.ask() }
         }
+    }
+
+    /// The page's `fasting` message (Dec 15, 2026; VirtCore's FastingInfo): the notifications and the Fasting widget,
+    /// for whoever is signed in. A guest's is ignored (a guest has no account), and so is one while the first screen
+    /// asks.
+    func fastingFromPage(_ f: FastingInfo) {
+        guard door != nil, !guest, doorsHost == nil else { return }
+        FastingHub.shared.receive(f)
+        updateStatusLine()
     }
 
     private var deletingFromPage = false
@@ -1075,6 +1102,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loadsFinished += 1
         refresher.endRefreshing()
         hideSplash()
         matchStatusBar()
@@ -1103,7 +1131,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
+        contentRestarts += 1
+        // the test build's stand-in page is HTML given straight to the web view, with a made-up address: reloading would
+        // fetch that address instead, so it's given again (Release always reloads, as before)
+        if testHTML != nil, !bundled { loadStart() } else { webView.reload() }
+        updateStatusLine()
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -1258,6 +1290,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             + " · bundle \(BundleStore.shared.active?.version ?? "none")\(BundleStore.shared.note)"
             + " · prefs sent \(PrefsHub.shared.sent)"
             + " · style \(SoundBoard.shared.style.rawValue)"
+        // fasting's own part, added on its own (the line above is already a long sum for the type checker)
+        let fasting = FastingHub.shared.status
+        l.text = (l.text ?? "") + " · " + fasting + " · loaded \(loadsFinished) · restarts \(contentRestarts)"
         view.bringSubviewToFront(l.superview ?? l)
     }
 }
@@ -1305,7 +1340,8 @@ final class BridgeHandler: NSObject, WKScriptMessageHandler {
         // out of range, too long, or not a message: ignored (VirtCore's Limits)
         guard let m = BridgeMessage.decode(object: body) else { return }
         if BundleCheck.healthy(m) { shell.pageHealthy() }
-        Engine.shared.receive(m)
+        // fasting (docs/fasting-2026-12.md): its own side, never the timer's
+        if case .fasting(let f) = m { shell.fastingFromPage(f) } else { Engine.shared.receive(m) }
         shell.pagePosted()
     }
 }
