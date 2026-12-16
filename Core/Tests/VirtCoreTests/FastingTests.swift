@@ -436,7 +436,8 @@ final class FastingTests: XCTestCase {
         XCTAssertTrue(hub.contains("[UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange]"))
         XCTAssertTrue(hub.contains("func timeChanged() { redrawWidget() }"))
         let widget = try XCTUnwrap(source("Widget/FastingWidget.swift"))
-        XCTAssertTrue(widget.contains("FastingPlan.timeline(read.info, from: now, readable: read.readable)"))
+        XCTAssertTrue(widget.contains("FastingPlan.entries(read.info, from: now, readable: read.readable)"))
+        XCTAssertTrue(widget.contains("FastingPlan.shown(read.info, at: $0, readable: read.readable)"), "unreadable: claims nothing")
         XCTAssertTrue(widget.contains("policy: .after(plan.reloadAt)"))
         XCTAssertFalse(widget.contains(".never"), "never 'no more'")
         let store = try XCTUnwrap(source("Shared/SharedStore.swift"))
@@ -460,6 +461,93 @@ final class FastingTests: XCTestCase {
         XCTAssertEqual(f.display(at: local(11, 1, 0), calendar: ny).endLine, "ends Mon 8:00 AM")
         XCTAssertEqual(f.display(at: local(11, 2, 0), calendar: ny).endLine, "ends 8:00 AM")
         XCTAssertEqual(f.display(at: local(11, 1, 0), calendar: ny).state, .fasting)
+    }
+
+    // MARK: - The time left carries its units (Tyler's rule for the fasting dial, Dec 16)
+
+    /// The small circle's words: the largest units that change at most hourly, minutes in the last hour. Never a clock.
+    func testTheCirclesTimeLeft() {
+        let h: TimeInterval = 3600
+        XCTAssertEqual(FastingPlan.circleLeft(6 * h + 29 * 60 + 9), ["6 hr"])
+        XCTAssertEqual(FastingPlan.circleLeft(41 * h + 59 * 60 + 9), ["1 day", "17 hr"], "a 3-day fast on day 2")
+        XCTAssertEqual(FastingPlan.circleLeft(48 * h), ["2 days"])
+        XCTAssertEqual(FastingPlan.circleLeft(50 * h + 30 * 60), ["2 days", "2 hr"])
+        XCTAssertEqual(FastingPlan.circleLeft(72 * h), ["3 days"])
+        XCTAssertEqual(FastingPlan.circleLeft(h), ["1 hr"])
+        XCTAssertEqual(FastingPlan.circleLeft(h - 1), ["59 min"])
+        XCTAssertEqual(FastingPlan.circleLeft(6 * 60 + 9), ["6 min"], "the last minutes")
+        XCTAssertEqual(FastingPlan.circleLeft(59), ["<1 min"])
+        for odd in [0, -5, .nan, .infinity] as [TimeInterval] { XCTAssertEqual(FastingPlan.circleLeft(odd), ["<1 min"], "\(odd)") }
+        for t in stride(from: 0.0, through: 73 * h, by: 97) {
+            XCTAssertFalse(FastingPlan.circleLeft(t).joined().contains(":"), "never a bare clock: \(t)")
+        }
+        // what the widget shows carries them while fasting, and nothing otherwise
+        XCTAssertEqual(info([]).display(at: wedNoon, calendar: cal).circle, ["8 hr"], "fasting until 8:30 PM, at noon")
+        XCTAssertEqual(info([]).display(at: at(18, 20), calendar: cal).circle, ["29 min"],
+                       "exactly 30 minutes left: the words from this moment on (29 min and some seconds)")
+        XCTAssertEqual(info([]).display(at: at(18, 19, 59), calendar: cal).circle, ["30 min"])
+        XCTAssertEqual(FastingInfo(next: FastingSpan(start: at(18, 20), end: at(19, 12))).display(at: wedNoon, calendar: cal).circle, [])
+    }
+
+    /// The circle's words change on the timeline by themselves: at each whole hour left, and each minute in the last
+    /// hour, only during the fast and no later than the timeline's refresh.
+    func testTheCircleChangesOnTheTimeline() {
+        let f = FastingSpan(start: at(18, 4, 30), end: at(18, 20, 30))
+        let moments = FastingPlan.circleMoments(f, after: wedNoon, through: at(19, 0))
+        XCTAssertEqual(moments.filter { $0 < at(18, 19, 30) }.sorted(),
+                       [at(18, 12, 30), at(18, 13, 30), at(18, 14, 30), at(18, 15, 30), at(18, 16, 30), at(18, 17, 30), at(18, 18, 30)],
+                       "each whole hour left")
+        XCTAssertEqual(moments.filter { $0 >= at(18, 19, 30) }.count, 60, "the last hour: 19:30, then each minute to 20:29")
+        XCTAssertTrue(moments.allSatisfy { $0 > wedNoon && $0 <= at(19, 0) && $0 >= f.start && $0 < f.end })
+        // a second before each moment and at it, the widget's words differ: each entry shows the new value
+        let fi = FastingInfo(now: f)
+        for m in moments {
+            XCTAssertNotEqual(fi.display(at: m.addingTimeInterval(-1), calendar: cal).circle, fi.display(at: m, calendar: cal).circle, "\(m)")
+        }
+        XCTAssertEqual(fi.display(at: at(18, 19, 30), calendar: cal).circle, ["59 min"], "an hour left: minutes from here")
+        XCTAssertEqual(fi.display(at: at(18, 18, 30), calendar: cal).circle, ["1 hr"])
+        XCTAssertEqual(FastingPlan.circleMoments(f, after: wedNoon, through: at(18, 15)).count, 3, "never past the refresh")
+        XCTAssertEqual(FastingPlan.circleMoments(FastingSpan(start: at(18, 20), end: at(18, 8)), after: wedNoon, through: at(19, 0)), [])
+        // the widget's entries: the timeline's moments and the circle's, sorted, capped, refreshed by midnight
+        let plan = FastingPlan.entries(info([]), from: wedNoon, calendar: cal)
+        XCTAssertEqual(plan.reloadAt, at(19, 0))
+        XCTAssertEqual(plan.dates.first, wedNoon)
+        XCTAssertEqual(plan.dates, plan.dates.sorted())
+        XCTAssertTrue(Set(FastingPlan.timeline(info([]), from: wedNoon, calendar: cal).dates).isSubset(of: Set(plan.dates)))
+        XCTAssertTrue(Set(moments).isSubset(of: Set(plan.dates)))
+        XCTAssertLessThanOrEqual(plan.dates.count, FastingPlan.maxEntries)
+        // a 3-day fast on day 2: hourly to midnight only (the refresh does the rest)
+        let long = FastingPlan.entries(FastingInfo(now: FastingSpan(start: at(17, 8), end: at(20, 8))), from: wedNoon, calendar: cal)
+        XCTAssertEqual(long.dates.count, 15, "now, each whole hour left up to midnight (12, midnight among them), Friday's midnight, the end")
+        XCTAssertTrue(long.dates.contains(at(18, 13)) && long.dates.contains(at(18, 23)) && !long.dates.contains(at(19, 1)))
+    }
+
+    /// Before the phone's first unlock: a neutral state that claims nothing, never "No fast running".
+    func testTheUnreadableStateClaimsNothing() {
+        let d = FastingPlan.shown(info([]), at: wedNoon, readable: false, calendar: cal)
+        XCTAssertEqual(d, .unreadable)
+        XCTAssertEqual(d.state, .unknown)
+        XCTAssertEqual(d.title, "", "no words")
+        XCTAssertEqual(d.caption, "FASTING")
+        XCTAssertNotEqual(d.title, FastingDisplay.empty.title)
+        XCTAssertEqual(FastingPlan.shown(info([]), at: wedNoon, readable: true, calendar: cal).state, .fasting)
+        let plan = FastingPlan.entries(info([]), from: wedNoon, calendar: cal, readable: false)
+        XCTAssertEqual(plan.dates, [wedNoon])
+        XCTAssertEqual(plan.reloadAt, wedNoon.addingTimeInterval(FastingPlan.unreadableRetry))
+    }
+
+    /// The views read from the source: the time left is the system's relative text (it writes its units and counts by
+    /// itself), never a bare clock; the next start's day is its own line; the unreadable state has no words.
+    func testTheViewsShowUnits() throws {
+        let views = try XCTUnwrap(source("Shared/FastingViews.swift"), "the app's sources aren't next to the package")
+        XCTAssertTrue(views.contains("Text(end, style: .relative)"))
+        XCTAssertFalse(views.contains("Text(timerInterval:"), "no bare clock")
+        XCTAssertFalse(views.contains("style: .timer"), "no bare clock")
+        XCTAssertTrue(views.contains("ForEach(Array(d.circle.enumerated())"), "the circle's words")
+        XCTAssertTrue(views.contains("Text(d.startDay)"), "the day above the time in the small widget")
+        XCTAssertTrue(views.contains("case .unknown:"))
+        let widget = try XCTUnwrap(source("Widget/FastingWidget.swift"))
+        XCTAssertFalse(widget.contains(".display(at:"), "never the copy's own reading when it couldn't be read: shown(...)")
     }
 
     // MARK: - The copy kept on the phone (SharedStore, for the widget)

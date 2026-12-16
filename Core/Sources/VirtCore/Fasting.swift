@@ -241,8 +241,11 @@ public enum NotificationPermission: String, Sendable {
     case denied
     /// On (provisional and ephemeral count too).
     case allowed
+    /// A state a later iOS adds: nothing is scheduled (only `allowed` schedules), and the page hears it as before.
+    case other
 
-    /// What the page hears (`AppPrefs`): `notifications` is off only when iOS has them off (never asked reads on)...
+    /// What the page hears (`AppPrefs`): `notifications` is off only when iOS has them off (never asked, and a state a
+    /// later iOS adds, read on, as they always have)...
     public var pageSaysOn: Bool { self != .denied }
     /// ...and `notificationsAsked` is false only while iOS has never asked on this phone.
     public var asked: Bool { self != .notAsked }
@@ -381,6 +384,53 @@ public enum FastingPlan {
         return (dates.sorted(), midnight)
     }
 
+    /// Every moment the widget is drawn again by itself: the timeline's (`timeline`), and, up to its `reloadAt`, each
+    /// moment the small circle's words change during a fast (`circleMoments`: hourly, and each minute in the last hour).
+    /// The other families' time left is the system's own text, which counts by itself. At most `maxEntries`.
+    public static let maxEntries = 240
+
+    public static func entries(_ info: FastingInfo?, from now: Date, calendar: Calendar = .current,
+                               readable: Bool = true) -> (dates: [Date], reloadAt: Date) {
+        let base = timeline(info, from: now, calendar: calendar, readable: readable)
+        guard readable else { return base }
+        var dates = Set(base.dates)
+        for f in info?.fasts ?? [] { dates.formUnion(circleMoments(f, after: now, through: base.reloadAt)) }
+        return (Array(dates.sorted().prefix(maxEntries)), base.reloadAt)
+    }
+
+    /// What the widget shows at `now`: the kept copy's fasts, or, when it couldn't be read at all, a neutral state that
+    /// claims nothing (`FastingDisplay.unreadable`).
+    public static func shown(_ info: FastingInfo?, at now: Date, readable: Bool, calendar: Calendar = .current) -> FastingDisplay {
+        readable ? info.display(at: now, calendar: calendar) : .unreadable
+    }
+
+    // MARK: - The small circle's time left
+
+    /// The time left as the Lock Screen's small circle says it (no self-counting text fits there with its units), in
+    /// words that change at most once an hour, and once a minute in the last hour: "1 day" over "17 hr" (a day or more),
+    /// "6 hr", "29 min", "<1 min". Never a bare clock.
+    public static func circleLeft(_ left: TimeInterval) -> [String] {
+        let r = left.isFinite ? max(0, left) : 0
+        if r >= 86_400 {
+            let d = Int(r / 86_400)
+            let h = Int((r - Double(d) * 86_400) / 3600)
+            let day = d == 1 ? "1 day" : "\(d) days"
+            return h > 0 ? [day, "\(h) hr"] : [day]
+        }
+        if r >= 3600 { return ["\(Int(r / 3600)) hr"] }
+        if r >= 60 { return ["\(Int(r / 60)) min"] }
+        return ["<1 min"]
+    }
+
+    /// When `circleLeft` changes during the fast `f`, after `now` and no later than `limit`: each whole hour left, and
+    /// each whole minute in the last hour.
+    public static func circleMoments(_ f: FastingSpan, after now: Date, through limit: Date) -> [Date] {
+        guard f.usable else { return [] }
+        let hours = Int(f.end.timeIntervalSince(f.start) / 3600)
+        let marks = (1...max(1, hours)).map { Double($0) * 3600 } + (1...59).map { Double($0) * 60 }
+        return marks.map { f.end.addingTimeInterval(-$0) }.filter { $0 > now && $0 <= limit && $0 >= f.start }
+    }
+
     // MARK: - Words
 
     static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -417,7 +467,11 @@ public enum FastingPlan {
 /// - none: "No fast running".
 /// A `now` whose end has passed isn't going, so a copy kept from yesterday never claims a fast is running.
 public struct FastingDisplay: Equatable, Sendable {
-    public enum State: String, Sendable { case fasting, next, none }
+    public enum State: String, Sendable {
+        case fasting, next, none
+        /// The kept copy couldn't be read (before the phone's first unlock): nothing is claimed.
+        case unknown
+    }
 
     public var state: State
     /// The fast shown (the one going, or the next one); nil for none.
@@ -426,32 +480,43 @@ public struct FastingDisplay: Equatable, Sendable {
     /// "8:30 AM", "Tue 8:30 AM" (`FastingPlan.when`); "" for none.
     public var startWhen: String
     public var endWhen: String
-    /// The start's day and time apart, for the Lock Screen's small circle: "" today, "Tue"; "8:00 PM".
+    /// The start's day and time apart: "" today, "Tue"; "8:00 PM".
     public var startDay: String
     public var startTime: String
+    /// While fasting, the small circle's time left at this moment (`FastingPlan.circleLeft`): "6 hr", or "1 day" over
+    /// "17 hr"; empty otherwise.
+    public var circle: [String]
 
     public init(state: State, start: Date? = nil, end: Date? = nil, startWhen: String = "", endWhen: String = "",
-                startDay: String = "", startTime: String = "") {
+                startDay: String = "", startTime: String = "", circle: [String] = []) {
         self.state = state; self.start = start; self.end = end; self.startWhen = startWhen; self.endWhen = endWhen
-        self.startDay = startDay; self.startTime = startTime
+        self.startDay = startDay; self.startTime = startTime; self.circle = circle
     }
 
     /// The fast `f` as shown at `now`.
     init(state: State, fast f: FastingSpan, now: Date, calendar: Calendar) {
         self.init(state: state, start: f.start, end: f.end, startWhen: FastingPlan.when(f.start, now: now, calendar: calendar),
                   endWhen: FastingPlan.when(f.end, now: now, calendar: calendar),
-                  startDay: FastingPlan.day(f.start, now: now, calendar: calendar), startTime: FastingPlan.clock(f.start, calendar: calendar))
+                  startDay: FastingPlan.day(f.start, now: now, calendar: calendar), startTime: FastingPlan.clock(f.start, calendar: calendar),
+                  // the words from this moment on: at an entry placed exactly on a whole hour or minute left, the new
+                  // value (a half second on, so the boundary and any rounding in the moment's arithmetic never show
+                  // the old one for a whole step)
+                  circle: state == .fasting ? FastingPlan.circleLeft(f.end.timeIntervalSince(now) - 0.5) : [])
     }
 
     /// Nothing kept, or nothing going and nothing ahead.
     public static let empty = FastingDisplay(state: .none)
 
-    /// "Fasting", "Next fast", "No fast running".
+    /// The kept copy couldn't be read at all (before the phone's first unlock): the caption and the hourglass only.
+    public static let unreadable = FastingDisplay(state: .unknown)
+
+    /// "Fasting", "Next fast", "No fast running"; nothing when it can't be read.
     public var title: String {
         switch state {
         case .fasting: return "Fasting"
         case .next: return "Next fast"
         case .none: return "No fast running"
+        case .unknown: return ""
         }
     }
 
