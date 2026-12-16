@@ -66,9 +66,21 @@ enum SharedStore {
         }
     }
 
-    static func loadFasting() -> FastingInfo? {
-        if let d = read(key: fastingKey), let f = FastingInfo.decodeStored(d) { return f }
-        return UserDefaults.standard.data(forKey: localFastingKey).flatMap(FastingInfo.decodeStored)
+    static func loadFasting() -> FastingInfo? { readFasting().info }
+
+    /// The kept fasting copy, and whether the keychain could be read at all: before the phone's first unlock it can't,
+    /// and the widget then asks again soon instead of taking "nothing" for good (VirtCore's FastingPlan.timeline).
+    static func readFasting() -> (info: FastingInfo?, readable: Bool) {
+        var q = base(fastingKey)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecSuccess, let d = out as? Data { return (FastingInfo.decodeStored(d), true) }
+        // no shared keychain (an unsigned simulator build): the app's own copy
+        if let d = UserDefaults.standard.data(forKey: localFastingKey) { return (FastingInfo.decodeStored(d), true) }
+        // nothing kept is something known; anything else (locked, no keychain) isn't
+        return (nil, status == errSecItemNotFound)
     }
 
     /// Forgets the saved fasting copy (a sign-out, a delete, a guest: the widget never shows the last person's fast).

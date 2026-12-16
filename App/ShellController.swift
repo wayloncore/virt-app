@@ -7,7 +7,8 @@ import WebKit
 /// The web view around Training: studio Training through Tyler's door, or app.virtstrength.com (or the bundle's copy
 /// of it) through a friend's (Account.swift), with the `kinetic` bridge, the sign-in kept inside the app, pull to refresh, a plain offline screen
 /// with Retry, and the status bar matched to the page. With no door yet, the first screen (DoorsView) asks.
-final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, PageCommands, PrefsPage {
+final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, PageCommands, PrefsPage,
+                             FastingDoor {
     private var web: WKWebView!
     private let statusBack = UIView()
     private let refresher = UIRefreshControl()
@@ -33,6 +34,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// the website's /try page. Never saved: the next launch shows the first screen again, and the page keeps the
     /// guest's workout on the phone.
     private var guest = false
+    /// For fasting (FastingDoor): a guest never has it.
+    var isGuest: Bool { guest }
     private var startURL: URL {
         if let o = startOverride { return o }
         if bundled { return guest ? Navigation.bundledGuestHome : Navigation.bundledHome }
@@ -152,6 +155,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         showSplash()
         Engine.shared.page = self
         PrefsHub.shared.page = self
+        FastingHub.shared.doors = self
         if testing { addTestStatus() }
         pickDoor()
     }
@@ -190,6 +194,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         let held = FriendKeeper.load()
         FriendKeeper.clearAll()
         if let v = held.virt { Task { await FriendAPI.signOut(v) } }
+        // and fasting's: an older build's sign-out leaves its notifications and the widget's copy, and a reinstall keeps
+        // the copy (the keychain outlives the app); nobody is signed in now
+        FastingHub.shared.clear()
     }
 
     private func launchDoor(saved: String?, usedBefore: Bool) {

@@ -9,8 +9,10 @@ struct FastingEntry: TimelineEntry {
 }
 
 /// Reads the last `fasting` message the page sent (SharedStore) and lays out every moment the widget changes by itself
-/// (VirtCore's FastingPlan.timeline): a fast beginning or ending, the next one taking over, and midnight. The time left
-/// counts itself in between. The app asks for a fresh timeline whenever a `fasting` message changes the fasts.
+/// (VirtCore's FastingPlan.timeline): a fast beginning or ending in `now`, `next` and `later`, and midnight. The time left
+/// counts itself in between. It always asks for a fresh timeline by the next midnight, and in 15 minutes when the copy
+/// couldn't be read (before the phone's first unlock); never "no more". The app asks for one too at launch, each time it
+/// comes forward, when the clock or time zone changes, and when a `fasting` message changes the fasts.
 struct FastingProvider: TimelineProvider {
     func placeholder(in context: Context) -> FastingEntry { FastingEntry(date: Date(), display: .sample(now: Date())) }
 
@@ -21,11 +23,10 @@ struct FastingProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<FastingEntry>) -> Void) {
         let now = Date()
-        let info = SharedStore.loadFasting()
-        let plan = FastingPlan.timeline(info, from: now)
-        let entries = plan.dates.map { FastingEntry(date: $0, display: info.display(at: $0)) }
-        let policy: TimelineReloadPolicy = plan.reloadAt.map { TimelineReloadPolicy.after($0) } ?? .never
-        completion(Timeline(entries: entries, policy: policy))
+        let read = SharedStore.readFasting()
+        let plan = FastingPlan.timeline(read.info, from: now, readable: read.readable)
+        let entries = plan.dates.map { FastingEntry(date: $0, display: read.info.display(at: $0)) }
+        completion(Timeline(entries: entries, policy: .after(plan.reloadAt)))
     }
 }
 
