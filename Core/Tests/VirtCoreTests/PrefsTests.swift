@@ -13,17 +13,21 @@ final class PrefsTests: XCTestCase {
 
     func testThePrefsObject() {
         XCTAssertEqual(standard.json,
-                       #"{"sounds":true,"soundStyle":"chime","reminders":true,"reminderLine":"6:00 PM on Mon, Tue and Thu","notifications":"on","soundStyles":"# + SoundStyle.listJSON + #","notificationsAsked":true}"#)
+                       #"{"sounds":true,"soundStyle":"chime","reminders":true,"reminderLine":"6:00 PM on Mon, Tue and Thu","notifications":"on","soundStyles":"# + SoundStyle.listJSON + "}",
+                       "before iOS has been read, notificationsAsked is left out (the page says nothing)")
         let off = AppPrefs(sounds: false, soundStyle: .classic, reminders: false, reminderLine: "6:00 PM every day",
                            notifications: false)
         XCTAssertEqual(off.json,
-                       #"{"sounds":false,"soundStyle":"classic","reminders":false,"reminderLine":"","notifications":"off","soundStyles":"# + SoundStyle.listJSON + #","notificationsAsked":true}"#,
+                       #"{"sounds":false,"soundStyle":"classic","reminders":false,"reminderLine":"","notifications":"off","soundStyles":"# + SoundStyle.listJSON + "}",
                        "the line is empty while reminders are off")
         // it's real JSON, with exactly the contract's keys and value types
         let o = try! JSONSerialization.jsonObject(with: json(standard.json)) as! [String: Any]
-        XCTAssertEqual(Set(o.keys), ["sounds", "soundStyle", "reminders", "reminderLine", "notifications", "soundStyles", "notificationsAsked"])
+        XCTAssertEqual(Set(o.keys), ["sounds", "soundStyle", "reminders", "reminderLine", "notifications", "soundStyles"])
         XCTAssertEqual(o["sounds"] as? Bool, true)
-        XCTAssertEqual(o["notificationsAsked"] as? Bool, true)
+        var read = standard
+        read.notificationsAsked = true
+        XCTAssertEqual(read.json, #"{"sounds":true,"soundStyle":"chime","reminders":true,"reminderLine":"6:00 PM on Mon, Tue and Thu","notifications":"on","soundStyles":"# + SoundStyle.listJSON + #","notificationsAsked":true}"#,
+                       "once iOS has been read: last")
         // no lock since Nov 28: no lockAfter, which the website reads as "this app has no lock" (no Lock and privacy row)
         XCTAssertNil(o["lockAfter"])
         XCTAssertFalse(standard.json.contains("lockAfter"))
@@ -39,9 +43,11 @@ final class PrefsTests: XCTestCase {
     }
 
     /// Dec 16 (fasting, H1): `notificationsAsked` is false only while iOS has never asked on this phone, so the page can
-    /// offer a "Turn on" that asks; `notifications` keeps its meaning (off only when iOS has them off).
+    /// offer a "Turn on" that asks; `notifications` keeps its meaning (off only when iOS has them off; a state a later iOS
+    /// adds reads on, as it always has). Until iOS has been read this launch, the field is left out.
     func testTheNeverAskedState() throws {
-        for (p, on, asked) in [(NotificationPermission.notAsked, true, false), (.denied, false, true), (.allowed, true, true)] {
+        for (p, on, asked) in [(NotificationPermission.notAsked, true, false), (.denied, false, true), (.allowed, true, true),
+                               (.other, true, true)] {
             XCTAssertEqual(p.pageSaysOn, on, p.rawValue)
             XCTAssertEqual(p.asked, asked, p.rawValue)
             var prefs = standard
@@ -50,10 +56,16 @@ final class PrefsTests: XCTestCase {
             let o = try XCTUnwrap(try JSONSerialization.jsonObject(with: json(prefs.json)) as? [String: Any])
             XCTAssertEqual(o["notifications"] as? String, on ? "on" : "off", p.rawValue)
             XCTAssertEqual(o["notificationsAsked"] as? Bool, asked, p.rawValue)
-            XCTAssertTrue(prefs.eventScript.contains(#""notificationsAsked":\#(asked)"#), "in every kinetic:prefs event too")
-            XCTAssertTrue(PageStart.script(build: 121, prefs: prefs).contains(#""notificationsAsked":\#(asked)"#), "and before the page loads")
+            XCTAssertTrue(prefs.eventScript.contains(#""notificationsAsked":\#(asked)"#), "in every kinetic:prefs event after the read")
+            XCTAssertTrue(PageStart.script(build: 121, prefs: prefs).contains(#""notificationsAsked":\#(asked)"#), "and the next load's start")
         }
-        // a change in it alone is a change (the page is told, and the next load's start script carries it)
+        XCTAssertEqual(FastingPlan.pending(FastingInfo(alerts: [FastingAlert(id: "a", at: Date().addingTimeInterval(600), title: "x", body: "")]),
+                                           now: Date(), permission: .other), [], "only allowed schedules")
+        // not read yet: left out of the start script and of any event, so a "Turn on" never flashes after an update
+        XCTAssertNil(standard.notificationsAsked)
+        XCTAssertFalse(PageStart.script(build: 121, prefs: standard).contains("notificationsAsked"))
+        XCTAssertFalse(standard.eventScript.contains("notificationsAsked"))
+        // the read itself is a change (the page is told, and the next load's start script carries it)
         var never = standard
         never.notificationsAsked = false
         XCTAssertNotEqual(never, standard)

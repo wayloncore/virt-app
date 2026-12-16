@@ -12,8 +12,8 @@ import VirtCore
 /// and Training's You tab are two views of the same stored values, so both change them here: it stores the value,
 /// does what the value does (alerts rescheduled, reminders set), and tells the page.
 ///
-/// The stored keys are the ones from before (`sounds.enabled`, `sounds.style`, `reminders.enabled`), and since Dec 16
-/// `notifications.asked` (whether iOS had asked when Virt last looked, so the first load already says it). Virt has no lock since Nov 28, so the page hears no lock setting. Build 100's stored lock setting
+/// The stored keys are the ones from before (`sounds.enabled`, `sounds.style`, `reminders.enabled`): nothing new is
+/// saved. Virt has no lock since Nov 28, so the page hears no lock setting. Build 100's stored lock setting
 /// (`lock.after`) stays on the phone, never read and never cleared, so a rollback to build 100 still finds it.
 @MainActor final class PrefsHub {
     static let shared = PrefsHub()
@@ -21,11 +21,9 @@ import VirtCore
     weak var page: PrefsPage?
     /// False only when iOS has Virt's notifications off (denied). Read when Virt starts and each time it comes forward.
     private(set) var notificationsAllowed = true
-    /// False while iOS has never asked on this phone (Dec 16, fasting's "Turn on"). Read with the one above; the last
-    /// answer is kept, so the page's first load already has it (once asked, iOS stays asked; a reinstall resets both
-    /// iOS's answer and this copy).
-    private(set) var notificationsAsked = UserDefaults.standard.bool(forKey: PrefsHub.askedKey)
-    static let askedKey = "notifications.asked"
+    /// False while iOS has never asked on this phone (Dec 16, fasting's "Turn on"). nil until iOS has been read once this
+    /// launch: the page is told nothing about it until then (a guess would flash a "Turn on" after an update).
+    private(set) var notificationsAsked: Bool?
     /// The last prefs the page was told, so an unchanged value isn't sent again.
     private var told: AppPrefs?
     /// For the test build's status line: how many `kinetic:prefs` events went to the page.
@@ -65,11 +63,11 @@ import VirtCore
 
     private func readNotifications() async {
         let s = await UNUserNotificationCenter.current().notificationSettings()
-        // the same reading as fasting's (VirtCore's NotificationPermission): off only when denied; asked unless not yet
+        // the same reading as fasting's (VirtCore's NotificationPermission): `notifications` is off only when denied (a
+        // state a later iOS adds reads on, as it always has); asked unless iOS hasn't yet
         let p = FastingHub.readPermission(s.authorizationStatus)
         notificationsAllowed = p.pageSaysOn
         notificationsAsked = p.asked
-        UserDefaults.standard.set(p.asked, forKey: Self.askedKey)
     }
 
     // MARK: - Changes (the sheet and the page)

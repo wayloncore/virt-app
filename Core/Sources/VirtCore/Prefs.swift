@@ -30,23 +30,25 @@ public struct AppPrefs: Equatable, Sendable {
     /// Never asked yet reads as on: Virt asks when it needs them, and Settings can't help until iOS has asked.
     public var notifications: Bool
     /// False while iOS has never asked on this phone (its setting is "not determined"), so the page can offer a "Turn on"
-    /// that asks (fasting's `fastingAlertsAsk`, Dec 16). `notifications` keeps its meaning.
-    public var notificationsAsked: Bool
+    /// that asks (fasting's `fastingAlertsAsk`, Dec 16). nil until iOS has been read once this launch: then it's left out
+    /// of the object, and the page says nothing (no "Turn on" that flashes and goes). `notifications` keeps its meaning.
+    public var notificationsAsked: Bool?
 
     public init(sounds: Bool, soundStyle: SoundStyle, reminders: Bool, reminderLine: String, notifications: Bool,
-                notificationsAsked: Bool = true) {
+                notificationsAsked: Bool? = nil) {
         self.sounds = sounds; self.soundStyle = soundStyle; self.reminders = reminders
         self.reminderLine = reminderLine; self.notifications = notifications; self.notificationsAsked = notificationsAsked
     }
 
     /// The object as JSON (valid JavaScript), keys always in this order; `soundStyles` (added Nov 27), then
-    /// `notificationsAsked` (added Dec 16) last. No `lockAfter` since Nov 28: Virt has no lock (the website reads it as
-    /// optional).
+    /// `notificationsAsked` (added Dec 16, only once iOS has been read) last. No `lockAfter` since Nov 28: Virt has no
+    /// lock (the website reads it as optional).
     public var json: String {
-        "{\"sounds\":\(sounds),\"soundStyle\":\(Self.quote(soundStyle.rawValue)),\"reminders\":\(reminders),"
+        let asked = notificationsAsked.map { ",\"notificationsAsked\":\($0)" } ?? ""
+        return "{\"sounds\":\(sounds),\"soundStyle\":\(Self.quote(soundStyle.rawValue)),\"reminders\":\(reminders),"
             + "\"reminderLine\":\(Self.quote(reminders ? reminderLine : "")),"
-            + "\"notifications\":\(Self.quote(notifications ? "on" : "off")),\"soundStyles\":\(SoundStyle.listJSON),"
-            + "\"notificationsAsked\":\(notificationsAsked)}"
+            + "\"notifications\":\(Self.quote(notifications ? "on" : "off")),\"soundStyles\":\(SoundStyle.listJSON)"
+            + asked + "}"
     }
 
     /// The `kinetic:prefs` event, and `kineticApp.prefs` brought up to date in place.

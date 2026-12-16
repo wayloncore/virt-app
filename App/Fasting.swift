@@ -197,7 +197,8 @@ import WidgetKit
         case .notDetermined: return .notAsked
         case .denied: return .denied
         case .authorized, .provisional, .ephemeral: return .allowed
-        @unknown default: return .denied
+        // a state a later iOS adds: never scheduled, and the page hears "on" for it, as before
+        @unknown default: return .other
         }
     }
 }
