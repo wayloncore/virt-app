@@ -10,10 +10,10 @@ final class VirtUITests: XCTestCase {
     /// Opens Virt and, unless `waitForIntro` is false, waits for the intro (the V fades in, then out to black) to
     /// play into the app by itself: there's nothing to answer on the way, since Virt has no lock (Nov 28).
     /// `args` adds the test build's door: `-uitest-door-none` (the first screen) or `-uitest-door-friend`; Tyler's
-    /// otherwise.
-    func launch(env: [String: String] = [:], waitForIntro: Bool = true, args: [String] = []) -> XCUIApplication {
+    /// otherwise. `reset: false` opens Virt again as the last test left it (no `-uitest-reset`).
+    func launch(env: [String: String] = [:], waitForIntro: Bool = true, args: [String] = [], reset: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-uitest", "-uitest-reset"] + args
+        app.launchArguments = ["-uitest"] + (reset ? ["-uitest-reset"] : []) + args
         app.launchEnvironment = env
         app.launch()
         if waitForIntro {
@@ -572,6 +572,24 @@ final class VirtUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", word)).firstMatch.exists,
                            "day old: no \(word)")
         }
+        // fasting (Dec 15): hours left, the last minutes, a 3-day fast on day 2, next later today and tomorrow, nothing
+        app.buttons["Fasting"].tap()
+        sleep(1)
+        app.swipeDown()
+        app.swipeDown()
+        sleep(1)
+        shot("widgets-fasting")
+        app.swipeUp()
+        sleep(1)
+        shot("widgets-fasting-2")
+        app.swipeUp()
+        sleep(1)
+        shot("widgets-fasting-3")
+        app.swipeUp()
+        sleep(1)
+        shot("widgets-fasting-4")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'No fast running'")).firstMatch.exists,
+                      "nothing known: a quiet No fast running")
     }
 
     /// Log set (wayloncore/tyleralocke#573): the page names the next set, the Live Activity shows it between sets,
@@ -968,6 +986,106 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(waitStatus(app, contains: "walk none"), status(app))
         XCTAssertTrue(waitStatus(app, contains: "activity off"), status(app))
     }
+
+    // MARK: - Fasting (Dec 15, 2026; docs/fasting-2026-12.md)
+
+    /// The page's fasting message: posting it never asks iOS, and nothing is scheduled until iOS allows it. The page's
+    /// ask (`fastingAlertsAsk`) has iOS ask if it never has, the page hears kinetic:prefs, and the page's list is what's
+    /// pending (a past one and a bad id dropped). A bad message changes nothing, the next fast alone shows "next", and
+    /// an empty list clears them.
+    func testFastingAlertsFollowThePagesList() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.fastingPage])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
+        XCTAssertTrue(web.staticTexts["fasting: yes"].exists, "kineticApp.fasting")
+        web.buttons["Post fasting"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "widget fasting"), status(app))
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertFalse(springboard.alerts.firstMatch.waitForExistence(timeout: 3), "a fasting message never asks iOS")
+        if !status(app).contains("notify allowed") {
+            XCTAssertTrue(status(app).contains("fasting 0 alerts"), "nothing scheduled before iOS allows it: \(status(app))")
+        }
+        // the page's ask: iOS asks if it never has (this simulator may have said yes in an earlier test)
+        web.buttons["Turn on alerts"].tap()
+        allowAlerts()
+        XCTAssertTrue(web.staticTexts["notifications: on"].waitForExistence(timeout: 10), "the page heard kinetic:prefs: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "fasting 2 alerts · widget fasting · notify allowed"), status(app))
+        sleep(1)
+        shot("fasting-alerts")
+        web.buttons["Post bad"].tap()
+        sleep(2)
+        XCTAssertTrue(status(app).contains("fasting 2 alerts · widget fasting"), "a bad message is ignored whole: \(status(app))")
+        web.buttons["Post next only"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "fasting 1 alerts · widget next"), status(app))
+        web.buttons["Post nothing"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "fasting 0 alerts · widget none"), "an empty list clears them: \(status(app))")
+    }
+
+    /// A sign-out takes fasting's notifications and the widget's copy with it: Virt opened again, not reset, finds none.
+    func testSigningOutClearsFasting() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.fastingPage])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
+        web.buttons["Turn on alerts"].tap()
+        allowAlerts()
+        XCTAssertTrue(web.staticTexts["notifications: on"].waitForExistence(timeout: 10), status(app))
+        web.buttons["Post fasting"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "fasting 2 alerts · widget fasting"), status(app))
+        web.buttons["Sign out"].tap()
+        XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 10), "signed out: the first screen")
+        sleep(2)  // the clear is a moment's work for iOS
+        app.terminate()
+        let again = launch(env: ["VIRT_TEST_HTML": Self.fastingPage], reset: false)
+        XCTAssertTrue(again.webViews["studio"].staticTexts["handler: yes"].waitForExistence(timeout: 20), status(again))
+        // once Virt has read what iOS has (its setting comes with the count), nothing of the last fast is left
+        XCTAssertTrue(waitStatus(again, contains: "notify allowed"), status(again))
+        XCTAssertTrue(status(again).contains("fasting 0 alerts · widget none"), status(again))
+    }
+
+    /// Stands in for Training's fasting (docs/fasting-2026-12.md): posts `fasting` and `fastingAlertsAsk`, and shows
+    /// kinetic:prefs. The words are made up for the test; the page writes its own.
+    static let fastingPage = """
+    <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#09090a"></head>
+    <body style="font: 17px -apple-system; margin: 0; padding: 20px 18px; background: #09090a; color: #f4eee2">
+    <h2 style="margin: 0 0 10px">Fasting</h2>
+    <p id="has">handler: no</p>
+    <p id="cap">fasting: no</p>
+    <p><button onclick="postFast()" style="font-size: 17px">Post fasting</button>
+    <button onclick="postNext()" style="font-size: 17px">Post next only</button></p>
+    <p><button onclick="post({ type: 'fastingAlertsAsk' })" style="font-size: 17px">Turn on alerts</button>
+    <button onclick="postBad()" style="font-size: 17px">Post bad</button></p>
+    <p><button onclick="postNone()" style="font-size: 17px">Post nothing</button>
+    <button onclick="post({ type: 'signOut' })" style="font-size: 17px">Sign out</button></p>
+    <p id="notify">notifications: none</p>
+    <script>
+    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
+    document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
+    document.getElementById('cap').textContent = (window.kineticApp || {}).fasting === true ? 'fasting: yes' : 'fasting: no';
+    const post = (m) => h && h.postMessage(m);
+    const H = 3600e3;
+    // 2 hours into a 16-hour fast, the next one 6 hours after it ends: two alerts, plus one in the past and one with a bad id
+    function postFast() {
+      const n = Date.now(), end = n + 14 * H, next = n + 20 * H;
+      post({ type: 'fasting', now: { start: n - 2 * H, end }, next: { start: next, end: next + 16 * H }, alerts: [
+        { id: 'end:' + end, at: end, title: 'Test end', body: 'Test body' },
+        { id: 'start:' + next, at: next, title: 'Test start', body: 'Test body' },
+        { id: 'past:1', at: n - 1000, title: 'Past', body: 'Test body' },
+        { id: 'bad id', at: end, title: 'Bad', body: 'Test body' } ] });
+    }
+    function postNext() {
+      const next = Date.now() + 3 * H;
+      post({ type: 'fasting', now: null, next: { start: next, end: next + 16 * H }, alerts: [
+        { id: 'start:' + next, at: next, title: 'Test start', body: 'Test body' } ] });
+    }
+    // ends before it starts: ignored whole
+    function postBad() { const n = Date.now(); post({ type: 'fasting', now: { start: n, end: n - 1 }, next: null, alerts: [] }); }
+    function postNone() { post({ type: 'fasting', now: null, next: null, alerts: [] }); }
+    addEventListener('kinetic:prefs', (e) => {
+      document.getElementById('notify').textContent = 'notifications: ' + ((e.detail || {}).notifications || 'none');
+    });
+    </script></body></html>
+    """
 
     /// Stands in for Training's walk screen (docs/walk-bridge.md): posts walk.* and shows each kinetic:walk.
     static let walkPage = """
