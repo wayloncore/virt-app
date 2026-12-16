@@ -17,11 +17,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             DoorStore.forget()
-            FriendKeeper.clear()
+            FriendKeeper.clearAll()
+            UserDefaults.standard.removeObject(forKey: AccountsServer.key)
+            for k in [HostMove.doneKey, HostMove.triesKey] { UserDefaults.standard.removeObject(forKey: k) }
             CookieKeeper.forget()
         }
         // the test build's doors: `-uitest-door-none` (the first screen), `-uitest-door-friend` (a friend signed in with
-        // VIRT_FRIEND_TOKEN, a made-up session), or Tyler's (every other test, as before doors)
+        // VIRT_FRIEND_TOKEN, a made-up old-path session in the old item, or VIRT_ACCOUNT_TOKEN, a made-up Virt session
+        // in the new item), or Tyler's (every other test, as before doors)
         if ProcessInfo.processInfo.arguments.contains("-uitest") {
             let args = ProcessInfo.processInfo.arguments
             if args.contains("-uitest-door-none") {
@@ -32,7 +35,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 DoorStore.ownerOpened = args.contains("-uitest-owner-opened")
             } else if args.contains("-uitest-door-friend") {
                 DoorStore.choose(.friend)
-                if let t = ProcessInfo.processInfo.environment["VIRT_FRIEND_TOKEN"] { FriendKeeper.save(FriendSession(token: t, name: "Sam")) }
+                let env = ProcessInfo.processInfo.environment
+                if let t = env["VIRT_FRIEND_TOKEN"] { FriendKeeper.old.save(FriendSession(token: t, name: "Sam")) }
+                if let t = env["VIRT_ACCOUNT_TOKEN"] { FriendKeeper.keepSwapped(FriendSession(token: t, name: "Sam")) }
             } else {
                 DoorStore.choose(.tyler)
                 // every other test is Tyler's studio door as before; `-uitest-apple-not-asked` is his phone from

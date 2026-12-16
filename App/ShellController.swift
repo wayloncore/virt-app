@@ -4,8 +4,8 @@ import UIKit
 import VirtCore
 import WebKit
 
-/// The web view around Training: studio Training through Tyler's door, or train.time2play.live through a friend's
-/// (Account.swift), with the `kinetic` bridge, the sign-in kept inside the app, pull to refresh, a plain offline screen
+/// The web view around Training: studio Training through Tyler's door, or app.virtstrength.com (or the bundle's copy
+/// of it) through a friend's (Account.swift), with the `kinetic` bridge, the sign-in kept inside the app, pull to refresh, a plain offline screen
 /// with Retry, and the status bar matched to the page. With no door yet, the first screen (DoorsView) asks.
 final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, PageCommands, PrefsPage {
     private var web: WKWebView!
@@ -21,7 +21,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private let testHTML: String?
     /// The door in use; nil while the first screen asks.
     private(set) var door: Door?
-    /// A friend's session (the friend's door only).
+    /// The session the page was handed this launch (the friend's door only): a Virt session, or an old-path or owner
+    /// one (VirtCore's `AccountPlan.pick`). An `exchange` later this launch keeps its Virt session for the next launch;
+    /// the page keeps this one.
     private var friendSession: FriendSession?
     private var doorsHost: UIHostingController<DoorsView>?
     /// The web view is bound to the app's domains (always, but for the test build's made-up offline page).
@@ -109,7 +111,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // run in the app, so it keeps working with no signal. Other sites already open in Safari (Navigation).
         // The bundle's own scheme, virt-app: (Info.plist lists it in WKAppBoundDomains as "virt-app:", which is how
         // WebKit takes a scheme as app-bound), so virt-app://train/ loads in this same bound web view, with the
-        // bridge and the scripts below, and its fetch() calls go to https://train.time2play.live with CORS.
+        // bridge and the scripts below, and its fetch() calls go to https://app.virtstrength.com with CORS.
         config.setURLSchemeHandler(BundleSchemeHandler(), forURLScheme: Navigation.bundleScheme)
         config.limitsNavigationsToAppBoundDomains = bound
 
@@ -171,8 +173,6 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// At launch: the saved door, or the first screen. A phone still on the studio's Cloudflare sign-in (Tyler's, from
     /// before Apple sign-in) gets the first screen once, so his Apple ID opens his Training (Door.atLaunch, #732).
     private func pickDoor() {
-        // bundled, and no one signed in on this phone: there's nothing in the old page's storage to move (BundleMove)
-        if BundleStore.shared.bundled, !OldPageMove.done, FriendKeeper.load() == nil { OldPageMove.done = true }
         if let saved = DoorStore.saved { return launchDoor(saved: saved, usedBefore: true) }
         DoorStore.usedBefore(cookies: web.configuration.websiteDataStore.httpCookieStore) { [weak self] used in
             self?.launchDoor(saved: nil, usedBefore: used)
@@ -196,12 +196,17 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         guest = false
         friendSession = nil
         if d == .friend {
-            guard let s = FriendKeeper.load(), s.usable(now: Date()) else {
-                FriendKeeper.clear()
+            // the session the page gets: Virt's own, or the old one (Tyler's owner session, a server without Virt's
+            // accounts, or not swapped yet); none usable in either item: sign in again
+            let (old, virt) = Self.usableSessions()
+            switch AccountPlan.pick(virt: virt != nil, old: old != nil, oldIsOwner: old?.isOwner == true, server: AccountsMemory.last) {
+            case .virt: friendSession = virt
+            case .old: friendSession = old
+            case .neither:
+                FriendKeeper.clearAll()
                 DoorStore.leave()
-                return openDoor(nil, note: "Your sign-in ran out. Sign in again.")
+                return openDoor(nil, note: AccountPlan.Leave.ranOut.note)
             }
-            friendSession = s
         }
         door = d
         if d == .tyler { DoorStore.studioUsed = true }
@@ -213,16 +218,29 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         updateStatusLine()
     }
 
-    /// Opens Training. In bundled mode, on a phone that was signed in before bundles, the old page is first loaded
-    /// once where nobody sees it, to send a workout it may have saved on the phone (BundleMove); with no signal
-    /// that waits for a later launch, and Training opens from the bundle now.
+    /// Both Keychain items' sessions that can still be used (a Virt item holding anything else counts as empty).
+    private static func usableSessions() -> (old: FriendSession?, virt: FriendSession?) {
+        let now = Date()
+        let held = FriendKeeper.load()
+        return (held.old.flatMap { $0.usable(now: now) ? $0 : nil }, held.virt.flatMap { $0.usable(now: now) ? $0 : nil })
+    }
+
+    /// A workout or a walk is going (or, at launch, was when Virt last ran): nothing about the account is swapped,
+    /// switched or asked again then.
+    private func trainingBusy(atLaunch: Bool) -> Bool {
+        let now = Date()
+        return (atLaunch ? Engine.shared.liveAtLaunch(now: now) : Engine.shared.liveWorkout(now: now)) || Engine.shared.walk?.active == true
+    }
+
+    /// Opens Training. On a phone signed in on the friends' door, the old address (train.time2play.live) is first
+    /// loaded once where nobody sees it, to send a workout a page there may have saved on the phone (VirtCore's
+    /// `HostMove`, build 120: neither the bundle's page nor app.virtstrength.com can see that storage). With no
+    /// signal, or a workout or walk going, that waits for a later launch, and Training opens now.
     private func startTraining() {
-        guard bundled, !guest, !testing, let s = friendSession else { return loadStart() }
-        switch BundleMove.step(done: OldPageMove.done, hasSession: true, online: BundleStore.shared.online) {
+        guard !guest, !testing, let s = friendSession else { return loadStart() }
+        switch HostMove.step(done: OldPageMove.done, hasSession: true, guest: guest, online: BundleStore.shared.online,
+                             busy: trainingBusy(atLaunch: true)) {
         case .go, .later:
-            loadStart()
-        case .doneAndGo:
-            OldPageMove.done = true
             loadStart()
         case .run:
             let move = OldPageMove()
@@ -254,7 +272,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     /// The scripts each page gets before its own run: Virt's start hint, and on a friend's door the session handed
-    /// to train.time2play.live and the watch for its "Sign out here".
+    /// to app.virtstrength.com (and the bundle's page) and the watch for its "Sign out here".
     /// The settings the start script carries now, and whether a change is waiting for a load to finish.
     private var installedPrefs: AppPrefs?
     private var prefsStale = false
@@ -279,22 +297,63 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         }
     }
 
-    /// A friend's session that the server says is gone: back to the first screen. No signal changes nothing.
+    /// After Training has opened on a friend's door (never in the test build, whose session is made up): asks the
+    /// server whether it has Virt's own accounts, then does what VirtCore's `AccountPlan` says with the answer: checks
+    /// the session where it lives (only a 401 signs out), swaps an old session for a Virt one once (`exchange`, never
+    /// with a workout or walk going), or, on a server without Virt's accounts, goes back to the old session. No answer
+    /// changes nothing, and nobody is signed out for an outage or a server that was rolled back.
     private func checkFriend() {
-        if testing { return }  // the test build's session is made up
+        if testing { return }
         guard let s = friendSession else { return }
+        let busyAtLaunch = trainingBusy(atLaunch: true)
         Task { @MainActor in
-            if await FriendAPI.check(s) == false, self.door == .friend, self.friendSession == s {
-                self.leaveDoor(note: "Your sign-in ran out. Sign in again.", signOutOnServer: false)
+            let server = await FriendAPI.server()
+            AccountsMemory.remember(server)
+            guard self.door == .friend, self.friendSession == s else { return }
+            let (old, virt) = Self.usableSessions()
+            let step = AccountPlan.afterProbe(using: s.isVirt ? .virt : .old, oldIsOwner: s.isOwner, hasVirt: virt != nil,
+                                              hasOld: old != nil, server: server, busy: busyAtLaunch)
+            switch step {
+            case .nothing:
+                return
+            case .check:
+                if await FriendAPI.check(s) == false, self.door == .friend, self.friendSession == s {
+                    self.leaveDoor(why: .ranOut)
+                }
+            case .useOld:
+                // a server without Virt's accounts: the old session works there and Virt's doesn't, so Training opens
+                // again with it now (nothing is going: AccountPlan checked, and again here), and the next launch
+                // starts with it (AccountsMemory)
+                guard let old, !self.trainingBusy(atLaunch: false), self.door == .friend, self.friendSession == s else { return }
+                self.friendSession = old
+                self.installScripts()
+                self.web.stopLoading()
+                self.loadStart()
+                self.updateStatusLine()
+            case .exchange:
+                let (status, data) = await FriendAPI.exchange(s)
+                switch AccountPlan.afterExchange(status: status, body: data, busy: self.trainingBusy(atLaunch: false)) {
+                case .keep(let v):
+                    // kept for the next launch; the old item stays as it is, and the page keeps the session it has
+                    FriendKeeper.keepSwapped(v)
+                case .signInAgain:
+                    guard self.door == .friend, self.friendSession == s else { return }
+                    self.leaveDoor(why: .signInAgain)
+                case .later:
+                    break
+                }
             }
         }
     }
 
-    /// Signs out of the door in use and shows the first screen (Virt's settings, the friend's page signing out, a
-    /// session that ran out, a deleted account). The next person sees nothing of the last one's: the widgets,
-    /// reminders and Siri's "today" start fresh, a friend's session and their page's data on this phone are gone, and
+    /// Leaves the door in use and shows the first screen: a sign-out (Virt's settings, the friend's page signing out),
+    /// a session that ran out, a deleted account, or the server asking for Sign in with Apple again (VirtCore's
+    /// `AccountPlan.Leave` says what each does). The next person sees nothing of the last one's: the widgets,
+    /// reminders and Siri's "today" start fresh, every session on this phone and the page's data here are gone, and
     /// Tyler's studio sign-in is gone (Training's own copy on the phone stays, so nothing he hasn't sent is lost).
-    func leaveDoor(note: String? = nil, signOutOnServer: Bool = true) {
+    /// Only when the same person is asked to sign in again do the page's data and their day stay (a workout it
+    /// hasn't sent yet goes with the next sign-in).
+    func leaveDoor(why: AccountPlan.Leave = .signOut) {
         let was = door
         let session = friendSession
         // his Apple ID opened his Training on this phone (builds before this one didn't note it): remember, so the
@@ -306,21 +365,31 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         friendSession = nil
         DoorStore.leave()
         installScripts()
-        Engine.shared.startFresh()
+        if !why.keepsPageData { Engine.shared.startFresh() }
         if presentedViewController != nil { dismiss(animated: true) }
         web.stopLoading()
         let data = web.configuration.websiteDataStore
         switch was {
         case .friend?:
-            FriendKeeper.clear()
-            if signOutOnServer, let s = session { Task { await FriendAPI.signOut(s) } }
+            // both Keychain items go (the old session too: the server keeps it valid, so the phone drops it), and on a
+            // sign-out or after a delete each session is ended on the server as well, best-effort
+            let held = FriendKeeper.load()
+            FriendKeeper.forget(why.forgets)
+            if why.signsOutOnServer {
+                var tokens = Set<String>()
+                let each = [held.virt, held.old, session].compactMap { $0 }.filter { tokens.insert($0.token).inserted }
+                Task { for s in each { await FriendAPI.signOut(s) } }
+            }
+            if why.keepsPageData { break }
             let all = WKWebsiteDataStore.allWebsiteDataTypes()
-            // bundled: the page's data is kept under the bundle's own origin, whatever WebKit calls that record, so
-            // everything goes but the studio's (which a friend's door never opens anyway)
+            // the page's data on either address (app.virtstrength.com, and train.time2play.live where builds up to 119
+            // kept it); bundled: the page's data is kept under the bundle's own origin, whatever WebKit calls that
+            // record, so everything goes but the studio's (which a friend's door never opens anyway)
             let studio = ["tyleralocke.com", "cloudflareaccess.com"]
+            let training = ["virtstrength.com", "time2play.live"]
             data.fetchDataRecords(ofTypes: all) { records in
                 data.removeData(ofTypes: all, for: records.filter { r in
-                    r.displayName.hasSuffix("time2play.live") || (wasBundled && !studio.contains { r.displayName.hasSuffix($0) })
+                    training.contains { r.displayName.hasSuffix($0) } || (wasBundled && !studio.contains { r.displayName.hasSuffix($0) })
                 }) {}
             }
             // and the page clears its own, in case the record goes by a name we didn't expect
@@ -331,7 +400,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             break
         }
         web.load(URLRequest(url: URL(string: "about:blank")!))
-        showDoors(note: note)
+        showDoors(note: why.note)
     }
 
     /// Run on the bundled page as someone signs out: everything the page kept on this phone goes.
@@ -347,23 +416,29 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         leaveDoor()
     }
 
-    /// Delete account (Virt's settings, a friend only): a fresh Sign in with Apple so the server can revoke it, then
-    /// the server deletes the account and all of its Training. nil when it's done; otherwise why not.
-    func deleteFriendAccount() async -> String? {
-        guard door == .friend, let s = friendSession, !s.isOwner else { return "Only a friend's account can be deleted here." }
+    /// Delete account (Virt's settings or the page's own, a friend only): a fresh Sign in with Apple so the server can
+    /// revoke it, then the server deletes the account and all of its Training, on the account's own path (VirtCore's
+    /// `AccountPlan.pick`: Virt's own for a Virt session, the old one otherwise). Only the server's `deleted: true` is
+    /// a delete (VirtCore's `DeleteAnswer`); then every session on this phone goes. Anything else says what happened,
+    /// and the account is still there to try again.
+    func deleteFriendAccount() async -> DeleteAnswer {
+        guard door == .friend, !guest, let page = friendSession, !page.isOwner else { return .notHere }
+        let (old, virt) = Self.usableSessions()
+        let use = AccountPlan.pick(virt: virt != nil, old: old != nil, oldIsOwner: old?.isOwner == true, server: AccountsMemory.last)
+        let s = (use == .virt ? virt : use == .old ? old : nil) ?? page
+        guard !s.isOwner else { return .notHere }
         var code: String?
         do {
             let c = try await AppleAuth().request()
             code = c.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
         } catch {
-            if (error as? ASAuthorizationError)?.code == .canceled { return "Not deleted." }
+            if (error as? ASAuthorizationError)?.code == .canceled { return .cancelled }
             // no fresh code: the server still deletes everything, it just can't revoke Sign in with Apple
         }
-        guard await FriendAPI.delete(s, authorizationCode: code) else {
-            return "Couldn't delete the account. Check the connection and try again."
-        }
-        leaveDoor(note: "Your Virt account and everything in it are deleted.", signOutOnServer: false)
-        return nil
+        let answer = await FriendAPI.delete(s, authorizationCode: code)
+        guard answer == .deleted else { return answer }
+        if door == .friend { leaveDoor(why: .deleted) } else { FriendKeeper.forget(AccountPlan.Leave.deleted.forgets) }
+        return .deleted
     }
 
     private func showDoors(note: String?) {
@@ -608,11 +683,18 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             guard !deletingFromPage else { return }  // a second tap while Apple's sheet is up counts once
             deletingFromPage = true
             Task { @MainActor in
-                let why = await self.deleteFriendAccount()
+                let answer = await self.deleteFriendAccount()
                 self.deletingFromPage = false
-                guard let why else { return }
-                let n = UIAlertController(title: nil, message: why, preferredStyle: .alert)
-                n.addAction(UIAlertAction(title: "OK", style: .cancel))
+                guard answer != .deleted else { return }
+                // never "deleted" for anything but the server's own word; a try that can be made again is offered
+                let n = UIAlertController(title: nil, message: answer.message, preferredStyle: .alert)
+                if answer.canRetry {
+                    n.addAction(UIAlertAction(title: "Not now", style: .cancel))
+                    // asked again the page's way (a workout started meanwhile waits)
+                    n.addAction(UIAlertAction(title: "Try again", style: .default) { [weak self] _ in self?.pageAsked(.deleteAccount) })
+                } else {
+                    n.addAction(UIAlertAction(title: "OK", style: .cancel))
+                }
                 self.presentOrSkip(n) {}
             }
         }
@@ -630,7 +712,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                                       owner: friendSession?.isOwner == true,
                                       midWorkout: Engine.shared.board.midWorkout(now: Date()),
                                       leave: { [weak self] in self?.leaveDoor() },
-                                      delete: { [weak self] in await self?.deleteFriendAccount() },
+                                      delete: { [weak self] in await self?.deleteFriendAccount() ?? .notHere },
                                       bundled: bundled,
                                       reload: { [weak self] in self?.loadFromWebsite() })
         let host = UIHostingController(rootView: SettingsView(account: account) { [weak self] in self?.dismiss(animated: true) })
@@ -1032,8 +1114,12 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // the first screen shows on its own (its buttons sit where the status line does)
         l.superview?.isHidden = doorsHost != nil
         let host = web?.url?.host ?? "none"
+        // which session the page was handed (VirtCore's AccountPlan): Virt's own, the old one, or Tyler's owner session
+        var account = "none"
+        if let s = friendSession { account = s.isOwner ? "owner" : s.isVirt ? "virt" : "old" }
         l.text = Engine.shared.status + " · host \(host)" + (errorHost != nil ? " · offline screen" : "") + " · error \(lastError)"
             + " · door \(door?.rawValue ?? (doorsHost != nil ? "asking" : "none"))\(guest ? " guest" : "")"
+            + " · account \(account)"
             + " · page \(String((web?.url?.absoluteString ?? "none").prefix(48)))"
             + " · bundle \(BundleStore.shared.active?.version ?? "none")\(BundleStore.shared.note)"
             + " · prefs sent \(PrefsHub.shared.sent)"
@@ -1091,7 +1177,7 @@ final class BridgeHandler: NSObject, WKScriptMessageHandler {
 }
 
 /// Virt's own messages from a friend's page (not the website's `kinetic` bridge): only "signedOut", only from
-/// train.time2play.live's main frame (in bundled mode, the bundle's own page too). A separate object, so WebKit's strong hold on it doesn't keep the controller alive.
+/// app.virtstrength.com's main frame (in bundled mode, the bundle's own page too). A separate object, so WebKit's strong hold on it doesn't keep the controller alive.
 final class AccountHandler: NSObject, WKScriptMessageHandler {
     weak var shell: ShellController?
 

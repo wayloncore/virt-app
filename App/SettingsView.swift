@@ -15,8 +15,9 @@ struct SettingsAccount {
     /// Switching waits until the workout's done.
     var midWorkout: Bool
     var leave: () -> Void
-    /// Deletes a friend's account: nil when it's done, otherwise why not.
-    var delete: () async -> String?
+    /// Deletes a friend's account (VirtCore's `DeleteAnswer`): `.deleted` only on the server's own word, and then
+    /// Virt has already left the door (the sheet goes with it); anything else says why, and may be tried again.
+    var delete: () async -> DeleteAnswer
     /// Training's screens are running from inside the app (the bundle).
     var bundled = false
     /// Loads Training from the website instead, for the rest of this launch (audit M5's escape hatch).
@@ -31,6 +32,8 @@ struct SettingsView: View {
     @State private var confirmDelete = false
     @State private var deleting = false
     @State private var deleteNote: String?
+    /// The last delete didn't go through and can be tried again: the alert offers it.
+    @State private var retryDelete = false
 
     @State private var soundsOn = SoundBoard.shared.enabled
     @State private var style = SoundBoard.shared.style
@@ -166,17 +169,17 @@ struct SettingsView: View {
             Text(AccountCopy.signOutMessage(account.door))
         }
         .alert(AccountCopy.deleteTitle, isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive) {
-                deleting = true
-                deleteNote = nil
-                Task {
-                    deleteNote = await account.delete()
-                    deleting = false
-                }
-            }
+            Button("Delete", role: .destructive) { runDelete() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(AccountCopy.deleteMessage)
+        }
+        // never "deleted" unless the server said so; a try that didn't go through is offered again
+        .alert(AccountCopy.notDeletedTitle, isPresented: $retryDelete) {
+            Button("Try again") { runDelete() }
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text(deleteNote ?? "")
         }
         .task {
             let s = await UNUserNotificationCenter.current().notificationSettings()
@@ -186,6 +189,19 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
+    /// Apple's sheet, then the server (ShellController.deleteFriendAccount). On `.deleted` the sheet is already going.
+    func runDelete() {
+        deleting = true
+        deleteNote = nil
+        Task {
+            let answer = await account.delete()
+            deleting = false
+            guard answer != .deleted else { return }
+            deleteNote = answer.message
+            retryDelete = answer.canRetry
+        }
+    }
+
     var signInFooter: String {
         if account.midWorkout { return AccountAsk.finishFirstLine }
         if deleting { return "Deleting…" }
@@ -207,7 +223,8 @@ enum AccountCopy {
             : "This phone signs out of the studio and Virt goes back to its first screen. The copy on this phone stays."
     }
     static let deleteTitle = "Delete your account?"
-    static let deleteMessage = "This deletes your Virt account and everything in it, for good. Apple asks you to confirm it's you."
+    static let deleteMessage = "This deletes your Virt account and all of your training, for good. Apple asks you to confirm it's you."
+    static let notDeletedTitle = "Not deleted"
 }
 
 private struct Tip: View {

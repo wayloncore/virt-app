@@ -7,16 +7,20 @@ import WebKit
 
 /// Training for friends (#578, part 2) and one sign-in for everyone (#730, #732): Sign in with Apple, and the server
 /// decides whose Training it is (Tyler's linked Apple ID: his own studio Training, as an owner session; anyone else:
-/// their own Time2Play account).
+/// their own Virt account).
 ///
 /// - The studio's Cloudflare Access sign-in (the `tyler` door) left Virt on Nov 23; only the test build opens that
 ///   door, for its stand-in pages. A phone that used it (CookieKeeper's old copy) is still recognized as Tyler's.
-/// - Signing in with Apple is checked by the website's accounts server (tyleralocke.com/live/players/,
-///   the same accounts the Time2Play app uses), then train.time2play.live with the session handed to the page before
-///   it runs (VirtCore's `FriendSignIn.handoverScript`). The page swaps it for its own cookie.
+/// - Signing in with Apple is checked by Virt's own accounts on app.virtstrength.com (build 120 on; VirtCore's
+///   `VirtAccount`), then Training there (or the bundle's copy of it) with the session handed to the page before it
+///   runs (VirtCore's `FriendSignIn.handoverScript`). Builds up to 119 signed in on the shared accounts path
+///   (tyleralocke.com/live/players/); a session from there is swapped once for a Virt one at launch (`AccountPlan`),
+///   and that path is still used while the server doesn't have Virt's accounts.
 ///
-/// Saved data (new keys only): the door in UserDefaults (`virt.door`), the friend's session in this phone's Keychain
-/// (service `com.tyleralocke.virt.friend`). Nothing about workouts is kept here. No AI, no analytics.
+/// Saved data (new keys only): the door in UserDefaults (`virt.door`), sessions in this phone's Keychain: the old item
+/// (`com.tyleralocke.virt.friend`, an old-path or owner session, as builds up to 119 wrote it) and the new one
+/// (`com.tyleralocke.virt.account`, a Virt session; VirtCore's `SessionItems`), and the server's last answer about
+/// its accounts (`virt.accounts.server`). Nothing about workouts is kept here. No AI, no analytics.
 
 /// The door this phone uses.
 @MainActor enum DoorStore {
@@ -69,18 +73,16 @@ import WebKit
     }
 }
 
-/// The friend's session, in this phone's Keychain only (never synced, never in a backup to another phone).
-enum FriendKeeper {
-    private static let service = "com.tyleralocke.virt.friend"
-    private static let account = "session"
+/// One session in one item of this phone's Keychain (never synced, never in a backup to another phone), "after first
+/// unlock, this phone only", so a lock-screen press can still read it with the phone locked (App/LockedRead.swift).
+struct KeychainSession {
+    let service: String
+    /// The unsigned simulator build can't use the Keychain (no entitlements); its tests keep a copy in UserDefaults
+    /// under this key instead. Debug only: a Release build keeps sessions in the Keychain and nowhere else.
+    let testKey: String
+    private var account: String { SessionItems.account }
 
-    #if DEBUG
-    /// The unsigned simulator build can't use the Keychain (no entitlements); its tests keep a copy here instead.
-    /// Debug only: a Release build keeps the session in the Keychain and nowhere else.
-    private static let testKey = "virt.friend.test-session"
-    #endif
-
-    static func load() -> FriendSession? {
+    func load() -> FriendSession? {
         #if DEBUG
         if let d = UserDefaults.standard.data(forKey: testKey) { return FriendSession.decode(d) }
         #endif
@@ -92,9 +94,10 @@ enum FriendKeeper {
     }
 
     /// Updates the copy in place, and adds it only when there's none: a failed add can never lose the session that
-    /// was there (Dec 2026; it used to delete first).
-    static func save(_ s: FriendSession) {
-        guard let data = s.encoded() else { return }
+    /// was there (Dec 2026; it used to delete first). True when it's kept.
+    @discardableResult
+    func save(_ s: FriendSession) -> Bool {
+        guard let data = s.encoded() else { return false }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
         let changes: [String: Any] = [kSecValueData as String: data,
@@ -108,12 +111,13 @@ enum FriendKeeper {
         }
         #if DEBUG
         if status != errSecSuccess { UserDefaults.standard.set(data, forKey: testKey) } else { UserDefaults.standard.removeObject(forKey: testKey) }
+        return true
         #else
-        _ = status
+        return status == errSecSuccess
         #endif
     }
 
-    static func clear() {
+    func clear() {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account]
         SecItemDelete(q as CFDictionary)
@@ -123,24 +127,77 @@ enum FriendKeeper {
     }
 }
 
-/// The friend's calls to the accounts server. Each carries only what it needs; the session goes in a header, never
-/// in an address.
+/// The sessions on this phone (VirtCore's `SessionItems`): the old item, as builds up to 119 wrote it (an old-path
+/// session or Tyler's owner session), and build 120's new item (a Virt account session only).
+enum FriendKeeper {
+    static let old = KeychainSession(service: SessionItems.oldService, testKey: "virt.friend.test-session")
+    static let virt = KeychainSession(service: SessionItems.virtService, testKey: "virt.account.test-session")
+
+    /// Both, as they are now. A Virt item holding anything but a Virt session counts as empty.
+    static func load() -> (old: FriendSession?, virt: FriendSession?) {
+        (old.load(), virt.load().flatMap { $0.isVirt ? $0 : nil })
+    }
+
+    /// A new sign-in: kept in its own item (a Virt session in the new one; an old-path or owner session in the old
+    /// one), and then the other item is emptied, so the phone holds that one session. The other is emptied only once
+    /// the new one is kept.
+    static func signedIn(_ s: FriendSession) {
+        if s.isVirt {
+            if virt.save(s) { old.clear() }
+        } else {
+            if old.save(s) { virt.clear() }
+        }
+    }
+
+    /// The Virt session an `exchange` gave: the new item only. The old item stays exactly as it was, so the build
+    /// before still reads it.
+    static func keepSwapped(_ s: FriendSession) {
+        guard s.isVirt else { return }
+        virt.save(s)
+    }
+
+    /// The items a leave forgets (VirtCore's `AccountPlan.Leave.forgets`: always both).
+    static func forget(_ services: [String]) {
+        for k in [old, virt] where services.contains(k.service) { k.clear() }
+    }
+
+    /// Everything (the test build's reset).
+    static func clearAll() { forget([SessionItems.oldService, SessionItems.virtService]) }
+}
+
+/// The server's last word on its accounts (VirtCore's `AccountsServer`), kept so the next launch starts with the
+/// session that works there.
+enum AccountsMemory {
+    static var last: AccountsServer? {
+        get { UserDefaults.standard.string(forKey: AccountsServer.key).flatMap(AccountsServer.init(rawValue:)) }
+        set { UserDefaults.standard.set(newValue?.rawValue, forKey: AccountsServer.key) }
+    }
+
+    /// This answer, kept for later; with none, the last one Virt had.
+    @discardableResult
+    static func remember(_ fresh: AccountsServer?) -> AccountsServer? {
+        if let fresh { last = fresh }
+        return fresh ?? last
+    }
+}
+
+/// The calls to the accounts paths: Virt's own (VirtCore's `VirtAccount`, app.virtstrength.com), the old shared path
+/// (`FriendSignIn`, tyleralocke.com) for a session made there, and Tyler's owner path (`OwnerSignIn`). Each carries
+/// only what it needs; the session goes in a header, never in an address.
 enum FriendAPI {
     static var appVersion: String {
         "virt \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")"
     }
 
-    static func call(_ path: String, method: String = "POST", body: Data? = nil, token: String? = nil) async -> FriendSignIn.Outcome {
-        let (status, data) = await send(path, method: method, body: body, token: token)
-        return FriendSignIn.outcome(status: status, body: data)
-    }
-
-    /// The status (0: no answer) and body. `url` overrides the accounts path (the owner's calls, on the train host).
-    static func send(_ path: String, method: String = "POST", body: Data? = nil, token: String? = nil, url: URL? = nil) async -> (Int, Data) {
-        var req = URLRequest(url: url ?? FriendSignIn.url(path))
+    /// The status (0: no answer) and body. Both app headers: Virt's paths read `x-virt-app`, the old path
+    /// `x-t2p-app` (Virt's own accounts take either). Never a cached answer.
+    static func send(_ url: URL, method: String = "POST", body: Data? = nil, token: String? = nil) async -> (Int, Data) {
+        var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 15
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("application/json", forHTTPHeaderField: "accept")
+        req.setValue(appVersion, forHTTPHeaderField: "x-virt-app")
         req.setValue(appVersion, forHTTPHeaderField: "x-t2p-app")
         if let b = body { req.httpBody = b; req.setValue("application/json", forHTTPHeaderField: "content-type") }
         if let t = token, FriendSession.tokenOk(t) { req.setValue("Bearer \(t)", forHTTPHeaderField: "authorization") }
@@ -152,36 +209,58 @@ enum FriendAPI {
         }
     }
 
-    /// `over13` is the person's own answer; false until they've been asked. An account that exists ignores it, and a
-    /// new one without it comes back as `.tooYoung`, which is when the first screen asks.
-    static func signIn(identityToken: String, name: String, over13: Bool) async -> FriendSignIn.Outcome {
-        await call("apple", body: FriendSignIn.appleBody(identityToken: identityToken, name: name, over13: over13, app: appVersion))
+    /// Whether the server has Virt's own accounts (`accounts: true` on `GET /live/train/app`); nil with no answer.
+    static func server() async -> AccountsServer? {
+        let (status, data) = await send(VirtAccount.serverInfo, method: "GET")
+        return AccountsServer.read(status: status, body: data)
     }
 
-    /// Still signed in? false only when the server says the session is gone; nil when it can't tell (no signal).
-    /// The owner's session is checked where it lives, on the train host (#732).
+    /// `over13` is the person's own answer; false until they've been asked. An account that exists ignores it, and a
+    /// new one without it comes back as `.tooYoung`, which is when the first screen asks. `path`: Virt's own
+    /// (`.virt`) or the old one (`.old`, only for a server without Virt's accounts).
+    static func signIn(identityToken: String, name: String, over13: Bool, path: AccountPlan.Use) async -> FriendSignIn.Outcome {
+        if path == .old {
+            let (status, data) = await send(FriendSignIn.url("apple"), body: FriendSignIn.appleBody(identityToken: identityToken, name: name, over13: over13, app: appVersion))
+            return FriendSignIn.outcome(status: status, body: data)
+        }
+        let (status, data) = await send(VirtAccount.url("apple"), body: VirtAccount.appleBody(identityToken: identityToken, name: name, over13: over13, app: appVersion))
+        return VirtAccount.outcome(status: status, body: data)
+    }
+
+    /// Still signed in? false only when the server says the session is gone; nil when it can't tell (no signal, a
+    /// 503). Each session is checked where it lives: Tyler's owner session on the train host (#732), a Virt session on
+    /// Virt's accounts path (asked only once the server has said it has them: VirtCore's `AccountPlan`), an old one on
+    /// the old path.
     static func check(_ s: FriendSession) async -> Bool? {
-        let (status, data) = s.isOwner
-            ? await send("me", method: "GET", token: s.token, url: OwnerSignIn.url("me"))
-            : await send("me", method: "GET", token: s.token)
+        let url = s.isOwner ? OwnerSignIn.url("me") : s.isVirt ? VirtAccount.url("me") : FriendSignIn.url("me")
+        let (status, data) = await send(url, method: "GET", token: s.token)
         return FriendSignIn.stillSignedIn(status: status, body: data)
     }
 
+    /// Ends a session on the server, on its own path. Best-effort: nothing waits on it.
     static func signOut(_ s: FriendSession) async {
-        if s.isOwner { _ = await send("signout", body: Data("{}".utf8), token: s.token, url: OwnerSignIn.url("signout")); return }
-        _ = await call("signout", body: Data("{}".utf8), token: s.token)
+        let url = s.isOwner ? OwnerSignIn.url("signout") : s.isVirt ? VirtAccount.url("signout") : FriendSignIn.url("signout")
+        _ = await send(url, body: Data("{}".utf8), token: s.token)
     }
 
     /// Tyler's own Training first (#732): his linked Apple ID gets an owner session; anyone else, "not linked".
     static func ownerSignIn(identityToken: String) async -> OwnerSignIn.Outcome {
-        let (status, data) = await send("owner/apple", body: OwnerSignIn.appleBody(identityToken: identityToken), url: OwnerSignIn.url("owner/apple"))
+        let (status, data) = await send(OwnerSignIn.url("owner/apple"), body: OwnerSignIn.appleBody(identityToken: identityToken))
         return OwnerSignIn.outcome(status: status, body: data)
     }
 
-    /// Deletes the Time2Play account and all of its Training (the server wipes both).
-    static func delete(_ s: FriendSession, authorizationCode: String?) async -> Bool {
-        let (status, _) = await send("delete", body: FriendSignIn.deleteBody(authorizationCode: authorizationCode), token: s.token)
-        return (200..<300).contains(status)
+    /// An old-path session swapped for a Virt one, for the same account (`POST exchange`, the old session as Bearer).
+    static func exchange(_ s: FriendSession) async -> (Int, Data) {
+        await send(VirtAccount.url("exchange"), body: VirtAccount.exchangeBody, token: s.token)
+    }
+
+    /// Deletes the account and all of its Training: a Virt session on Virt's own path (Virt's account only; an account
+    /// the same Apple ID has in the other app is left as it is), an old one on the old path (as builds up to 119).
+    /// Only the server's `deleted: true` is a delete (VirtCore's `DeleteAnswer`).
+    static func delete(_ s: FriendSession, authorizationCode: String?) async -> DeleteAnswer {
+        let url = s.isVirt ? VirtAccount.url("delete") : FriendSignIn.url("delete")
+        let (status, data) = await send(url, body: FriendSignIn.deleteBody(authorizationCode: authorizationCode), token: s.token)
+        return DeleteAnswer.read(status: status, body: data)
     }
 }
 
@@ -228,10 +307,10 @@ enum FriendAPI {
 // MARK: - The first screen: Sign in with Apple (#730, #732)
 
 /// The first screen on a new phone (and after signing out): one way in, Sign in with Apple. The server decides whose
-/// Training it is: Tyler's linked Apple ID opens his own (an owner session), anyone else their own Time2Play account.
+/// Training it is: Tyler's linked Apple ID opens his own (an owner session), anyone else their own Virt account.
 /// The studio's Cloudflare sign-in is gone from Virt (Tyler, Nov 23); only the test build still opens that door.
 struct DoorsView: View {
-    /// Signed in: `.friend` (an owner or friend session is in FriendKeeper), or `.tyler` (the studio's sign-in).
+    /// Signed in: `.friend` (an owner or Virt session is in FriendKeeper), or `.tyler` (the studio's sign-in).
     var opened: (Door) -> Void
     /// A note to show on the first step (a sign-in that ran out).
     var note: String?
@@ -378,7 +457,7 @@ struct DoorsView: View {
         }
     }
 
-    /// Only on Tyler's phone: an Apple ID that isn't linked to his Training yet. It's never turned into a Time2Play
+    /// Only on Tyler's phone: an Apple ID that isn't linked to his Training yet. It's never turned into a separate
     /// account without asking. He links it once in the studio on the web (the studio's sign-in is no longer in Virt).
     private func notLinked(_ code: String) -> some View {
         StepCard(title: "Link your Apple ID first",
@@ -415,7 +494,9 @@ struct DoorsView: View {
         send(token: t, name: n, askOwner: false)
     }
 
-    /// The owner path first (`askOwner`), then the person's own Time2Play account.
+    /// The owner path first (`askOwner`), then the person's own Virt account: on Virt's own path, or on the old one
+    /// when the server doesn't have Virt's accounts (VirtCore's `AccountPlan.signInPath`; asked fresh here, and with
+    /// no answer, the last answer Virt had).
     private func send(token: String, name: String, askOwner: Bool) {
         busy = true
         problem = nil
@@ -429,7 +510,7 @@ struct DoorsView: View {
                 switch Door.ownerStep(owner: session != nil, notLinked: code != nil, studioUsed: studioUsed,
                                       ownerOpened: DoorStore.ownerOpened) {
                 case .open:
-                    if let session { FriendKeeper.save(session) }
+                    if let session { FriendKeeper.signedIn(session) }
                     DoorStore.ownerOpened = true
                     busy = false
                     pendingToken = nil
@@ -449,11 +530,13 @@ struct DoorsView: View {
                 }
             }
             // the first screen says 13 and up, and signing in confirms it
-            let r = await FriendAPI.signIn(identityToken: token, name: name, over13: true)
+            let fresh = await FriendAPI.server()
+            let path = AccountPlan.signInPath(server: AccountsMemory.remember(fresh))
+            let r = await FriendAPI.signIn(identityToken: token, name: name, over13: true, path: path)
             busy = false
             switch r {
             case .signedIn(let s):
-                FriendKeeper.save(s)
+                FriendKeeper.signedIn(s)
                 pendingToken = nil
                 opened(.friend)
             case .needsName:
