@@ -33,7 +33,9 @@ A page that ran from train.time2play.live may have a saved workout or walk in th
 First Virt asks WebKit whether it keeps anything for that address on this phone; nothing means done, with no load.
 Otherwise, once, on the friends' door with a session, a signal and no workout or walk going, the old page loads hidden
 with the session handed to it alone, for up to 10 seconds, before Training opens. Three tries with something still
-waiting, or three loads that never finished (the address blocked or gone), and it's done. Its keys are new
+waiting, or three loads that never finished because the address is blocked or gone (its name didn't resolve, the
+connection was refused, or it timed out, with the phone online), and it's done. A bad or missing connection never
+counts, so it can't strand an unsent workout there. Its keys are new
 (`virt.host-moved`, `virt.host-move-tries`, `virt.host-move-misses`); build 119's `virt.bundle-moved` is left alone.
 Never for a guest (no session to send with). A sign-out stops a running flush before anything is wiped.
 
@@ -49,6 +51,14 @@ Never for a guest (no session to send with). A sign-out stops a running flush be
   a launch with no signal (or one that can't tell yet), or with a workout or walk going, hands it the same session as
   last time (`virt.account.handed`, "virt" or "old", never a token). Otherwise Virt's own when there is one.
 - Every account call refuses redirects, so a session can never follow one.
+- At launch with no door saved (signed out, on 120 or on an older build, whose sign-out clears only the old item and
+  the door; or a reinstall), both Keychain items go and a Virt session found there is ended on the server
+  (`AccountPlan.clearsLeftoversAtLaunch`). Never with a door saved, and never before the phone's first unlock, when
+  neither can be read.
+- When the page moves to another session it reloads where it is once it has shown something, and starts over while its
+  first load is still going (a reload then would load an empty page with no session; `AccountPlan.pageLoad`). A move to
+  a Virt session checks again for a workout at that moment (`AccountPlan.movesPageNow`); a move back to the old one
+  doesn't wait.
 - New sign-ins: `POST /live/train/account/apple`, no face, headers `x-virt-app` and `x-t2p-app`. The old path is used
   only when the server is known not to have Virt's accounts. A sign-in keeps its session in its own item and empties the
   other.

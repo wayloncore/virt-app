@@ -116,7 +116,8 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
   page's offline copy is tied to it. A Virt 401 on `me` tries the old session before signing out. A Virt item whose
   `from` doesn't match the old item (an older build wrote it since) is dropped (`AccountPlan.dropsVirt`). New sign-ins
   use Virt's path unless the server is known not to have it. Sign out uses each session's own path and drops both items
-  (`Leave.forgets`). Delete account goes by `AccountPlan.deletePlan` with a fresh answer from the server: an old session
+  (`Leave.forgets`); a launch with no door saved (an older build's sign-out leaves the Virt item) drops both too and ends
+  a Virt session found there, never before the first unlock (`AccountPlan.clearsLeftoversAtLaunch`). Delete account goes by `AccountPlan.deletePlan` with a fresh answer from the server: an old session
   is swapped first and deleted on Virt's path, so a delete in Virt deletes only Virt; the old path only on a server with
   no Virt accounts. Only the server's `deleted: true` is a delete (`DeleteAnswer`); a 503 says the account wasn't
   deleted and offers Try again. Account calls never follow a redirect (`NoRedirects`).
@@ -145,7 +146,7 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
   record for that address on the phone (none: done, no load), once, on the friends' door with a session, a signal and
   no workout or walk going, Virt loads https://train.time2play.live/ hidden with the session handed to that page only,
   for up to 10 seconds, before Training opens; three tries with something still waiting, or three loads that never
-  finished, and it's done (`virt.host-moved`, `virt.host-move-tries`, `virt.host-move-misses`; the earlier
+  finished because the address is blocked or gone with the phone online (never for a bad connection), and it's done (`virt.host-moved`, `virt.host-move-tries`, `virt.host-move-misses`; the earlier
   `virt.bundle-moved` is left for the build before). Never for a guest; a sign-out stops it first. A later build drops
   it with the old address (the website's plan, Stage 3).
 - Virt's own `apple` accepts only `com.tyleralocke.virt` as the Apple token's audience; the friend's page is a 404
