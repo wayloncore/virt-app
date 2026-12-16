@@ -224,7 +224,7 @@ next", `TimerDisplay.restOver`), never a clock left at 0:00: from the activity's
 asleep, and from the board (`TimerBoard.restOver`) when the page ends its rest and says nothing more.
 Virt already reads an optional
 `upcoming` list on `timer.start` (the steps after this one, each `{ id, kind, label, endsAt }`) and the sound keeper
-plays each of their zeros; until the page sends it, only the running step's zero sounds while the phone is locked.
+plays each of their zeros (the keeper is off since Dec 12, below; it keeps reading `upcoming` for when it comes back).
 One press is one set (Nov 24, VirtCore's `LogPress`): presses within 0.6 s count once, nothing is sent when Virt's
 board has no next set, and each `log` carries its own `id` (`{ command: 'log', at, id }`, additive) so the page can drop
 a repeat. The board is kept on the phone (`virt.board` in UserDefaults) so a press that wakes Virt after iOS ended it
@@ -303,6 +303,14 @@ the same contract in its docs/kinetic/bridge.md). All additive:
   every button's intent from the source and fails if any of this goes.
 - A Log set press with no page to hand it to (iOS started Virt just for the press, or Training was loading) is held on
   the phone (`PendingLogs`, `virt.pending.logs`) and handed over when the page is up, with its moment and id.
+- **The sound keeper is off (Tyler, Dec 12, commit b8bbb1e):** switching to another app mid-workout quieted, then
+  stopped, his music ("take it out of the lock screen and figure out and build that later"). With the phone locked or
+  Virt away there's no sound and Virt never touches the audio session; the Live Activity still shows the timer, and the
+  app plays its own sounds while open, as before (`Engine.updateKeeper`: `run` needs `-uitest-keeper-away`). Only the
+  test build's `-uitest-keeper-away` still runs the keeper, so `testSoundKeeperFollowsTheTimer` keeps checking it for
+  when it comes back; `testSoundKeeperStaysOffWhenVirtLeavesTheScreen` checks it stays off. The bullets below on the
+  zero sound with the phone locked, the keeper not playing, and the trade-offs describe the keeper as built, for when
+  it's rebuilt; none of it runs in Release now.
 - The zero sound with the phone locked, and no notifications (Tyler, Nov 27: "I don't want all those
   notifications"; `App/BackgroundSound.swift`, VirtCore's `SoundKeeper`). A workout-timer zero never schedules a
   notification, in any case (build 90's sound-only one was silent: iOS plays a notification's sound only with words to
@@ -324,9 +332,9 @@ the same contract in its docs/kinetic/bridge.md). All additive:
   music for it), and a zero the keeper already played never plays again.
 - Timer notifications from earlier builds are only cleaned up (`TimerAlerts`, category and thread `virt.timer`): any
   still pending go at launch, delivered ones every time Virt runs. Reminders are never touched.
-- Trade-offs: `.playback` ignores the silent switch, so the zero sounds with the switch on (Sounds off in Virt still
-  mutes it); the 3-2-1 count-in plays while locked too (Nov 27); a silent loop runs during a workout (small
-  battery cost); a zero during a phone call is silent. For App Review, if it ever asks why Virt uses background
+- Trade-offs (while the keeper ran, before Dec 12): `.playback` ignores the silent switch, so the zero sounds with the
+  switch on (Sounds off in Virt still mutes it); the 3-2-1 count-in plays while locked too (Nov 27); a silent loop runs
+  during a workout (small battery cost); a zero during a phone call is silent. For App Review, if it ever asks why Virt uses background
   audio: "Virt is a workout timer. During a workout only, it plays a short sound at the exact end of each rest or work
   interval while the phone is locked, mixed with the user's own music, so they can train without looking at the
   phone. Audio stops when the workout ends." The test build's status line shows

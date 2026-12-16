@@ -422,9 +422,11 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(status(app).contains("cue none"), status(app))
     }
 
-    /// The real trip: Virt leaves the screen mid-rest and the keeper starts; back on the screen it's off again and
-    /// the app plays its own sounds, as before.
-    func testSoundKeeperStartsWhenVirtLeavesTheScreen() {
+    /// The real trip, with the keeper off (Tyler, Dec 12, b8bbb1e: switching apps mid-workout quieted, then stopped, his
+    /// music): Virt leaves the screen mid-rest and the keeper never starts, so Virt doesn't touch the audio session
+    /// while away; the timer keeps going and the Live Activity still shows it. Back on the screen the app plays its own
+    /// sounds, as before. Only `-uitest-keeper-away` still runs the keeper (`testSoundKeeperFollowsTheTimer`).
+    func testSoundKeeperStaysOffWhenVirtLeavesTheScreen() {
         let app = launch(env: ["VIRT_TEST_HTML": Self.page])
         let web = app.webViews["studio"]
         XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20))
@@ -434,8 +436,10 @@ final class VirtUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         sleep(3)
         app.activate()
-        XCTAssertTrue(waitStatus(app, contains: "sound keeper off", 10), status(app))
-        XCTAssertTrue(status(app).contains("keeper-seen on>off"), "it ran while away: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "timer rest:", 10), "the rest kept going while away: \(status(app))")
+        XCTAssertTrue(status(app).contains("sound keeper off"), status(app))
+        XCTAssertTrue(status(app).contains("keeper-seen none"), "it never ran while away: \(status(app))")
+        XCTAssertTrue(status(app).contains("activity on"), "the Live Activity still shows the timer: \(status(app))")
         web.buttons["Finish"].tap()
         XCTAssertTrue(waitStatus(app, contains: "timer none"), status(app))
     }
