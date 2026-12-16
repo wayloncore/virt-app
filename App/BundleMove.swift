@@ -2,19 +2,23 @@ import UIKit
 import VirtCore
 import WebKit
 
-/// Moving from the old way (tyleralocke#822; the rules are VirtCore's `BundleMove`): on the first launch in bundled
-/// mode on a phone that was signed in before, the old page (https://train.time2play.live/) is loaded once in a web
-/// view nobody sees, with the session handed over as always, so it can send a workout it had saved on the phone. It
-/// gets up to 10 seconds, less when it has nothing waiting. Then Virt opens Training from the bundle, for good.
+/// The move to Virt's own address (build 120; the rules are VirtCore's `HostMove`, with `BundleMove`'s `after` and
+/// `waitingScript`, as the earlier move from the old way used them): on a launch with a session, a signal and no
+/// workout or walk going, the old address's page (https://train.time2play.live/) is loaded once in a web view nobody
+/// sees, with the session handed over to that page only, so it can send a workout it had saved on the phone, in that
+/// address's own storage. It gets up to 10 seconds, less when it has nothing waiting. Then Training opens (from the
+/// bundle, or from app.virtstrength.com), and the old address is never loaded again.
+/// Its own keys (`HostMove.doneKey`, `triesKey`): the earlier move's (`BundleMove.doneKey`) are left as they were for
+/// the build before.
 @MainActor final class OldPageMove: NSObject, WKNavigationDelegate {
     static var done: Bool {
-        get { UserDefaults.standard.bool(forKey: BundleMove.doneKey) }
-        set { UserDefaults.standard.set(newValue, forKey: BundleMove.doneKey) }
+        get { UserDefaults.standard.bool(forKey: HostMove.doneKey) }
+        set { UserDefaults.standard.set(newValue, forKey: HostMove.doneKey) }
     }
 
     private static var tries: Int {
-        get { UserDefaults.standard.integer(forKey: BundleMove.triesKey) }
-        set { UserDefaults.standard.set(newValue, forKey: BundleMove.triesKey) }
+        get { UserDefaults.standard.integer(forKey: HostMove.triesKey) }
+        set { UserDefaults.standard.set(newValue, forKey: HostMove.triesKey) }
     }
 
     private var web: WKWebView?
@@ -30,8 +34,9 @@ import WebKit
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()  // the same storage the old page always had
         config.applicationNameForUserAgent = "Virt/1.0"
-        config.limitsNavigationsToAppBoundDomains = true  // as before bundles, so its service worker runs
-        if let handover = FriendSignIn.handoverScript(token: session.token) {
+        // the old address is app-bound in this build for this load alone (Navigation.appBoundDomains)
+        config.limitsNavigationsToAppBoundDomains = true
+        if let handover = HostMove.handoverScript(token: session.token) {
             config.userContentController.addUserScript(WKUserScript(source: handover, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         // in the window (so the page isn't put to sleep) but behind the real web view, and never touched or read out
@@ -46,14 +51,14 @@ import WebKit
         let work = DispatchWorkItem { [weak self] in self?.timeUp() }
         deadline = work
         DispatchQueue.main.asyncAfter(deadline: .now() + BundleCheck.moveSeconds, execute: work)
-        w.load(URLRequest(url: Navigation.friendHome))
+        w.load(URLRequest(url: HostMove.oldHome))
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        // only the old page itself; nothing is ever sent to Safari from here
+        // only the old address's own page; nothing is ever sent to Safari from here
         let main = action.targetFrame?.isMainFrame ?? true
-        decisionHandler(!main || Navigation.choose(action.request.url, mainFrame: true, door: .friend) == .load ? .allow : .cancel)
+        decisionHandler(!main || HostMove.allows(action.request.url) ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

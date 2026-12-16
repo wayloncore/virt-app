@@ -26,7 +26,8 @@ struct ReadyBundle: Sendable {
 /// - A version that doesn't start (ShellController's 8-second watch) is marked failed and the one before it is
 ///   used, then the shipped copy, then the website.
 ///
-/// Only train.time2play.live is ever contacted, over https, with no cookies. On the main thread; the file checks
+/// Only app.virtstrength.com (VirtCore's `BundleManifest.host`, Virt's own address since build 120) is ever contacted,
+/// over https, with no cookies. On the main thread; the file checks
 /// and downloads of an update run off it.
 @MainActor final class BundleStore {
     static let shared = BundleStore()
@@ -294,7 +295,7 @@ struct ReadyBundle: Sendable {
         return true
     }
 
-    // MARK: - The network: https, train.time2play.live only, no cookies, nothing kept
+    // MARK: - The network: https, app.virtstrength.com only, no cookies, nothing kept
 
     private nonisolated static func session() -> URLSession {
         let c = URLSessionConfiguration.ephemeral
@@ -323,7 +324,7 @@ enum BundleMode {
     static var on = false
 }
 
-/// A redirect is followed only to https on train.time2play.live.
+/// A redirect is followed only to https on app.virtstrength.com.
 private final class SameSiteOnly: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
