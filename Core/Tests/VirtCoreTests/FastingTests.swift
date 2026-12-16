@@ -346,7 +346,7 @@ final class FastingTests: XCTestCase {
         for line in ["content.title = p.title", "content.body = p.body", "content.sound = .default",
                      "content.categoryIdentifier = FastingPlan.category", "content.threadIdentifier = FastingPlan.thread",
                      "UNTimeIntervalNotificationTrigger(timeInterval: max(1, p.fireAt.timeIntervalSinceNow), repeats: false)",
-                     "FastingPlan.toRemove(pending: pending, keep: plan)", "FastingPlan.pending(info, now: Date(), permission: permission)"] {
+                     "FastingPlan.toRemove(pending: pending, keep: plan)", "FastingPlan.pending(info, now: Date(), permission: allowed)"] {
             XCTAssertTrue(hub.contains(line), line)
         }
         // asks iOS only in `ask` (the page's fastingAlertsAsk), and only when it never has

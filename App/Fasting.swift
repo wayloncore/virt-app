@@ -108,8 +108,8 @@ import WidgetKit
     /// let Virt notify.
     private func applyNow() async {
         let center = UNUserNotificationCenter.current()
-        permission = Self.permission(await center.notificationSettings().authorizationStatus)
-        let plan = FastingPlan.pending(info, now: Date(), permission: permission)
+        let allowed = Self.permission(await center.notificationSettings().authorizationStatus)
+        let plan = FastingPlan.pending(info, now: Date(), permission: allowed)
         let pending = await center.pendingNotificationRequests().map(\.identifier)
         let remove = FastingPlan.toRemove(pending: pending, keep: plan)
         if !remove.isEmpty { center.removePendingNotificationRequests(withIdentifiers: remove) }
@@ -129,11 +129,14 @@ import WidgetKit
         await readPhone()
     }
 
-    /// What iOS has now: its setting, and the fasting notifications pending.
+    /// What iOS has now: its setting, and the fasting notifications pending (both set together, so the status line
+    /// never shows one fresh and the other stale).
     private func readPhone() async {
         let center = UNUserNotificationCenter.current()
-        permission = Self.permission(await center.notificationSettings().authorizationStatus)
-        scheduled = FastingPlan.all(await center.pendingNotificationRequests().map(\.identifier)).count
+        let allowed = Self.permission(await center.notificationSettings().authorizationStatus)
+        let count = FastingPlan.all(await center.pendingNotificationRequests().map(\.identifier)).count
+        permission = allowed
+        scheduled = count
         Engine.shared.onChange?()
     }
 
