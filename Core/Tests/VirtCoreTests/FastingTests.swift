@@ -46,6 +46,59 @@ final class FastingTests: XCTestCase {
                        .fasting(FastingInfo()), "as WebKit hands it over")
     }
 
+    /// An example with every field (Dec 16: `later`, the scheduled fasts after `next`): an intermittent week as the page
+    /// sends it. A `later` entry that isn't a fast is dropped, not the whole message.
+    func testReadsAnExampleWithEveryField() {
+        let json = #"""
+        {"type":"fasting",
+         "now":\#(span(at(18, 4, 30), at(18, 20, 30))),
+         "next":\#(span(at(19, 4, 30), at(19, 20, 30))),
+         "later":[\#(span(at(20, 4, 30), at(20, 20, 30))),{"start":\#(ms(at(21, 9))),"end":\#(ms(at(21, 8)))},"odd",{"start":"x","end":1},
+                  \#(span(at(21, 4, 30), at(21, 20, 30)))],
+         "alerts":[{"id":"end:1","at":\#(ms(at(18, 20, 30))),"title":"Fast complete","body":"Eat well."},
+                   {"id":"start:2","at":\#(ms(at(19, 4, 30))),"title":"Fast started","body":""}],
+         "sentBy":"a newer page"}
+        """#
+        XCTAssertEqual(read(json), .fasting(FastingInfo(
+            now: FastingSpan(start: at(18, 4, 30), end: at(18, 20, 30)),
+            next: FastingSpan(start: at(19, 4, 30), end: at(19, 20, 30)),
+            alerts: [FastingAlert(id: "end:1", at: at(18, 20, 30), title: "Fast complete", body: "Eat well."),
+                     FastingAlert(id: "start:2", at: at(19, 4, 30), title: "Fast started", body: "")],
+            later: [FastingSpan(start: at(20, 4, 30), end: at(20, 20, 30)), FastingSpan(start: at(21, 4, 30), end: at(21, 20, 30))])))
+    }
+
+    /// `later`: optional (missing, null or not a list reads as none), the first 14 as listed, and an entry that isn't a
+    /// fast (no moment, the end not after the start, over 73 hours, not an object) dropped on its own. A number out of
+    /// range in it still makes the whole message invalid, as anywhere else.
+    func testLaterCapsAndBadEntries() throws {
+        let base = #"{"type":"fasting","now":null,"next":null,"alerts":[]"#
+        for none in ["", #","later":null"#, #","later":"soon""#, #","later":{"start":1,"end":2}"#, #","later":[]"#] {
+            XCTAssertEqual(fasting(base + none + "}")?.later, [], none)
+        }
+        let day: TimeInterval = 86_400
+        let twenty = (0..<20).map { span(wedNoon.addingTimeInterval(Double($0) * day / 2), wedNoon.addingTimeInterval(Double($0) * day / 2 + 3600)) }
+        let capped = try XCTUnwrap(fasting(base + #","later":[\#(twenty.joined(separator: ","))]}"#))
+        XCTAssertEqual(capped.later.count, Limits.laterFasts)
+        XCTAssertEqual(Limits.laterFasts, 14)
+        XCTAssertEqual(capped.later.last?.start, wedNoon.addingTimeInterval(13 * day / 2), "the first 14 as listed")
+        let s0 = ms(wedNoon)
+        let bad = [#"{"start":\#(s0)}"#, #"{"end":\#(s0)}"#, #"{"start":\#(s0),"end":\#(s0)}"#, #"{"start":\#(s0 + 1),"end":\#(s0)}"#,
+                   #"{"start":\#(s0),"end":\#(s0 + Int(Limits.longestFast * 1000) + 1)}"#, #"{"start":"8 PM","end":\#(s0)}"#,
+                   #"[\#(s0),\#(s0 + 1000)]"#, "true", "null"]
+        let ok = span(at(19, 20), at(20, 12))
+        let mixed = try XCTUnwrap(fasting(base + #","later":[\#(bad.joined(separator: ",")),\#(ok)]}"#), "bad entries never sink the message")
+        XCTAssertEqual(mixed.later, [FastingSpan(start: at(19, 20), end: at(20, 12))])
+        XCTAssertNil(fasting(base + #","later":[{"start":1e300,"end":1}]}"#), "a number out of range: the whole message, as anywhere")
+        XCTAssertNil(fasting(base + #","later":[{"start":-1,"end":5}]}"#))
+        // the kept copy: older copies have none; a damaged entry is dropped; the cap holds
+        XCTAssertEqual(FastingInfo.decodeStored(Data(#"{"alerts":[]}"#.utf8))?.later, [])
+        var kept = FastingInfo(later: Array(repeating: FastingSpan(start: at(20, 4), end: at(20, 20)), count: 20)
+                               + [FastingSpan(start: at(21, 0), end: at(20, 0))])
+        kept = try XCTUnwrap(FastingInfo.decodeStored(try XCTUnwrap(kept.encoded())))
+        XCTAssertEqual(kept.later.count, Limits.laterFasts)
+        XCTAssertTrue(kept.later.allSatisfy(\.usable))
+    }
+
     func testTheAlertsAsSent() throws {
         let t = ms(wedNoon) + 3_600_000
         func one(_ fields: String) -> [FastingAlert]? { fasting(#"{"type":"fasting","now":null,"next":null,"alerts":[\#(fields)]}"#)?.alerts }
@@ -118,14 +171,27 @@ final class FastingTests: XCTestCase {
         XCTAssertEqual(FastingPlan.pending(FastingInfo(), now: wedNoon, permission: .allowed), [], "an empty list: none")
     }
 
-    /// Each message replaces every pending fasting notification: the ones not on the list go, the ones on it are added
-    /// again (the same identifier replaces in place). The reminders and anything else are never touched.
-    func testReplacingNeverTouchesTheReminders() {
-        let keep = FastingPlan.pending(info([("a", at(18, 20))]), now: wedNoon, permission: .allowed)
-        let pending = ["virt.fasting.a", "virt.fasting.b", "virt.reminder.2026-11-18", "virt.reminder.streak.2026-11-19", "virt.timer.rest:1", "other"]
-        XCTAssertEqual(FastingPlan.toRemove(pending: pending, keep: keep), ["virt.fasting.b"])
-        XCTAssertEqual(FastingPlan.toRemove(pending: pending, keep: []), ["virt.fasting.a", "virt.fasting.b"], "an empty list clears them all")
-        XCTAssertEqual(FastingPlan.all(pending), ["virt.fasting.a", "virt.fasting.b"], "a sign-out takes only fasting's")
+    func scheduled(_ id: String, _ d: Date?) -> FastingPlan.Scheduled { FastingPlan.Scheduled(identifier: id, fireAt: d) }
+
+    /// Each message replaces every pending fasting notification, in order: first the ones not on the list go, then each
+    /// one on it is added again in the page's order (the same identifier replaces in place). The reminders and anything
+    /// else are never touched.
+    func testTheReplacementInOrder() {
+        let f = info([("a", at(18, 20)), ("d", wedNoon.addingTimeInterval(0.5)), ("e", at(19, 8))])
+        let pending = [scheduled("virt.fasting.a", at(18, 20)), scheduled("virt.fasting.b", at(18, 22)),
+                       scheduled("virt.fasting.c", wedNoon.addingTimeInterval(1.5)), scheduled("virt.fasting.old", nil),
+                       scheduled("virt.reminder.2026-11-18", at(18, 18)), scheduled("virt.reminder.streak.2026-11-19", nil),
+                       scheduled("virt.timer.rest:1", nil), scheduled("other", nil)]
+        let r = FastingPlan.replacement(f, pending: pending, now: wedNoon, permission: .allowed, signedIn: true)
+        XCTAssertEqual(r.remove, ["virt.fasting.b", "virt.fasting.old"],
+                       "not on the list: gone; c is due within 2 s (about to show), so it stays; the reminders are never touched")
+        XCTAssertEqual(r.add.map(\.identifier), ["virt.fasting.a", "virt.fasting.e"], "the page's order; d is due within a second: not added")
+        // an empty list clears them all (but one about to show)
+        let none = FastingPlan.replacement(FastingInfo(), pending: pending, now: wedNoon, permission: .allowed, signedIn: true)
+        XCTAssertEqual(none.remove, ["virt.fasting.a", "virt.fasting.b", "virt.fasting.old"])
+        XCTAssertEqual(none.add, [])
+        XCTAssertEqual(FastingPlan.all(pending.map(\.identifier)), ["virt.fasting.a", "virt.fasting.b", "virt.fasting.c", "virt.fasting.old"],
+                       "a sign-out takes only fasting's, all of them")
         // the prefixes never overlap, so neither side's clean-up reaches the other's
         XCTAssertFalse(FastingPlan.isFasting(ReminderPlan.prefix + "2026-11-18"))
         XCTAssertFalse(FastingPlan.isFasting(TimerAlerts.prefix + "rest:1"))
@@ -135,6 +201,60 @@ final class FastingTests: XCTestCase {
         XCTAssertEqual(FastingPlan.category, "virt.fasting")
         XCTAssertEqual(FastingPlan.thread, "virt.fasting")
         XCTAssertNotEqual(FastingPlan.category, TimerAlerts.category)
+    }
+
+    /// Never clamped up to a second: an alert due within a second isn't scheduled (a clamp would show one that just came
+    /// due a second time); one due later gets exactly its wait.
+    func testTheClamp() {
+        XCTAssertNil(FastingPlan.wait(until: wedNoon.addingTimeInterval(1), now: wedNoon))
+        XCTAssertNil(FastingPlan.wait(until: wedNoon.addingTimeInterval(0.2), now: wedNoon))
+        XCTAssertNil(FastingPlan.wait(until: wedNoon.addingTimeInterval(-5), now: wedNoon))
+        XCTAssertEqual(FastingPlan.wait(until: wedNoon.addingTimeInterval(1.5), now: wedNoon), 1.5)
+        XCTAssertEqual(FastingPlan.wait(until: at(18, 20), now: wedNoon), 8 * 3600)
+        let soon = info([("x", wedNoon.addingTimeInterval(0.9))])
+        XCTAssertEqual(FastingPlan.pending(soon, now: wedNoon, permission: .allowed), [])
+        // it came due while the list was being replaced: still pending, it stays and shows once
+        let r = FastingPlan.replacement(soon, pending: [scheduled("virt.fasting.x", wedNoon.addingTimeInterval(0.9))], now: wedNoon,
+                                        permission: .allowed, signedIn: true)
+        XCTAssertEqual(r, FastingPlan.Replacement(remove: [], add: []))
+        XCTAssertEqual(FastingPlan.tooSoon, 1)
+        XCTAssertEqual(FastingPlan.aboutToShow, 2)
+    }
+
+    /// With no one signed in (signed out, a guest, or a list the page didn't send since this launch), nothing is added
+    /// and every fasting notification goes (but one about to show).
+    func testApplyingWithNoOneSignedIn() {
+        let f = info([("a", at(18, 20))])
+        let pending = [scheduled("virt.fasting.a", at(18, 20)), scheduled("virt.reminder.2026-11-18", at(18, 18))]
+        let r = FastingPlan.replacement(f, pending: pending, now: wedNoon, permission: .allowed, signedIn: false)
+        XCTAssertEqual(r, FastingPlan.Replacement(remove: ["virt.fasting.a"], add: []))
+        XCTAssertTrue(FastingPlan.reapplies(door: .friend, guest: false, sentThisLaunch: true))
+        XCTAssertTrue(FastingPlan.reapplies(door: .tyler, guest: false, sentThisLaunch: true))
+        XCTAssertFalse(FastingPlan.reapplies(door: nil, guest: false, sentThisLaunch: true), "signed out")
+        XCTAssertFalse(FastingPlan.reapplies(door: .friend, guest: true, sentThisLaunch: true), "a guest")
+        XCTAssertFalse(FastingPlan.reapplies(door: .friend, guest: false, sentThisLaunch: false), "a copy kept by an earlier launch")
+    }
+
+    /// Leftovers (L1). 121, then 120 (whose sign-out leaves fasting's notifications and the widget's copy), then 121 again:
+    /// nobody signed in means the launch clean-up takes them; someone else signed in on 120 means the kept copy was never
+    /// sent by their page this launch, so it's never put back (their page's own list replaces whatever is pending). A
+    /// reinstall mid-fast (no door saved; the keychain copy outlives the app) is cleaned up too, so the widget never shows
+    /// that fast while signed out. Never before the phone's first unlock.
+    func testLeftoversNeverComeBack() {
+        XCTAssertTrue(AccountPlan.clearsLeftoversAtLaunch(savedDoor: Door.none, protectedDataAvailable: true), "120 signed out")
+        XCTAssertTrue(AccountPlan.clearsLeftoversAtLaunch(savedDoor: nil, protectedDataAvailable: true), "a reinstall")
+        XCTAssertFalse(AccountPlan.clearsLeftoversAtLaunch(savedDoor: nil, protectedDataAvailable: false), "before the first unlock")
+        XCTAssertFalse(AccountPlan.clearsLeftoversAtLaunch(savedDoor: Door.friend.rawValue, protectedDataAvailable: true))
+        XCTAssertFalse(FastingPlan.reapplies(door: .friend, guest: false, sentThisLaunch: false), "someone else on 120: never brought back")
+        let theirs = info([("a", at(18, 20))])
+        XCTAssertEqual(FastingPlan.replacement(theirs, pending: [scheduled("virt.fasting.a", at(18, 20))], now: wedNoon,
+                                               permission: .allowed, signedIn: false).add, [])
+        // the shell's clean-up with no door saved clears fasting too (read from the app's source)
+        if let shell = source("App/ShellController.swift") {
+            let leftovers = body(of: "private func clearLeftoversIfSignedOut()", in: shell) ?? ""
+            XCTAssertTrue(leftovers.contains("guard AccountPlan.clearsLeftoversAtLaunch("))
+            XCTAssertTrue(leftovers.contains("FastingHub.shared.clear()"))
+        }
     }
 
     /// iOS keeps 64 pending notifications for Virt: fasting's 40 and the reminders' 8 fit (the workout timer schedules
@@ -226,7 +346,7 @@ final class FastingTests: XCTestCase {
         let f = FastingInfo(now: FastingSpan(start: at(18, 4, 30), end: at(18, 20, 30)), next: FastingSpan(start: at(19, 12), end: at(20, 4)))
         let plan = FastingPlan.timeline(f, from: wedNoon, calendar: cal)
         XCTAssertEqual(plan.dates, [wedNoon, at(18, 20, 30), at(19, 0), at(19, 12), at(20, 0), at(20, 4)])
-        XCTAssertNil(plan.reloadAt, "nothing changes after the last end")
+        XCTAssertEqual(plan.reloadAt, at(19, 0), "a fresh timeline by the next midnight, always")
         let shown = plan.dates.map { f.display(at: $0, calendar: cal) }
         XCTAssertEqual(shown.map(\.state), [.fasting, .next, .next, .fasting, .fasting, .none])
         XCTAssertEqual(shown[1].startWhen, "Thu 12:00 PM")
@@ -236,16 +356,16 @@ final class FastingTests: XCTestCase {
     }
 
     func testTheTimelineWithNothingAhead() {
-        XCTAssertTrue(FastingPlan.timeline(nil, from: wedNoon, calendar: cal) == ([wedNoon], nil))
+        XCTAssertTrue(FastingPlan.timeline(nil, from: wedNoon, calendar: cal) == ([wedNoon], at(19, 0)), "never 'no more': midnight")
         let ended = FastingInfo(now: FastingSpan(start: at(17, 20), end: at(18, 10)))
-        XCTAssertTrue(FastingPlan.timeline(ended, from: wedNoon, calendar: cal) == ([wedNoon], nil), "a stale copy: one entry, none")
+        XCTAssertTrue(FastingPlan.timeline(ended, from: wedNoon, calendar: cal) == ([wedNoon], at(19, 0)), "a stale copy: one entry, none")
     }
 
-    /// A next fast weeks away: at most 8 days of entries, then ask again then.
+    /// A next fast weeks away: at most 8 days of entries, and a fresh timeline by the next midnight.
     func testTheTimelineIsBounded() {
         let far = FastingInfo(next: FastingSpan(start: wedNoon.addingTimeInterval(30 * 86_400), end: wedNoon.addingTimeInterval(31 * 86_400)))
         let plan = FastingPlan.timeline(far, from: wedNoon, calendar: cal)
-        XCTAssertEqual(plan.reloadAt, wedNoon.addingTimeInterval(Limits.fastingAhead))
+        XCTAssertEqual(plan.reloadAt, at(19, 0))
         XCTAssertLessThanOrEqual(plan.dates.count, 10)
         XCTAssertTrue(plan.dates.allSatisfy { $0 >= wedNoon && $0 <= wedNoon.addingTimeInterval(Limits.fastingAhead) })
         XCTAssertEqual(plan.dates.first, wedNoon)
@@ -253,6 +373,93 @@ final class FastingTests: XCTestCase {
         // a 3-day fast: three midnights, and the end
         let long = FastingInfo(now: FastingSpan(start: at(18, 8), end: at(21, 8)))
         XCTAssertEqual(FastingPlan.timeline(long, from: wedNoon, calendar: cal).dates, [wedNoon, at(19, 0), at(20, 0), at(21, 0), at(21, 8)])
+    }
+
+    /// An intermittent schedule (16:8, 4:30 AM to 8:30 PM) days ahead in `later`: the widget stays right with Virt closed:
+    /// "Fasting" during each fast, "Next fast <time>" between, an entry at every start and end, and nothing after the last.
+    func testTheWidgetWalksLater() {
+        func fast(_ d: Int) -> FastingSpan { FastingSpan(start: at(d, 4, 30), end: at(d, 20, 30)) }
+        let f = FastingInfo(now: fast(18), next: fast(19), later: [fast(20), fast(21), fast(22)])
+        XCTAssertEqual(f.fasts, [fast(18), fast(19), fast(20), fast(21), fast(22)])
+        XCTAssertEqual(f.display(at: wedNoon, calendar: cal).endLine, "ends 8:30 PM")
+        let between = f.display(at: at(20, 21), calendar: cal)
+        XCTAssertEqual(between.state, .next, "Friday evening, after a fast from later")
+        XCTAssertEqual(between.startWhen, "Sat 4:30 AM")
+        let saturday = f.display(at: at(21, 10), calendar: cal)
+        XCTAssertEqual(saturday.state, .fasting)
+        XCTAssertEqual(saturday.range, fast(21).start...fast(21).end)
+        XCTAssertEqual(f.display(at: at(22, 20, 30), calendar: cal), .empty, "after the last known fast: nothing")
+        let plan = FastingPlan.timeline(f, from: wedNoon, calendar: cal)
+        for d in 19...22 {
+            XCTAssertTrue(plan.dates.contains(fast(d).start) && plan.dates.contains(fast(d).end), "an entry at every start and end: \(d)")
+            XCTAssertTrue(plan.dates.contains(at(d, 0)), "and each midnight: \(d)")
+        }
+        XCTAssertTrue(plan.dates.contains(fast(18).end))
+        XCTAssertEqual(plan.dates.last, fast(22).end)
+        XCTAssertEqual(plan.reloadAt, at(19, 0))
+        // the fasts the page lists out of order still show the soonest next
+        let shuffled = FastingInfo(next: fast(21), later: [fast(19), fast(20)])
+        XCTAssertEqual(shuffled.display(at: wedNoon, calendar: cal).startWhen, "Thu 4:30 AM")
+        // a change in later alone redraws the widget
+        XCTAssertFalse(FastingInfo(now: fast(18), next: fast(19)).sameFasts(as: f))
+    }
+
+    /// Before the phone's first unlock the copy can't be read: the widget shows nothing known and asks again in 15
+    /// minutes, never "no more".
+    func testTheWidgetWithAnUnreadableStore() {
+        let plan = FastingPlan.timeline(nil, from: wedNoon, calendar: cal, readable: false)
+        XCTAssertEqual(plan.dates, [wedNoon])
+        XCTAssertEqual(plan.reloadAt, wedNoon.addingTimeInterval(15 * 60))
+        XCTAssertEqual(FastingPlan.unreadableRetry, 15 * 60)
+        XCTAssertEqual(Optional<FastingInfo>.none.display(at: wedNoon, calendar: cal), .empty)
+        // readable but nothing kept: midnight, as with anything else
+        XCTAssertEqual(FastingPlan.timeline(nil, from: wedNoon, calendar: cal, readable: true).reloadAt, at(19, 0))
+    }
+
+    /// When the widget draws again: by the next local midnight whatever it shows (and sooner at each change), and
+    /// whenever the app asks (at launch, coming forward, a clock or time-zone change, new fasts, a clear).
+    func testWhenTheWidgetRedraws() throws {
+        let cases: [FastingInfo?] = [nil, info([]), FastingInfo(next: FastingSpan(start: at(25, 8), end: at(25, 20))),
+                                     FastingInfo(now: FastingSpan(start: at(17, 8), end: at(20, 8)))]
+        for f in cases {
+            for now in [wedNoon, at(18, 23, 59), at(19, 0)] {
+                let next = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
+                XCTAssertEqual(FastingPlan.timeline(f, from: now, calendar: cal).reloadAt, next)
+            }
+        }
+        let hub = try XCTUnwrap(source("App/Fasting.swift"), "the app's sources aren't next to the package")
+        XCTAssertTrue(hub.contains("private func redrawWidget() { WidgetCenter.shared.reloadTimelines(ofKind: FastingPlan.widgetKind) }"))
+        for fn in ["func launched()", "func cameForward()", "func clear()"] {
+            XCTAssertTrue(try XCTUnwrap(body(of: fn, in: hub), fn).contains("redrawWidget()"), fn)
+        }
+        XCTAssertTrue(try XCTUnwrap(body(of: "func receive(_ f: FastingInfo)", in: hub)).contains("if redraw { redrawWidget() }"))
+        XCTAssertTrue(hub.contains("[UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange]"))
+        XCTAssertTrue(hub.contains("func timeChanged() { redrawWidget() }"))
+        let widget = try XCTUnwrap(source("Widget/FastingWidget.swift"))
+        XCTAssertTrue(widget.contains("FastingPlan.timeline(read.info, from: now, readable: read.readable)"))
+        XCTAssertTrue(widget.contains("policy: .after(plan.reloadAt)"))
+        XCTAssertFalse(widget.contains(".never"), "never 'no more'")
+        let store = try XCTUnwrap(source("Shared/SharedStore.swift"))
+        XCTAssertTrue(store.contains("return (nil, status == errSecItemNotFound)"), "only 'no item' counts as known nothing")
+    }
+
+    /// Across the clock change (New York, Sunday Nov 1 2026, 2:00 AM back to 1:00 AM): a fast from Saturday 8 PM to
+    /// Monday 8 AM is 37 hours; its midnights are 25 hours apart; the words follow the local clock.
+    func testTheTimelineAcrossTheClockChange() throws {
+        var ny = Calendar(identifier: .gregorian)
+        ny.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        func local(_ m: Int, _ d: Int, _ h: Int) -> Date { ny.date(from: DateComponents(year: 2026, month: m, day: d, hour: h))! }
+        let start = local(10, 31, 20), end = local(11, 2, 8), now = local(10, 31, 12)
+        XCTAssertEqual(end.timeIntervalSince(start), 37 * 3600, "an hour longer than the clock says")
+        let f = FastingInfo(next: FastingSpan(start: start, end: end))
+        let plan = FastingPlan.timeline(f, from: now, calendar: ny)
+        XCTAssertEqual(plan.dates, [now, start, local(11, 1, 0), local(11, 2, 0), end])
+        XCTAssertEqual(local(11, 2, 0).timeIntervalSince(local(11, 1, 0)), 25 * 3600)
+        XCTAssertEqual(plan.reloadAt, local(11, 1, 0))
+        XCTAssertEqual(f.display(at: now, calendar: ny).startWhen, "8:00 PM")
+        XCTAssertEqual(f.display(at: local(11, 1, 0), calendar: ny).endLine, "ends Mon 8:00 AM")
+        XCTAssertEqual(f.display(at: local(11, 2, 0), calendar: ny).endLine, "ends 8:00 AM")
+        XCTAssertEqual(f.display(at: local(11, 1, 0), calendar: ny).state, .fasting)
     }
 
     // MARK: - The copy kept on the phone (SharedStore, for the widget)
@@ -346,8 +553,11 @@ final class FastingTests: XCTestCase {
         // plain alerts with iOS's sound, the page's words, their own category and thread
         for line in ["content.title = p.title", "content.body = p.body", "content.sound = .default",
                      "content.categoryIdentifier = FastingPlan.category", "content.threadIdentifier = FastingPlan.thread",
-                     "UNTimeIntervalNotificationTrigger(timeInterval: max(1, p.fireAt.timeIntervalSinceNow), repeats: false)",
-                     "FastingPlan.toRemove(pending: pending, keep: plan)", "FastingPlan.pending(info, now: Date(), permission: allowed)"] {
+                     "guard let wait = FastingPlan.wait(until: p.fireAt, now: Date()) else { continue }",
+                     "UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)",
+                     "content.userInfo = [FastingPlan.userInfoKey: p.fireAt.timeIntervalSince1970]",
+                     "FastingPlan.replacement(info, pending: scheduledNow, now: Date(), permission: allowed, signedIn: mayApply)",
+                     "FastingPlan.reapplies(door: doors?.door, guest: doors?.isGuest ?? true, sentThisLaunch: sentThisLaunch)"] {
             XCTAssertTrue(hub.contains(line), line)
         }
         // asks iOS only in `ask` (the page's fastingAlertsAsk), and only when it never has
@@ -355,11 +565,17 @@ final class FastingTests: XCTestCase {
         let ask = try XCTUnwrap(body(of: "func ask()", in: hub))
         XCTAssertTrue(ask.contains("authorizationStatus == .notDetermined"))
         XCTAssertTrue(ask.contains("requestAuthorization(options: [.alert, .sound])"), "what the reminders' Remind me asks for")
-        XCTAssertTrue(ask.contains("PrefsHub.shared.notificationsAsked()"), "the page hears kinetic:prefs")
+        XCTAssertTrue(ask.contains("await PrefsHub.shared.answerFastingAsk()"), "the page's answer: kinetic:prefs")
+        XCTAssertTrue(ask.range(of: "requestAuthorization")!.lowerBound < ask.range(of: "answerFastingAsk")!.lowerBound
+                      && ask.range(of: "answerFastingAsk")!.lowerBound < ask.range(of: "applyNow")!.lowerBound,
+                      "after iOS's question has closed, before the list goes in place")
+        // coming forward puts the list back only for someone signed in (mayApply)
+        let forward = try XCTUnwrap(body(of: "func cameForward()", in: hub))
+        XCTAssertTrue(forward.contains("guard mayApply else { return after { await self.readPhone() } }"))
         // a clear takes pending and delivered, and the widget's copy
         let clear = try XCTUnwrap(body(of: "func clear()", in: hub))
         for line in ["SharedStore.clearFasting()", "removePendingNotificationRequests", "removeDeliveredNotifications",
-                     "reloadTimelines(ofKind: FastingPlan.widgetKind)"] {
+                     "redrawWidget()"] {
             XCTAssertTrue(clear.contains(line), line)
         }
         // nothing else in the app asks iOS for notifications but the reminders and this

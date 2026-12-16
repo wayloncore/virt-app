@@ -185,8 +185,14 @@ final class SafetyTests: XCTestCase {
         XCTAssertNil(back.now)
         XCTAssertNil(back.next)
         XCTAssertEqual(back.display(at: s(0)).state, .none)
-        _ = FastingPlan.timeline(odd, from: s(0))
-        XCTAssertTrue(FastingPlan.timeline(odd, from: s(0)) == ([s(0)], nil), "nothing usable: one entry")
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let midnight = utc.date(byAdding: .day, value: 1, to: utc.startOfDay(for: s(0)))!
+        XCTAssertTrue(FastingPlan.timeline(odd, from: s(0), calendar: utc) == ([s(0)], midnight), "nothing usable: one entry, midnight")
+        // a damaged later entry is dropped too, never drawn
+        let later = FastingInfo(later: [FastingSpan(start: Date(timeIntervalSince1970: 1e15), end: Date(timeIntervalSince1970: 2e15))])
+        XCTAssertEqual(try XCTUnwrap(FastingInfo.decodeStored(try XCTUnwrap(later.encoded()))).later, [])
+        XCTAssertEqual(later.display(at: s(0)).state, .none)
     }
 
     // MARK: - H3: an end hours away is ignored

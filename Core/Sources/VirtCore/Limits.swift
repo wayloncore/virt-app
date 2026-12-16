@@ -40,6 +40,8 @@ public enum Limits {
     public static let fastingAhead: TimeInterval = 8 * 24 * 60 * 60
     /// A fasting notification's id: 1 to 40 characters, letters, digits, ":", "_" and "-" only.
     public static let fastingIDLength = 40
+    /// The scheduled fasts after `next` (`later`, Dec 16): the first ones the page lists.
+    public static let laterFasts = 14
 
     /// A number the page sent that isn't usable: the message it came in is ignored.
     public struct Bad: Error, Equatable {}

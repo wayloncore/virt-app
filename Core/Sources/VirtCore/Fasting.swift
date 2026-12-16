@@ -6,8 +6,9 @@ import Foundation
 //
 // The page posts on the `kinetic` handler, on load and whenever fasting changes:
 //   { type: 'fasting', now: { start, end } | null, next: { start, end } | null,
-//     alerts: [ { id, at, title, body } ] }
-// (moments in epoch milliseconds). `alerts` is every notification the phone should have pending, and Virt replaces all
+//     later?: [ { start, end } ], alerts: [ { id, at, title, body } ] }
+// (moments in epoch milliseconds; `later`, added Dec 16, is the scheduled fasts after `next`, so the widget stays right
+// for days on an intermittent schedule without Virt opening). `alerts` is every notification the phone should have pending, and Virt replaces all
 // of its pending fasting notifications with that list each time: an empty list clears them. Notifications stay off
 // until the person turns them on in the page, which then sends them in `alerts` (and `{ type: 'fastingAlertsAsk' }`
 // first, the one moment Virt may ask iOS for permission: `AppRequest.fastingAlertsAsk`).
@@ -46,9 +47,9 @@ public struct FastingAlert: Codable, Equatable, Sendable {
     }
 }
 
-/// The page's last `fasting` message: the running fast (`now`), the next one (`next`), and the notifications to have
-/// pending (`alerts`). Kept in the shared keychain (SharedStore) for the Fasting widget, and so the notifications can be
-/// put in place again once iOS allows them.
+/// The page's last `fasting` message: the running fast (`now`), the next one (`next`), the scheduled ones after it
+/// (`later`), and the notifications to have pending (`alerts`). Kept in the shared keychain (SharedStore) for the
+/// Fasting widget, and so the notifications can be put in place again once iOS allows them.
 ///
 /// Saved-data rule: fields are only ever added, every new one optional, never renamed or removed. A copy that can't be
 /// read whole reads what it can.
@@ -58,12 +59,18 @@ public struct FastingInfo: Codable, Equatable, Sendable {
     public var alerts: [FastingAlert]
     /// When Virt got it (Virt's own field, not the page's).
     public var receivedAt: Date?
+    /// The scheduled fasts after `next`, soonest first (added Dec 16; empty from a page that doesn't send them).
+    public var later: [FastingSpan]
 
-    public init(now: FastingSpan? = nil, next: FastingSpan? = nil, alerts: [FastingAlert] = [], receivedAt: Date? = nil) {
-        self.now = now; self.next = next; self.alerts = alerts; self.receivedAt = receivedAt
+    public init(now: FastingSpan? = nil, next: FastingSpan? = nil, alerts: [FastingAlert] = [], receivedAt: Date? = nil,
+                later: [FastingSpan] = []) {
+        self.now = now; self.next = next; self.alerts = alerts; self.receivedAt = receivedAt; self.later = later
     }
 
-    enum CodingKeys: String, CodingKey { case now, next, alerts, receivedAt }
+    enum CodingKeys: String, CodingKey { case now, next, alerts, receivedAt, later }
+
+    /// Every fast the widget walks, in the page's order: `now`, `next`, then `later` (only the usable ones).
+    public var fasts: [FastingSpan] { ([now, next].compactMap { $0 } + later).filter(\.usable) }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -71,12 +78,13 @@ public struct FastingInfo: Codable, Equatable, Sendable {
         next = (try? c.decodeIfPresent(FastingSpan.self, forKey: .next)) ?? nil
         alerts = ((try? c.decodeIfPresent([FastingAlert].self, forKey: .alerts)) ?? nil) ?? []
         receivedAt = (try? c.decodeIfPresent(Date.self, forKey: .receivedAt)) ?? nil
+        later = ((try? c.decodeIfPresent([FastingSpan].self, forKey: .later)) ?? nil) ?? []
     }
 
     /// The same fasts, whatever the notifications and when it arrived: whether the widget needs drawing again.
     public func sameFasts(as other: FastingInfo?) -> Bool {
         guard let other else { return false }
-        return now == other.now && next == other.next
+        return now == other.now && next == other.next && later == other.later
     }
 
     /// As kept from the moment it arrived: the notifications already past, or more than `Limits.fastingAhead` away, are
@@ -97,6 +105,7 @@ public struct FastingInfo: Codable, Equatable, Sendable {
         guard var f = try? JSONDecoder().decode(FastingInfo.self, from: data) else { return nil }
         if f.now?.usable == false { f.now = nil }
         if f.next?.usable == false { f.next = nil }
+        f.later = Array(f.later.filter(\.usable).prefix(Limits.laterFasts))
         f.alerts = Array(f.alerts.filter { Limits.fastingID($0.id) != nil && Limits.sane($0.at) }.prefix(Limits.fastingAlerts))
         return f
     }
@@ -111,10 +120,22 @@ public struct FastingInfo: Codable, Equatable, Sendable {
     /// - `alerts` isn't a list (an empty list is fine: it clears them).
     /// Otherwise: only the first `Limits.fastingAlerts` alerts are read; an alert with a bad id, no time, an id already
     /// listed, or no words at all is dropped; titles are cut to `Limits.fastingTitle`, bodies to `Limits.fastingBody`.
+    /// `later` (optional): missing or not a list reads as none; only the first `Limits.laterFasts` are read; an entry that
+    /// isn't a fast (no start or end, the end not after the start, longer than `Limits.longestFast`) is dropped, not the
+    /// whole message. A number out of range in it still makes the whole message invalid (the first rule, everywhere).
     static func checked(_ data: Data) throws -> FastingInfo {
         let raw = try JSONDecoder().decode(RawFasting.self, from: data)
         let now = try span(raw.now)
         let next = try span(raw.next)
+        var later: [FastingSpan] = []
+        if case .value(let entries) = raw.later {
+            for entry in entries.prefix(Limits.laterFasts) {
+                guard let r = entry.span else { continue }
+                guard let start = try Limits.time(ms: r.start), let end = try Limits.time(ms: r.end) else { continue }
+                let s = FastingSpan(start: start, end: end)
+                if s.end > s.start, s.end.timeIntervalSince(s.start) <= Limits.longestFast { later.append(s) }
+            }
+        }
         guard case .value(let slots) = raw.alerts else { throw Limits.Bad() }
         var seen = Set<String>()
         var alerts: [FastingAlert] = []
@@ -130,7 +151,7 @@ public struct FastingInfo: Codable, Equatable, Sendable {
                 && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
             alerts.append(FastingAlert(id: id, at: at, title: title, body: body))
         }
-        return FastingInfo(now: now, next: next, alerts: alerts)
+        return FastingInfo(now: now, next: next, alerts: alerts, later: later)
     }
 
     private static func span(_ sent: Sent<RawSpan>) throws -> FastingSpan? {
@@ -155,12 +176,14 @@ public struct FastingInfo: Codable, Equatable, Sendable {
         var now: Sent<RawSpan>
         var next: Sent<RawSpan>
         var alerts: Sent<[RawAlertSlot]>
+        var later: Sent<[RawSpanSlot]>
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Key.self)
             now = Self.read(c, .now)
             next = Self.read(c, .next)
             alerts = Self.read(c, .alerts)
+            later = Self.read(c, .later)
         }
 
         static func read<T: Decodable>(_ c: KeyedDecodingContainer<Key>, _ k: Key) -> Sent<T> {
@@ -170,13 +193,19 @@ public struct FastingInfo: Codable, Equatable, Sendable {
             return .bad
         }
 
-        enum Key: String, CodingKey { case now, next, alerts }
+        enum Key: String, CodingKey { case now, next, alerts, later }
     }
 
     /// A fast as it comes: a number for each moment, or the fast is invalid.
     struct RawSpan: Decodable {
         var start: Double?
         var end: Double?
+    }
+
+    /// One entry of `later`: anything that isn't an object with numbers for its moments reads as nothing (dropped).
+    struct RawSpanSlot: Decodable {
+        var span: RawSpan?
+        init(from decoder: Decoder) throws { span = try? RawSpan(from: decoder) }
     }
 
     /// One entry of `alerts`: anything that isn't an object reads as nothing (that entry is dropped).
@@ -212,6 +241,11 @@ public enum NotificationPermission: String, Sendable {
     case denied
     /// On (provisional and ephemeral count too).
     case allowed
+
+    /// What the page hears (`AppPrefs`): `notifications` is off only when iOS has them off (never asked reads on)...
+    public var pageSaysOn: Bool { self != .denied }
+    /// ...and `notificationsAsked` is false only while iOS has never asked on this phone.
+    public var asked: Bool { self != .notAsked }
 }
 
 /// What Virt does with the page's `fasting` message: the local notifications to have pending, and what the Fasting
@@ -237,23 +271,75 @@ public enum FastingPlan {
         public var body: String
     }
 
-    /// The notifications to have pending at `now`: the page's alerts still ahead (no more than `Limits.fastingAhead`
-    /// away), at most `Limits.fastingAlerts`, only while iOS lets Virt notify. None with nothing kept, or when iOS has
-    /// never asked or has them off.
+    /// A notification is never scheduled this close to its moment (iOS needs a wait of more than 0, and a wait clamped up
+    /// to a second would show one that just came due a second time).
+    public static let tooSoon: TimeInterval = 1
+    /// A pending notification this close to its moment is never taken out: it's about to show, and the page's list no
+    /// longer has it only because its moment has just passed.
+    public static let aboutToShow: TimeInterval = 2
+    /// Where each fasting notification keeps the moment Virt set it for (its userInfo), so a replacement can tell one
+    /// that's about to show.
+    public static let userInfoKey = "virtAt"
+
+    /// The notifications to have pending at `now`: the page's alerts still more than `tooSoon` ahead and no more than
+    /// `Limits.fastingAhead` away, at most `Limits.fastingAlerts`, only while iOS lets Virt notify. None with nothing
+    /// kept, or when iOS has never asked or has them off.
     public static func pending(_ info: FastingInfo?, now: Date, permission: NotificationPermission) -> [Pending] {
         guard permission == .allowed, let info else { return [] }
         return info.alerts
-            .filter { $0.at > now && $0.at.timeIntervalSince(now) <= Limits.fastingAhead && Limits.fastingID($0.id) != nil }
+            .filter { $0.at.timeIntervalSince(now) > tooSoon && $0.at.timeIntervalSince(now) <= Limits.fastingAhead
+                && Limits.fastingID($0.id) != nil }
             .prefix(Limits.fastingAlerts)
             .map { Pending(identifier: Self.identifier($0.id), fireAt: $0.at, title: $0.title, body: $0.body) }
     }
 
-    /// Which pending notifications to remove (their identifiers, as iOS lists them): every fasting one that isn't to be
-    /// kept. The ones kept are added again, which replaces each in place (same identifier). Anything that isn't
-    /// fasting's (the reminders) is never touched.
-    public static func toRemove(pending: [String], keep: [Pending]) -> [String] {
-        let kept = Set(keep.map(\.identifier))
-        return pending.filter { isFasting($0) && !kept.contains($0) }
+    /// One notification iOS has pending, as Virt reads it back: its identifier, and the moment Virt set it for (from
+    /// `userInfoKey`; nil for one without it).
+    public struct Scheduled: Equatable, Sendable {
+        public var identifier: String
+        public var fireAt: Date?
+        public init(identifier: String, fireAt: Date?) {
+            self.identifier = identifier; self.fireAt = fireAt
+        }
+    }
+
+    /// One replacement of the pending fasting notifications, in this order: take out `remove`, then put in `add`.
+    public struct Replacement: Equatable, Sendable {
+        public var remove: [String]
+        public var add: [Pending]
+    }
+
+    /// How the pending fasting notifications become the kept list. First `remove`: every fasting one not on the list,
+    /// except one due within `aboutToShow` (it's about to show). Then `add`: each one on the list, in the page's order
+    /// (soonest first), each replacing any pending one with its identifier. Nothing is added with no one signed in
+    /// (`reapplies`, or a message from the page), or while iOS doesn't let Virt notify; then every fasting one goes. The
+    /// reminders and anything else are never touched.
+    public static func replacement(_ info: FastingInfo?, pending scheduled: [Scheduled], now: Date, permission: NotificationPermission,
+                                   signedIn: Bool) -> Replacement {
+        let add = signedIn ? pending(info, now: now, permission: permission) : []
+        let kept = Set(add.map(\.identifier))
+        let remove = scheduled.filter { s in
+            guard isFasting(s.identifier), !kept.contains(s.identifier) else { return false }
+            if let at = s.fireAt, at.timeIntervalSince(now) <= aboutToShow { return false }
+            return true
+        }.map(\.identifier)
+        return Replacement(remove: remove, add: add)
+    }
+
+    /// The wait to give iOS for a notification at `fireAt`, worked out at the moment it's added: nil (it isn't added) when
+    /// it's due within `tooSoon`.
+    public static func wait(until fireAt: Date, now: Date) -> TimeInterval? {
+        let w = fireAt.timeIntervalSince(now)
+        return w > tooSoon ? w : nil
+    }
+
+    /// Whether the kept list may be put in place again (Virt came forward, or the page asked iOS): only while someone is
+    /// signed in on a door that can have fasting (never signed out, never a guest), and only a list the page sent since
+    /// this launch. A copy kept by an earlier launch may be someone else's (121, then 120, whose sign-out leaves fasting
+    /// behind, then 121 again with another person signed in) and is never brought back; the page sends its own list as it
+    /// loads.
+    public static func reapplies(door: Door?, guest: Bool, sentThisLaunch: Bool) -> Bool {
+        door != nil && !guest && sentThisLaunch
     }
 
     /// Every fasting notification among these identifiers, pending or delivered: what a sign-out, a delete or a guest
@@ -267,26 +353,32 @@ public enum FastingPlan {
 
     // MARK: - The widget's timeline
 
-    /// The moments the widget has to be drawn again without the app: now, each start and end still ahead (a fast
-    /// begins or ends, and the next one takes over), and each midnight before the last of them (the day's name in
-    /// "ends Tue 8:30 AM" changes). Never more than `Limits.fastingAhead` ahead; `reloadAt` is when to ask again if
-    /// there's more after that, nil when nothing changes after the last moment (then nothing's running or next, until
-    /// the page sends another message and the app asks the widget to draw again).
-    public static func timeline(_ info: FastingInfo?, from now: Date, calendar: Calendar = .current) -> (dates: [Date], reloadAt: Date?) {
-        let fasts = [info?.now, info?.next].compactMap { $0 }.filter(\.usable)
+    /// How long the widget waits to ask again when the kept copy can't be read at all (before the phone's first unlock,
+    /// the keychain says no): never "nothing, for good".
+    public static let unreadableRetry: TimeInterval = 15 * 60
+
+    /// The moments the widget has to be drawn again without the app: now, each start and end still ahead in `now`, `next`
+    /// and `later` (a fast begins or ends, and the next one takes over), and each midnight before the last of them (the
+    /// day's name in "ends Tue 8:30 AM" changes), never more than `Limits.fastingAhead` ahead. `reloadAt`, when it asks
+    /// for a fresh timeline: the next local midnight at the latest, always (as the Today widget does), or
+    /// `unreadableRetry` from now when the copy couldn't be read (`readable` false: then only now, as nothing known).
+    public static func timeline(_ info: FastingInfo?, from now: Date, calendar: Calendar = .current,
+                                readable: Bool = true) -> (dates: [Date], reloadAt: Date) {
+        guard readable else { return ([now], now.addingTimeInterval(unreadableRetry)) }
+        let today = calendar.startOfDay(for: now)
+        let midnight = calendar.date(byAdding: .day, value: 1, to: today) ?? now.addingTimeInterval(24 * 60 * 60)
+        let fasts = info?.fasts ?? []
         let changes = fasts.flatMap { [$0.start, $0.end] }.filter { $0 > now }
-        guard let last = changes.max() else { return ([now], nil) }
-        let horizon = now.addingTimeInterval(Limits.fastingAhead)
-        let until = min(last, horizon)
+        guard let last = changes.max() else { return ([now], midnight) }
+        let until = min(last, now.addingTimeInterval(Limits.fastingAhead))
         var dates = Set(changes.filter { $0 <= until })
         dates.insert(now)
-        let today = calendar.startOfDay(for: now)
         var n = 1
-        while let midnight = calendar.date(byAdding: .day, value: n, to: today), midnight <= until, n <= 9 {
-            if midnight > now { dates.insert(midnight) }
+        while let m = calendar.date(byAdding: .day, value: n, to: today), m <= until, n <= 9 {
+            if m > now { dates.insert(m) }
             n += 1
         }
-        return (dates.sorted(), last > horizon ? horizon : nil)
+        return (dates.sorted(), midnight)
     }
 
     // MARK: - Words
@@ -389,7 +481,7 @@ public struct FastingDisplay: Equatable, Sendable {
 extension Optional where Wrapped == FastingInfo {
     /// What the Fasting widget shows at `now` (nothing kept: none).
     public func display(at now: Date, calendar: Calendar = .current) -> FastingDisplay {
-        let fasts = [self?.now, self?.next].compactMap { $0 }.filter(\.usable)
+        let fasts = self?.fasts ?? []
         let state: FastingDisplay.State
         let f: FastingSpan
         if let going = fasts.first(where: { $0.running(at: now) }) {
