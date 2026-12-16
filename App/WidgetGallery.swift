@@ -8,7 +8,7 @@ import VirtCore
 struct WidgetGallery: View {
     enum Page: String, CaseIterable {
         case home = "Home", lock = "Lock", standBy = "StandBy", activity = "Activity", anyDays = "Any days",
-             dayOld = "Day old"
+             dayOld = "Day old", fasting = "Fasting"
     }
     @State private var page = Page.home
 
@@ -61,6 +61,27 @@ struct WidgetGallery: View {
     var oldFriNoStreak: TodayStatus { setDaysInfo { $0.streakWeeks = 0 }.status(now: nov(20, 9)) }
     var oldNewWeek: TodayStatus { setDaysInfo { $0.done = true; $0.weekDone = 3 }.status(now: nov(23, 8)) }
 
+    // Fasting (Dec 15): the widget's six cases. The fasts going are set from the real clock, since the system's timer
+    // text counts them; the ones ahead are on fixed dates (the page's message read on Wednesday, Nov 18 2026 at noon),
+    // so their words are the same whatever day the run is on.
+    func fast(startedAgo: TimeInterval, hours: Double) -> FastingDisplay {
+        let start = now.addingTimeInterval(-startedAgo)
+        return FastingInfo(now: FastingSpan(start: start, end: start.addingTimeInterval(hours * 3600))).display(at: now)
+    }
+    func nextFast(day: Int, hour: Int) -> FastingDisplay {
+        let start = nov(day, hour)
+        return FastingInfo(next: FastingSpan(start: start, end: start.addingTimeInterval(16 * 3600))).display(at: nov(18, 12))
+    }
+    /// 16 hours, 6.5 left.
+    var hoursLeft: FastingDisplay { fast(startedAgo: 9.5 * 3600, hours: 16) }
+    /// 16 hours, 7 minutes left.
+    var lastMinutes: FastingDisplay { fast(startedAgo: 16 * 3600 - 7 * 60, hours: 16) }
+    /// 72 hours, 30 in.
+    var dayTwo: FastingDisplay { fast(startedAgo: 30 * 3600, hours: 72) }
+    var laterToday: FastingDisplay { nextFast(day: 18, hour: 20) }
+    var tomorrow: FastingDisplay { nextFast(day: 19, hour: 20) }
+    var noFast: FastingDisplay { Optional<FastingInfo>.none.display(at: now) }
+
     var body: some View {
         VStack(spacing: 10) {
             Picker("Page", selection: $page) {
@@ -76,6 +97,7 @@ struct WidgetGallery: View {
                 case .activity: activity
                 case .anyDays: anyDaysPage
                 case .dayOld: dayOldPage
+                case .fasting: fastingPage
                 }
             }
         }
@@ -191,6 +213,32 @@ struct WidgetGallery: View {
             lockTile(TodayInline(s: oldFri).font(.system(size: 17, weight: .semibold)), w: 300, h: 26, "Inline: set day")
         }
         .padding(.vertical, 8)
+    }
+
+    /// Fasting (Dec 15): each case at every size. Never a Live Activity (iOS ends those after 8 hours).
+    var fastingPage: some View {
+        VStack(spacing: 18) {
+            fastingRow(hoursLeft, "Fasting, hours left")
+            fastingRow(lastMinutes, "Fasting, the last minutes")
+            fastingRow(dayTwo, "A 3-day fast on day 2")
+            fastingRow(laterToday, "Next fast later today")
+            fastingRow(tomorrow, "Next fast tomorrow")
+            fastingRow(noFast, "Nothing known")
+        }
+        .padding(.vertical, 8)
+    }
+
+    func fastingRow(_ d: FastingDisplay, _ name: String) -> some View {
+        VStack(spacing: 6) {
+            HStack(alignment: .top, spacing: 14) {
+                homeTile(FastingSmall(d: d), w: 158, "Small: \(name)")
+                VStack(spacing: 6) {
+                    lockTile(FastingRectangular(d: d), w: 172, h: 76, "Rectangular")
+                    lockTile(FastingCircular(d: d, background: circleBack), w: 76, h: 76, "Circular")
+                }
+            }
+            lockTile(FastingInline(d: d).font(.system(size: 17, weight: .semibold)), w: 300, h: 26, "Inline: \(name)")
+        }
     }
 
     /// StandBy shows widgets with no background, scaled up on the charging phone turned sideways; the Live Activity
