@@ -78,15 +78,24 @@ import WebKit
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if !loaded { end(waiting: true) }  // the signal dropped: another launch
+        if !loaded { end(waiting: true, missCounts: Self.countsAsMiss(error)) }  // another launch
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if !loaded { end(waiting: true) }
+        if !loaded { end(waiting: true, missCounts: Self.countsAsMiss(error)) }
     }
 
     private func timeUp() {
-        if loaded { ask(final: true) } else { end(waiting: true) }
+        if loaded { return ask(final: true) }
+        end(waiting: true, missCounts: HostMove.countsAsMiss(urlErrorCode: nil, timedOut: true, online: BundleStore.shared.online))
+    }
+
+    /// A load that never finished counts toward `HostMove.maxMisses` only when the old address is blocked or gone with
+    /// the phone online (VirtCore's `HostMove.countsAsMiss`), never for a bad or missing connection.
+    private static func countsAsMiss(_ error: Error) -> Bool {
+        let e = error as NSError
+        return HostMove.countsAsMiss(urlErrorCode: e.domain == NSURLErrorDomain ? e.code : nil, timedOut: false,
+                                     online: BundleStore.shared.online)
     }
 
     private func ask(final: Bool) {
@@ -96,7 +105,7 @@ import WebKit
             Task { @MainActor in
                 guard let self, self.web != nil else { return }
                 // a moment after loading even with nothing waiting, so the page has read what it saved
-                if final || (!waiting && Date().timeIntervalSince(self.loadedAt) >= 1.5) { self.end(waiting: waiting) }
+                if final || (!waiting && Date().timeIntervalSince(self.loadedAt) >= 1.5) { self.end(waiting: waiting, missCounts: false) }
             }
         }
     }
@@ -115,12 +124,12 @@ import WebKit
         w.removeFromSuperview()
     }
 
-    private func end(waiting: Bool) {
+    private func end(waiting: Bool, missCounts: Bool) {
         guard let w = web else { return }
         web = nil
         deadline?.cancel()
         poll?.invalidate()
-        let result = HostMove.after(loaded: loaded, waiting: waiting, tries: Self.tries, misses: Self.misses)
+        let result = HostMove.after(loaded: loaded, waiting: waiting, tries: Self.tries, misses: Self.misses, missCounts: missCounts)
         Self.tries = result.tries
         Self.misses = result.misses
         if result.done { Self.done = true }

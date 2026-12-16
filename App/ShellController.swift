@@ -173,10 +173,23 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// At launch: the saved door, or the first screen. A phone still on the studio's Cloudflare sign-in (Tyler's, from
     /// before Apple sign-in) gets the first screen once, so his Apple ID opens his Training (Door.atLaunch, #732).
     private func pickDoor() {
+        clearLeftoversIfSignedOut()
         if let saved = DoorStore.saved { return launchDoor(saved: saved, usedBefore: true) }
         DoorStore.usedBefore(cookies: web.configuration.websiteDataStore.httpCookieStore) { [weak self] used in
             self?.launchDoor(saved: nil, usedBefore: used)
         }
+    }
+
+    /// At launch with no door saved (signed out, on this build or an older one, whose sign-out clears only the old item
+    /// and the door; or a reinstall), both Keychain items go and a Virt session found there is ended on the server
+    /// (best-effort), so nothing usable is left behind (VirtCore's `AccountPlan.clearsLeftoversAtLaunch`). Never with a
+    /// door saved (someone is signed in), and never before the phone's first unlock, when neither can be read.
+    private func clearLeftoversIfSignedOut() {
+        guard AccountPlan.clearsLeftoversAtLaunch(savedDoor: DoorStore.saved,
+                                                  protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable) else { return }
+        let held = FriendKeeper.load()
+        FriendKeeper.clearAll()
+        if let v = held.virt { Task { await FriendAPI.signOut(v) } }
     }
 
     private func launchDoor(saved: String?, usedBefore: Bool) {
@@ -348,9 +361,10 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             case .check:
                 await self.check(s)
             case .useOld:
-                if let old { self.useSession(old, from: s) }
+                if let old, AccountPlan.movesPageNow(to: .old, busyNow: self.trainingBusy(atLaunch: false)) { self.useSession(old, from: s) }
             case .useVirt:
-                if let virt { self.useSession(virt, from: s) }
+                // a workout started while the server was answering isn't reloaded: the next launch moves it
+                if let virt, AccountPlan.movesPageNow(to: .virt, busyNow: self.trainingBusy(atLaunch: false)) { self.useSession(virt, from: s) }
             case .exchange:
                 let answer = await self.swapSession(s)
                 let theirs = AccountPlan.stillTheirs(doorIsFriend: self.door == .friend, oldNow: FriendKeeper.old.load(), swappedFrom: s)
@@ -392,7 +406,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             // the Virt session is gone for sure: its item goes, the page moves to the old one, and a later launch swaps
             // it again
             FriendKeeper.virt.clear()
-            useSession(old, from: s)
+            if AccountPlan.movesPageNow(to: .old, busyNow: trainingBusy(atLaunch: false)) { useSession(old, from: s) }
         }
     }
 
@@ -423,7 +437,12 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         HandedMemory.last = next.isVirt ? AccountPlan.Use.virt : AccountPlan.Use.old
         installScripts()
         web.stopLoading()
-        if web.url == nil || web.url?.scheme == "about" { loadStart() } else { web.reload() }
+        // where it is once it has shown something; from the start while its first load is still going (a reload then
+        // would load the empty starting document, with no session) or on about:blank (VirtCore's AccountPlan.pageLoad)
+        switch AccountPlan.pageLoad(hasCommittedPage: web.backForwardList.currentItem != nil, scheme: web.url?.scheme) {
+        case .startOver: loadStart()
+        case .reload: web.reload()
+        }
         updateStatusLine()
     }
 
