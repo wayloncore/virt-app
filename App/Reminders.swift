@@ -43,7 +43,10 @@ import VirtCore
                                          options: [])
         // the workout timer's alerts have their own category (no buttons), so the reminders' are never theirs
         let timer = UNNotificationCategory(identifier: TimerAlerts.category, actions: [], intentIdentifiers: [], options: [])
-        UNUserNotificationCenter.current().setNotificationCategories([cat, timer])
+        // and so do fasting's (Dec 15, 2026; App/Fasting.swift): plain alerts, no buttons. This call sets every
+        // category at once, so fasting's is listed here too
+        let fasting = UNNotificationCategory(identifier: FastingPlan.category, actions: [], intentIdentifiers: [], options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([cat, timer, fasting])
     }
 
     /// Puts the week's reminders in place (replacing whatever was scheduled).

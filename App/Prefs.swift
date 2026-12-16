@@ -50,6 +50,15 @@ import VirtCore
         }
     }
 
+    /// After fasting's ask (the page's `fastingAlertsAsk`): iOS's answer, whatever it was, reaches the page as
+    /// `notifications: 'on' | 'off'`, even when nothing else changed.
+    func notificationsAsked() {
+        Task { @MainActor in
+            await self.readNotifications()
+            self.update(force: true)
+        }
+    }
+
     private func readNotifications() async {
         let s = await UNUserNotificationCenter.current().notificationSettings()
         notificationsAllowed = s.authorizationStatus != .denied
