@@ -79,12 +79,18 @@ public struct FriendSession: Codable, Equatable, Sendable {
     /// the friends' host (app.virtstrength.com since build 120; the server takes it on either address). Checked and
     /// signed out on that host, never deleted from the phone. Added field (optional).
     public var owner: Bool?
+    /// A Virt session made by swapping an old one (`exchange`): the old session's mark (`SessionItems.swapMark`, a
+    /// salted SHA-256, never the token), so a later launch can tell whether the old item still holds that session or an
+    /// older build has written another person's there since (`AccountPlan.dropsVirt`). nil for a Virt session from a
+    /// fresh sign-in, and never set on the old item's sessions. Added field (optional).
+    public var from: String?
 
-    public init(token: String, name: String, expires: Double? = nil, owner: Bool? = nil) {
+    public init(token: String, name: String, expires: Double? = nil, owner: Bool? = nil, from: String? = nil) {
         self.token = token
         self.name = name
         self.expires = expires
         self.owner = owner
+        self.from = from
     }
 
     /// An owner session (Tyler's own Training).

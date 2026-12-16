@@ -161,11 +161,12 @@ final class VirtAccountTests: XCTestCase {
 
     /// A phone signed in on build 119 or earlier (an old-path session only), at launch.
     func launchWithAnOldSession(server: AccountsServer?, exchange: (Int, String), busy: Bool)
-        -> (use: AccountPlan.Use, step: AccountPlan.Step, after: AccountPlan.ExchangeStep?) {
-        let use = AccountPlan.pick(virt: false, old: true, oldIsOwner: false, server: server)
+        -> (use: AccountPlan.Use, step: AccountPlan.Step, after: AccountPlan.AfterSwap?) {
+        let use = AccountPlan.launchPick(virt: false, old: true, oldIsOwner: false, server: server, lastHanded: .old, online: true, busy: busy)
         let step = AccountPlan.afterProbe(using: use, oldIsOwner: false, hasVirt: false, hasOld: true, server: server, busy: busy)
         guard step == .exchange else { return (use, step, nil) }
-        return (use, step, AccountPlan.afterExchange(status: exchange.0, body: body(exchange.1), busy: busy))
+        let answer = AccountPlan.readExchange(status: exchange.0, body: body(exchange.1))
+        return (use, step, AccountPlan.afterLaunchSwap(answer, stillTheirs: true, busy: busy))
     }
 
     /// The accounts flag there, missing (a rolled-back server) or unread (no answer), times what `exchange` answers,
@@ -186,9 +187,10 @@ final class VirtAccountTests: XCTestCase {
                     if server == .virt && !busy {
                         XCTAssertEqual(r.step, .exchange, label)
                         switch name {
-                        case "200": XCTAssertEqual(r.after, .keep(FriendSession(token: virtToken, name: "Sam", expires: 1_800_000_000_000)), label)
+                        case "200": XCTAssertEqual(r.after, .useNow(FriendSession(token: virtToken, name: "Sam", expires: 1_800_000_000_000)),
+                                                   "\(label): kept, and the page moves to it now, while online")
                         case "401": XCTAssertEqual(r.after, .signInAgain, "\(label): Sign in with Apple, once")
-                        default: XCTAssertEqual(r.after, .later, "\(label): the old session and path, and again next launch")
+                        default: XCTAssertEqual(r.after, .nothing, "\(label): the old session and path, and again next launch")
                         }
                     } else {
                         XCTAssertEqual(r.step, .check, "\(label): the old session on the old path, as before; never swapped")
@@ -200,46 +202,233 @@ final class VirtAccountTests: XCTestCase {
     }
 
     func testOnlyTheServersOwnSignInAgainAsksForApple() {
-        let x = { (s: Int, b: String, busy: Bool) in AccountPlan.afterExchange(status: s, body: Data(b.utf8), busy: busy) }
-        XCTAssertEqual(x(401, #"{"code":"session"}"#, true), .later, "a workout that started meanwhile: never taken out of it")
-        XCTAssertEqual(x(401, "", false), .signInAgain, "a plain 401")
-        XCTAssertEqual(x(401, #"{"code":"apple"}"#, false), .later, "only the server's own sign-in-again")
-        XCTAssertEqual(x(429, "", false), .later)
-        XCTAssertEqual(x(400, #"{"code":"exchange"}"#, false), .later)
-        XCTAssertEqual(x(404, "", false), .later)
-        XCTAssertEqual(x(500, "", false), .later)
-        XCTAssertEqual(x(200, #"{"ok":true,"token":"\#(oldToken)"}"#, false), .later, "a session that isn't a Virt one is never kept")
-        XCTAssertEqual(x(200, "{}", false), .later)
+        let x = { (s: Int, b: String) in AccountPlan.readExchange(status: s, body: Data(b.utf8)) }
+        XCTAssertEqual(x(401, #"{"code":"session"}"#), .signInAgain)
+        XCTAssertEqual(x(401, ""), .signInAgain, "a plain 401")
+        XCTAssertEqual(x(401, #"{"code":"apple"}"#), .later, "only the server's own sign-in-again")
+        XCTAssertEqual(x(429, ""), .later)
+        XCTAssertEqual(x(400, #"{"code":"exchange"}"#), .later)
+        XCTAssertEqual(x(404, ""), .later)
+        XCTAssertEqual(x(500, ""), .later)
+        XCTAssertEqual(x(200, #"{"ok":true,"token":"\#(oldToken)"}"#), .later, "a session that isn't a Virt one is never kept")
+        XCTAssertEqual(x(200, "{}"), .later)
+        XCTAssertEqual(AccountPlan.afterLaunchSwap(.signInAgain, stillTheirs: true, busy: true), .nothing,
+                       "a workout that started meanwhile: never taken out of it")
+        XCTAssertEqual(AccountPlan.afterLaunchSwap(.signInAgain, stillTheirs: false, busy: false), .nothing, "the person left already")
+    }
+
+    /// M1: a swap that answers after the person signed out or deleted is never kept, and is ended on the server; H1:
+    /// one that answers while they're still here moves the page to it now, unless a workout or walk is going.
+    func testASwapIsKeptOnlyWhileThePersonIsStillHere() {
+        let v = FriendSession(token: virtToken, name: "Sam")
+        let old = FriendSession(token: oldToken, name: "Sam")
+        XCTAssertEqual(AccountPlan.afterLaunchSwap(.swapped(v), stillTheirs: true, busy: false), .useNow(v))
+        XCTAssertEqual(AccountPlan.afterLaunchSwap(.swapped(v), stillTheirs: true, busy: true), .keepForNext(v))
+        XCTAssertEqual(AccountPlan.afterLaunchSwap(.swapped(v), stillTheirs: false, busy: false), .discard(v))
+        XCTAssertEqual(AccountPlan.afterLaunchSwap(.swapped(v), stillTheirs: false, busy: true), .discard(v))
+        XCTAssertEqual(AccountPlan.afterLaunchSwap(.later, stillTheirs: true, busy: false), .nothing)
+        XCTAssertTrue(AccountPlan.stillTheirs(doorIsFriend: true, oldNow: old, swappedFrom: old))
+        XCTAssertFalse(AccountPlan.stillTheirs(doorIsFriend: false, oldNow: old, swappedFrom: old), "signed out: the door closed")
+        XCTAssertFalse(AccountPlan.stillTheirs(doorIsFriend: true, oldNow: nil, swappedFrom: old), "signed out or deleted: the old item is empty")
+        XCTAssertFalse(AccountPlan.stillTheirs(doorIsFriend: true, oldNow: FriendSession(token: String(repeating: "e1", count: 32), name: "B"), swappedFrom: old),
+                       "someone else's session now")
+        XCTAssertTrue(AccountPlan.stillTheirs(doorIsFriend: true, oldNow: FriendSession(token: oldToken, name: "Sam", expires: 5), swappedFrom: old),
+                      "the same session, whatever else changed")
     }
 
     func testAVirtSessionAtLaunch() {
         let s = AccountPlan.afterProbe
         // using, oldIsOwner, hasVirt, hasOld, server, busy
-        XCTAssertEqual(s(.virt, false, true, true, .virt, false), .check, "Virt's own `me`: only a 401 there signs out")
+        XCTAssertEqual(s(.virt, false, true, true, .virt, false), .check, "Virt's own `me`")
         XCTAssertEqual(s(.virt, false, true, false, .virt, true), .check)
         XCTAssertEqual(s(.virt, false, true, true, nil, false), .nothing, "no answer: Virt's path isn't asked")
         XCTAssertEqual(s(.virt, false, true, true, .old, false), .useOld, "a rolled-back server: the old session, now")
-        XCTAssertEqual(s(.virt, false, true, true, .old, true), .nothing, "not mid-workout: from the next launch")
+        XCTAssertEqual(s(.virt, false, true, true, .old, true), .useOld,
+                       "M4: mid-workout too: the page can't work with a Virt session there, and the workout is in its storage")
         XCTAssertEqual(s(.virt, false, true, false, .old, false), .nothing, "no old session: nobody is signed out")
         XCTAssertEqual(s(.old, true, false, true, .virt, false), .check, "Tyler's owner session: checked, never swapped")
-        XCTAssertEqual(s(.old, false, true, true, .virt, false), .check, "a Virt session is kept already: no second swap")
+        XCTAssertEqual(s(.old, false, true, true, .virt, false), .useVirt, "H1: a Virt session is kept already: the page moves to it")
+        XCTAssertEqual(s(.old, false, true, true, .virt, true), .check, "but not with a workout or walk going")
+        XCTAssertEqual(s(.old, false, false, true, .virt, true), .check, "and nothing is swapped then")
         XCTAssertEqual(s(.neither, false, false, false, .virt, false), .nothing)
         // the next launch after a rolled-back server starts with the old session; once it's back, with Virt's
         XCTAssertEqual(AccountPlan.pick(virt: true, old: true, oldIsOwner: false, server: .old), .old)
         XCTAssertEqual(AccountPlan.pick(virt: true, old: true, oldIsOwner: false, server: .virt), .virt)
     }
 
+    // MARK: - H1: the page keeps its offline copy for the session it had
+
+    func testTheLaunchHandsThePageTheSessionItHadWhenOfflineOrMidWorkout() {
+        let p = AccountPlan.launchPick
+        // virt, old, oldIsOwner, server, lastHanded, online, busy
+        XCTAssertEqual(p(true, true, false, .virt, .old, false, false), .old, "no signal: the session its copy is for")
+        XCTAssertEqual(p(true, true, false, .virt, .old, true, true), .old, "a workout going: the same, so it stays reachable")
+        XCTAssertEqual(p(true, true, false, .virt, .old, true, false), .virt, "online, nothing going: Virt's own")
+        XCTAssertEqual(p(true, true, false, .virt, .virt, false, false), .virt)
+        XCTAssertEqual(p(true, false, false, .virt, .old, false, false), .virt, "the one it had is gone: what there is")
+        XCTAssertEqual(p(false, true, false, .virt, .virt, false, true), .old)
+        XCTAssertEqual(p(true, true, false, .old, .virt, false, false), .virt, "offline on a rolled-back server: still its copy's session")
+        XCTAssertEqual(p(true, true, false, .old, .virt, true, false), .old, "online: the old one works there")
+        XCTAssertEqual(p(true, true, false, .virt, nil, false, false), .virt, "never handed before: the usual pick")
+        XCTAssertEqual(p(true, true, true, .virt, .virt, false, false), .old, "Tyler's owner session always")
+        XCTAssertEqual(p(false, false, false, .virt, .old, false, false), .neither)
+        XCTAssertEqual(SessionItems.handedKey, "virt.account.handed")
+        XCTAssertEqual(AccountPlan.Use(rawValue: "virt"), .virt, "only which item is kept, never a token")
+        XCTAssertEqual(AccountPlan.Use(rawValue: "old"), .old)
+        XCTAssertNil(AccountPlan.Use(rawValue: "something newer"))
+    }
+
+    // MARK: - M3: a Virt item an older build has made someone else's
+
+    func testSwapMarkIsSHA256WithVirtsSalt() {
+        // the standard's own examples (FIPS 180-4), and a message longer than one block
+        XCTAssertEqual(SHA256Hex.of(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        XCTAssertEqual(SHA256Hex.of("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        XCTAssertEqual(SHA256Hex.of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+                       "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+        XCTAssertEqual(SHA256Hex.of(String(repeating: "a", count: 1000)), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3")
+        XCTAssertEqual(SessionItems.swapMark(of: oldToken), "3cd9e31dcd88868955dac1b1049175e65416863b3820eff9e06d5a814e44d39a")
+        XCTAssertFalse(SessionItems.swapMark(of: oldToken).contains(oldToken), "never the token")
+        XCTAssertNotEqual(SessionItems.swapMark(of: oldToken), SHA256Hex.of(oldToken), "not the hash the server keeps")
+    }
+
+    func testAVirtItemIsDroppedWhenAnOlderBuildWroteTheOldItemSince() throws {
+        let a = FriendSession(token: oldToken, name: "A")
+        let b = FriendSession(token: String(repeating: "e1", count: 32), name: "B")
+        let swappedFromA = FriendSession(token: virtToken, name: "A", from: SessionItems.swapMark(of: a.token))
+        let fresh = FriendSession(token: virtToken, name: "A")
+        XCTAssertFalse(AccountPlan.dropsVirt(virt: swappedFromA, old: a), "the old item still holds the session it came from")
+        XCTAssertTrue(AccountPlan.dropsVirt(virt: swappedFromA, old: b), "120 swapped A, 119 signed A out and B in, 120 again")
+        XCTAssertFalse(AccountPlan.dropsVirt(virt: swappedFromA, old: nil), "the old item empty: nothing newer")
+        XCTAssertFalse(AccountPlan.dropsVirt(virt: fresh, old: nil), "a fresh Virt sign-in empties the old item")
+        XCTAssertTrue(AccountPlan.dropsVirt(virt: fresh, old: b), "any session there since a fresh Virt sign-in came from an older build")
+        XCTAssertTrue(AccountPlan.dropsVirt(virt: swappedFromA, old: FriendSession(token: ownerToken, name: "Tyler", owner: true)))
+        XCTAssertFalse(AccountPlan.dropsVirt(virt: nil, old: b))
+        // the mark is an added, optional field: the old item's JSON is as before, and an older copy reads
+        let oldJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(a.encoded())) as? [String: Any])
+        XCTAssertNil(oldJSON["from"], "the old item's sessions never carry it")
+        let back = try XCTUnwrap(FriendSession.decode(try XCTUnwrap(swappedFromA.encoded())))
+        XCTAssertEqual(back.from, SessionItems.swapMark(of: a.token))
+        XCTAssertNil(try XCTUnwrap(FriendSession.decode(Data(#"{"token":"\#(virtToken)","name":"A"}"#.utf8))).from)
+    }
+
+    // MARK: - L3: a Virt 401 tries the old session first
+
+    func testAVirt401TriesTheOldSessionBeforeSigningOut() {
+        let c = AccountPlan.afterCheck
+        // using, answer, hasOld, oldIsOwner
+        XCTAssertEqual(c(.virt, true, true, false), .fine)
+        XCTAssertEqual(c(.virt, nil, true, false), .fine, "no answer: nobody is signed out")
+        XCTAssertEqual(c(.virt, false, true, false), .tryOld)
+        XCTAssertEqual(c(.virt, false, false, false), .ranOut, "no old session to try")
+        XCTAssertEqual(c(.old, false, true, false), .ranOut, "the old session itself is gone")
+        XCTAssertEqual(c(.old, false, true, true), .ranOut, "Tyler's owner session")
+        XCTAssertEqual(AccountPlan.afterOldCheck(true), .dropVirtUseOld)
+        XCTAssertEqual(AccountPlan.afterOldCheck(nil), .dropVirtUseOld, "the Virt one is gone for sure; the old one may work")
+        XCTAssertEqual(AccountPlan.afterOldCheck(false), .ranOut)
+    }
+
+    // MARK: - M2: Delete account deletes only Virt
+
+    func testDeleteGoesOnlyWhereItDeletesOnlyVirt() {
+        let d = AccountPlan.deletePlan
+        // hasVirt, hasOld, oldIsOwner, server (a fresh answer)
+        XCTAssertEqual(d(true, true, false, .virt), .virt)
+        XCTAssertEqual(d(true, false, false, .virt), .virt)
+        XCTAssertEqual(d(false, true, false, .virt), .swapThenVirt, "only an old session: swapped first, never the old path")
+        XCTAssertEqual(d(false, true, false, nil), .cannotTell, "no answer: nothing is sent")
+        XCTAssertEqual(d(true, true, false, nil), .virt)
+        XCTAssertEqual(d(false, true, false, .old), .old, "only a server with no Virt accounts gets the old path")
+        XCTAssertEqual(d(true, true, false, .old), .old)
+        XCTAssertEqual(d(true, false, false, .old), .virt)
+        XCTAssertEqual(d(false, true, true, .virt), .notHere, "Tyler's owner session")
+        XCTAssertEqual(d(false, false, false, .virt), .notHere)
+        let v = FriendSession(token: virtToken, name: "Sam")
+        XCTAssertEqual(AccountPlan.afterDeleteSwap(.swapped(v)), .deleteWith(v))
+        XCTAssertEqual(AccountPlan.afterDeleteSwap(.signInAgain), .signInFirst, "nothing deleted; Sign in with Apple, then delete")
+        XCTAssertEqual(AccountPlan.afterDeleteSwap(.later), .notDeleted, "a swap that didn't go through: not deleted, Try again")
+        XCTAssertTrue(DeleteAnswer.notDeleted.canRetry)
+        // the matrix: never the old path unless the server said it has no Virt accounts
+        for hasVirt in [false, true] {
+            for hasOld in [false, true] {
+                for server in [AccountsServer.virt, .old, nil] as [AccountsServer?] {
+                    if d(hasVirt, hasOld, false, server) == .old { XCTAssertEqual(server, .old, "\(hasVirt) \(hasOld)") }
+                }
+            }
+        }
+    }
+
+    // MARK: - L4: a friend's sign-out leaves only the studio's records
+
+    func testASignOutRemovesEveryRecordButTheStudios() {
+        for gone in ["virtstrength.com", "app.virtstrength.com", "time2play.live", "train", "virt-app://train", "", "apple.com"] {
+            XCTAssertTrue(AccountPlan.removesRecord(displayName: gone), gone)
+        }
+        for kept in ["tyleralocke.com", "studio.tyleralocke.com", "cloudflareaccess.com", "TylerALocke.com"] {
+            XCTAssertFalse(AccountPlan.removesRecord(displayName: kept), kept)
+        }
+        XCTAssertTrue(AccountPlan.removesRecord(displayName: "nottyleralocke.com"), "a look-alike isn't the studio")
+    }
+
+    // MARK: - The app's orchestration (read from the source)
+
+    func testLeavingStopsTheFlushFirstAndUsesTheRules() throws {
+        let shell = try XCTUnwrap(source("App/ShellController.swift"), "the app's sources aren't next to the package")
+        let leave = try XCTUnwrap(shell.range(of: "func leaveDoor(why: AccountPlan.Leave = .signOut) {"))
+        let body = String(shell[leave.upperBound...].prefix(400))
+        XCTAssertTrue(body.contains("mover?.cancel()"), "L2: the hidden page stops before anything is wiped")
+        let cancel = try XCTUnwrap(body.range(of: "mover?.cancel()"))
+        XCTAssertNil(body[..<cancel.lowerBound].range(of: "FriendKeeper"), "L2: before the sessions go")
+        XCTAssertTrue(shell.contains("records.filter { AccountPlan.removesRecord(displayName: $0.displayName) }"), "L4")
+        XCTAssertTrue(shell.contains("AccountPlan.launchPick("), "H1")
+        XCTAssertTrue(shell.contains("AccountPlan.afterLaunchSwap(answer, stillTheirs: theirs"), "M1")
+        XCTAssertTrue(shell.contains("AccountPlan.dropsVirt("), "M3")
+        XCTAssertTrue(shell.contains("AccountPlan.deletePlan("), "M2")
+        XCTAssertTrue(shell.contains("AccountPlan.afterCheck("), "L3")
+        XCTAssertTrue(shell.contains("HostMove.isOldRecord(displayName: $0.displayName)"), "M5")
+        // L3: one exchange at a time
+        XCTAssertEqual(shell.components(separatedBy: "FriendAPI.exchange(").count - 1, 1, "every swap goes through swapSession(_:)")
+        // H1: what the page was handed is kept as which item only
+        XCTAssertTrue(shell.contains("HandedMemory.last = use"))
+        let account = try XCTUnwrap(source("App/Account.swift"))
+        XCTAssertTrue(account.contains("UserDefaults.standard.set(newValue?.rawValue, forKey: SessionItems.handedKey)"))
+    }
+
+    func testAccountCallsNeverFollowARedirect() throws {
+        let account = try XCTUnwrap(source("App/Account.swift"), "the app's sources aren't next to the package")
+        XCTAssertTrue(account.contains("URLSession.shared.data(for: req, delegate: NoRedirects.shared)"), "L5")
+        XCTAssertEqual(account.components(separatedBy: "URLSession.shared.data(for:").count - 1, 1, "every account call goes through send")
+        let start = try XCTUnwrap(account.range(of: "final class NoRedirects"))
+        let body = String(account[start.lowerBound...].prefix(500))
+        XCTAssertTrue(body.contains("willPerformHTTPRedirection"))
+        XCTAssertTrue(body.contains("completionHandler(nil)"))
+    }
+
+    func testOnlyTheTestFlightBuildRequiresABundle() throws {
+        let tf = try XCTUnwrap(source(".github/workflows/testflight.yml"), "the workflows aren't next to the package")
+        let mac = try XCTUnwrap(source(".github/workflows/mac.yml"))
+        XCTAssertTrue(tf.contains("python3 scripts/fetch_bundle.py --require"), "M6: a TestFlight build never ships without one")
+        XCTAssertFalse(mac.contains("--require"), "the Mac test run still works before the website deploy")
+        let fetch = try XCTUnwrap(source("scripts/fetch_bundle.py"))
+        XCTAssertTrue(fetch.contains("if status == 404 and args.require:"))
+        XCTAssertTrue(fetch.contains(#"HOST = "app.virtstrength.com""#))
+    }
+
     // MARK: - Leaving: sign out, delete, ran out, sign in again
 
     func testLeavingDropsBothSessions() {
-        for l in [AccountPlan.Leave.signOut, .deleted, .ranOut, .signInAgain] {
+        for l in [AccountPlan.Leave.signOut, .deleted, .ranOut, .signInAgain, .signInToDelete] {
             XCTAssertEqual(Set(l.forgets), [SessionItems.virtService, SessionItems.oldService], "\(l): both items go")
         }
         XCTAssertTrue(AccountPlan.Leave.signOut.signsOutOnServer)
         XCTAssertTrue(AccountPlan.Leave.deleted.signsOutOnServer, "the old session of an account the delete kept ends too")
         XCTAssertFalse(AccountPlan.Leave.ranOut.signsOutOnServer)
         XCTAssertFalse(AccountPlan.Leave.signInAgain.signsOutOnServer)
+        XCTAssertFalse(AccountPlan.Leave.signInToDelete.signsOutOnServer)
         XCTAssertTrue(AccountPlan.Leave.signInAgain.keepsPageData, "the same person: a workout the page hasn't sent stays")
+        XCTAssertTrue(AccountPlan.Leave.signInToDelete.keepsPageData, "nothing was deleted, so nothing on the phone goes either")
+        XCTAssertEqual(AccountPlan.Leave.signInToDelete.note,
+                       "Nothing was deleted. Sign in with Apple again, then you can delete your account in Settings.")
         for l in [AccountPlan.Leave.signOut, .deleted, .ranOut] { XCTAssertFalse(l.keepsPageData, "\(l)") }
         XCTAssertNil(AccountPlan.Leave.signOut.note)
         XCTAssertEqual(AccountPlan.Leave.deleted.note, "Your Virt account and everything in it are deleted.")
@@ -257,7 +446,7 @@ final class VirtAccountTests: XCTestCase {
         XCTAssertEqual(DeleteAnswer.read(status: 401, body: body(#"{"ok":false,"error":"Sign in again.","code":"session"}"#)), .signInInvalid)
         XCTAssertEqual(DeleteAnswer.read(status: 500, body: Data()), .notFinished)
         XCTAssertEqual(DeleteAnswer.read(status: 404, body: Data()), .notFinished)
-        for a in [DeleteAnswer.notDeleted, .notFinished, .noAnswer, .signInInvalid, .cancelled, .notHere] {
+        for a in [DeleteAnswer.notDeleted, .notFinished, .noAnswer, .signInInvalid, .cancelled, .notHere, .signInFirst] {
             XCTAssertFalse(a.message.contains("are deleted"), "\(a) never says it's deleted")
             XCTAssertNotEqual(a.message, DeleteAnswer.deleted.message)
         }
@@ -266,20 +455,44 @@ final class VirtAccountTests: XCTestCase {
         XCTAssertTrue(DeleteAnswer.notDeleted.canRetry, "and offers to try again")
         XCTAssertTrue(DeleteAnswer.notFinished.canRetry)
         XCTAssertTrue(DeleteAnswer.noAnswer.canRetry)
-        for a in [DeleteAnswer.deleted, .signInInvalid, .cancelled, .notHere] { XCTAssertFalse(a.canRetry, "\(a)") }
+        for a in [DeleteAnswer.deleted, .signInInvalid, .cancelled, .notHere, .signInFirst] { XCTAssertFalse(a.canRetry, "\(a)") }
+        XCTAssertTrue(DeleteAnswer.deleted.leftTheDoor)
+        XCTAssertTrue(DeleteAnswer.signInFirst.leftTheDoor, "the first screen says what happened: no alert over it")
+        for a in [DeleteAnswer.notDeleted, .notFinished, .noAnswer, .signInInvalid, .cancelled, .notHere] { XCTAssertFalse(a.leftTheDoor, "\(a)") }
+        XCTAssertTrue(DeleteAnswer.signInFirst.message.hasPrefix("Nothing was deleted."))
     }
 
     // MARK: - The move off the old address
 
     func testTheMoveOffTheOldAddress() {
         let s = HostMove.step
-        // done, hasSession, guest, online, busy
-        XCTAssertEqual(s(false, true, false, true, false), .run)
-        XCTAssertEqual(s(true, true, false, true, false), .go, "once")
-        XCTAssertEqual(s(false, false, false, true, false), .go, "no session: nothing to send with, and not marked done")
-        XCTAssertEqual(s(false, true, true, true, false), .go, "never for a guest")
-        XCTAssertEqual(s(false, true, false, false, false), .later, "no signal: a later launch")
-        XCTAssertEqual(s(false, true, false, true, true), .later, "never with a workout or walk going")
+        // done, hasSession, guest, online, busy, hasOldData
+        XCTAssertEqual(s(false, true, false, true, false, true), .run)
+        XCTAssertEqual(s(true, true, false, true, false, true), .go, "once")
+        XCTAssertEqual(s(false, false, false, true, false, true), .go, "no session: nothing to send with, and not marked done")
+        XCTAssertEqual(s(false, true, true, true, false, true), .go, "never for a guest")
+        XCTAssertEqual(s(false, true, false, false, false, true), .later, "no signal: a later launch")
+        XCTAssertEqual(s(false, true, false, true, true, true), .later, "never with a workout or walk going")
+        XCTAssertEqual(s(false, true, false, true, false, false), .doneAndGo, "M5: nothing of the old address here: done, no load")
+        XCTAssertEqual(s(false, true, false, false, true, false), .doneAndGo, "with or without a signal")
+        XCTAssertTrue(HostMove.isOldRecord(displayName: "time2play.live"))
+        XCTAssertTrue(HostMove.isOldRecord(displayName: "train.time2play.live"))
+        XCTAssertTrue(HostMove.isOldRecord(displayName: "Time2Play.live"))
+        XCTAssertFalse(HostMove.isOldRecord(displayName: "virtstrength.com"))
+        XCTAssertFalse(HostMove.isOldRecord(displayName: "nottime2play.live"))
+        XCTAssertFalse(HostMove.isOldRecord(displayName: "tyleralocke.com"))
+        // M5: a load that never finishes counts, three of them and it's done; one that finished counts its tries
+        XCTAssertTrue(HostMove.after(loaded: false, waiting: true, tries: 0, misses: 0) == (false, 0, 1))
+        XCTAssertTrue(HostMove.after(loaded: false, waiting: true, tries: 1, misses: 1) == (false, 1, 2))
+        XCTAssertTrue(HostMove.after(loaded: false, waiting: true, tries: 1, misses: 2) == (true, 1, 3), "never every launch for ever")
+        XCTAssertTrue(HostMove.after(loaded: true, waiting: false, tries: 0, misses: 2) == (true, 0, 2), "sent, or nothing to send")
+        XCTAssertTrue(HostMove.after(loaded: true, waiting: true, tries: 0, misses: 0) == (false, 1, 0))
+        XCTAssertTrue(HostMove.after(loaded: true, waiting: true, tries: 2, misses: 0) == (true, 3, 0), "three tries")
+        XCTAssertEqual(HostMove.maxMisses, 3)
+        XCTAssertEqual(HostMove.missesKey, "virt.host-move-misses")
+        // L6: a walk waiting at the old address counts as much as a workout
+        XCTAssertTrue(HostMove.waitingScript.contains("studio.gym.queue"))
+        XCTAssertTrue(HostMove.waitingScript.contains("studio.training.walks-waiting"))
         XCTAssertTrue(HostMove.allows(URL(string: "https://train.time2play.live/")))
         XCTAssertTrue(HostMove.allows(URL(string: "https://train.time2play.live/try")))
         XCTAssertFalse(HostMove.allows(URL(string: "http://train.time2play.live/")))
@@ -290,7 +503,7 @@ final class VirtAccountTests: XCTestCase {
         // its own keys: the build before's move is left exactly as it was
         XCTAssertEqual(HostMove.doneKey, "virt.host-moved")
         XCTAssertEqual(HostMove.triesKey, "virt.host-move-tries")
-        for k in [HostMove.doneKey, HostMove.triesKey] {
+        for k in [HostMove.doneKey, HostMove.triesKey, HostMove.missesKey] {
             XCTAssertFalse([BundleMove.doneKey, BundleMove.triesKey].contains(k), k)
         }
         // bounded: the earlier move's own time and tries
@@ -339,8 +552,9 @@ final class VirtAccountTests: XCTestCase {
         let start = try XCTUnwrap(account.range(of: "static func keepSwapped"))
         let rest = account[start.lowerBound...]
         let keepSwapped = String(rest[..<(rest.range(of: "\n    }")?.lowerBound ?? rest.endIndex)])
-        XCTAssertTrue(keepSwapped.contains("virt.save(s)"))
-        XCTAssertFalse(keepSwapped.contains("old."), "the old item isn't touched by a swap")
+        XCTAssertTrue(keepSwapped.contains("kept.from = SessionItems.swapMark(of: old.token)"), "M3: its mark of the old session")
+        XCTAssertTrue(keepSwapped.contains("virt.save(kept)"))
+        XCTAssertFalse(keepSwapped.contains("old.save") || keepSwapped.contains("old.clear"), "the old item isn't touched by a swap")
     }
 
     func testSignOutAndDeleteDropBothSessionsInTheApp() throws {
@@ -362,6 +576,9 @@ final class VirtAccountTests: XCTestCase {
         XCTAssertTrue(move.contains("HostMove.handoverScript(token: session.token)"))
         XCTAssertTrue(move.contains("HostMove.allows(action.request.url)"))
         XCTAssertTrue(move.contains("BundleCheck.moveSeconds"), "bounded time")
+        XCTAssertTrue(move.contains("HostMove.waitingScript"), "L6: workouts and walks")
+        XCTAssertTrue(move.contains("HostMove.after(loaded: loaded, waiting: waiting, tries: Self.tries, misses: Self.misses)"), "M5: misses count")
+        XCTAssertTrue(move.contains("func cancel()"), "L2: a leave can stop it")
     }
 
     /// Nothing a person reads in Virt says Time2Play (Tyler, Dec 5): no line of the app's code, the widgets' or
@@ -379,8 +596,8 @@ final class VirtAccountTests: XCTestCase {
         for line in yml.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
             XCTAssertFalse(line.lowercased().contains("time2play") && !line.contains("train.time2play.live"), line)
         }
-        let answers: [DeleteAnswer] = [.deleted, .notDeleted, .notFinished, .noAnswer, .signInInvalid, .cancelled, .notHere]
-        let leaves: [AccountPlan.Leave] = [.signOut, .deleted, .ranOut, .signInAgain]
+        let answers: [DeleteAnswer] = [.deleted, .notDeleted, .notFinished, .noAnswer, .signInInvalid, .cancelled, .notHere, .signInFirst]
+        let leaves: [AccountPlan.Leave] = [.signOut, .deleted, .ranOut, .signInAgain, .signInToDelete]
         var words: [String] = answers.map { $0.message }
         words.append(contentsOf: leaves.compactMap { $0.note })
         for w in words { XCTAssertFalse(w.lowercased().contains("time2play"), w) }
