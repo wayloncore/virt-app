@@ -2,14 +2,14 @@ import UIKit
 import VirtCore
 import WebKit
 
-/// The move to Virt's own address (build 120; the rules are VirtCore's `HostMove`, with `BundleMove`'s `after` and
-/// `waitingScript`, as the earlier move from the old way used them): on a launch with a session, a signal and no
-/// workout or walk going, the old address's page (https://train.time2play.live/) is loaded once in a web view nobody
-/// sees, with the session handed over to that page only, so it can send a workout it had saved on the phone, in that
-/// address's own storage. It gets up to 10 seconds, less when it has nothing waiting. Then Training opens (from the
-/// bundle, or from app.virtstrength.com), and the old address is never loaded again.
-/// Its own keys (`HostMove.doneKey`, `triesKey`): the earlier move's (`BundleMove.doneKey`) are left as they were for
-/// the build before.
+/// The move to Virt's own address (build 120; the rules are VirtCore's `HostMove`, its tries rule `BundleMove`'s, as
+/// the earlier move from the old way used it): on a launch with a session, a signal, no workout or walk going and
+/// something of that address kept on the phone, the old address's page (https://train.time2play.live/) is loaded once
+/// in a web view nobody sees, with the session handed over to that page only, so it can send a workout or walk it had
+/// saved on the phone, in that address's own storage. It gets up to 10 seconds, less when it has nothing waiting. Then
+/// Training opens (from the bundle, or from app.virtstrength.com), and the old address is never loaded again.
+/// Its own keys (`HostMove.doneKey`, `triesKey`, `missesKey`): the earlier move's (`BundleMove.doneKey`) are left as
+/// they were for the build before.
 @MainActor final class OldPageMove: NSObject, WKNavigationDelegate {
     static var done: Bool {
         get { UserDefaults.standard.bool(forKey: HostMove.doneKey) }
@@ -19,6 +19,12 @@ import WebKit
     private static var tries: Int {
         get { UserDefaults.standard.integer(forKey: HostMove.triesKey) }
         set { UserDefaults.standard.set(newValue, forKey: HostMove.triesKey) }
+    }
+
+    /// Loads that never finished (the old address blocked, gone or too slow): `HostMove.maxMisses` of them and it's done.
+    private static var misses: Int {
+        get { UserDefaults.standard.integer(forKey: HostMove.missesKey) }
+        set { UserDefaults.standard.set(newValue, forKey: HostMove.missesKey) }
     }
 
     private var web: WKWebView?
@@ -85,7 +91,7 @@ import WebKit
 
     private func ask(final: Bool) {
         guard let web else { return }
-        web.evaluateJavaScript(BundleMove.waitingScript) { [weak self] value, _ in
+        web.evaluateJavaScript(HostMove.waitingScript) { [weak self] value, _ in
             let waiting = (value as? Bool) ?? true
             Task { @MainActor in
                 guard let self, self.web != nil else { return }
@@ -95,13 +101,28 @@ import WebKit
         }
     }
 
+    /// Stops it now, someone leaving the door: the hidden page goes with its session (it can't send it or set its
+    /// cookie again after the wipe), nothing is counted or marked, and `then` isn't called.
+    func cancel() {
+        guard let w = web else { return }
+        web = nil
+        then = nil
+        deadline?.cancel()
+        poll?.invalidate()
+        w.navigationDelegate = nil
+        w.stopLoading()
+        w.configuration.userContentController.removeAllUserScripts()
+        w.removeFromSuperview()
+    }
+
     private func end(waiting: Bool) {
         guard let w = web else { return }
         web = nil
         deadline?.cancel()
         poll?.invalidate()
-        let result = BundleMove.after(loaded: loaded, waiting: waiting, tries: Self.tries)
+        let result = HostMove.after(loaded: loaded, waiting: waiting, tries: Self.tries, misses: Self.misses)
         Self.tries = result.tries
+        Self.misses = result.misses
         if result.done { Self.done = true }
         w.navigationDelegate = nil
         w.stopLoading()

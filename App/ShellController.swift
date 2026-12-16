@@ -196,10 +196,16 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         guest = false
         friendSession = nil
         if d == .friend {
-            // the session the page gets: Virt's own, or the old one (Tyler's owner session, a server without Virt's
-            // accounts, or not swapped yet); none usable in either item: sign in again
+            // a Virt item an older build has made someone else's goes first (VirtCore's AccountPlan.dropsVirt)
+            dropVirtIfNotTheirs()
+            // the session the page gets (AccountPlan.launchPick): with no signal or a workout going, the one it had last
+            // time, so it opens on its own copy; otherwise Virt's own, or the old one (Tyler's owner session, a server
+            // without Virt's accounts, or not swapped yet); none usable in either item: sign in again
             let (old, virt) = Self.usableSessions()
-            switch AccountPlan.pick(virt: virt != nil, old: old != nil, oldIsOwner: old?.isOwner == true, server: AccountsMemory.last) {
+            let use = AccountPlan.launchPick(virt: virt != nil, old: old != nil, oldIsOwner: old?.isOwner == true,
+                                             server: AccountsMemory.last, lastHanded: HandedMemory.last,
+                                             online: BundleStore.shared.online, busy: trainingBusy(atLaunch: true))
+            switch use {
             case .virt: friendSession = virt
             case .old: friendSession = old
             case .neither:
@@ -207,6 +213,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                 DoorStore.leave()
                 return openDoor(nil, note: AccountPlan.Leave.ranOut.note)
             }
+            HandedMemory.last = use
         }
         door = d
         if d == .tyler { DoorStore.studioUsed = true }
@@ -225,6 +232,15 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         return (held.old.flatMap { $0.usable(now: now) ? $0 : nil }, held.virt.flatMap { $0.usable(now: now) ? $0 : nil })
     }
 
+    /// The Virt item, when an older build has written another session into the old item since it was kept
+    /// (VirtCore's `AccountPlan.dropsVirt`): it goes, and is ended on the server (best-effort).
+    private func dropVirtIfNotTheirs() {
+        let held = FriendKeeper.load()
+        guard AccountPlan.dropsVirt(virt: held.virt, old: held.old), let v = held.virt else { return }
+        FriendKeeper.virt.clear()
+        Task { await FriendAPI.signOut(v) }
+    }
+
     /// A workout or a walk is going (or, at launch, was when Virt last ran): nothing about the account is swapped,
     /// switched or asked again then.
     private func trainingBusy(atLaunch: Bool) -> Bool {
@@ -233,22 +249,34 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     /// Opens Training. On a phone signed in on the friends' door, the old address (train.time2play.live) is first
-    /// loaded once where nobody sees it, to send a workout a page there may have saved on the phone (VirtCore's
-    /// `HostMove`, build 120: neither the bundle's page nor app.virtstrength.com can see that storage). With no
-    /// signal, or a workout or walk going, that waits for a later launch, and Training opens now.
+    /// loaded once where nobody sees it, to send a workout or walk a page there may have saved on the phone (VirtCore's
+    /// `HostMove`, build 120: neither the bundle's page nor app.virtstrength.com can see that storage). Only when
+    /// WebKit keeps something for that address here (none: done for good). With no signal, or a workout or walk going,
+    /// that waits for a later launch, and Training opens now.
     private func startTraining() {
-        guard !guest, !testing, let s = friendSession else { return loadStart() }
-        switch HostMove.step(done: OldPageMove.done, hasSession: true, guest: guest, online: BundleStore.shared.online,
-                             busy: trainingBusy(atLaunch: true)) {
-        case .go, .later:
-            loadStart()
-        case .run:
-            let move = OldPageMove()
-            mover = move
-            move.run(session: s, behind: view) { [weak self] in
-                guard let self else { return }
-                self.mover = nil
-                if self.door == .friend, self.friendSession == s { self.loadStart() }
+        guard !guest, !testing, let s = friendSession, !OldPageMove.done else { return loadStart() }
+        let busy = trainingBusy(atLaunch: true)
+        let data = web.configuration.websiteDataStore
+        data.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { [weak self] records in
+            guard let self else { return }
+            // someone left (or the page moved to another session) meanwhile: whatever did that loads what's next
+            guard self.door == .friend, self.friendSession == s else { return }
+            let hasOld = records.contains { HostMove.isOldRecord(displayName: $0.displayName) }
+            switch HostMove.step(done: OldPageMove.done, hasSession: true, guest: self.guest, online: BundleStore.shared.online,
+                                 busy: busy, hasOldData: hasOld) {
+            case .go, .later:
+                self.loadStart()
+            case .doneAndGo:
+                OldPageMove.done = true
+                self.loadStart()
+            case .run:
+                let move = OldPageMove()
+                self.mover = move
+                move.run(session: s, behind: self.view) { [weak self] in
+                    guard let self else { return }
+                    self.mover = nil
+                    if self.door == .friend, self.friendSession == s { self.loadStart() }
+                }
             }
         }
     }
@@ -299,8 +327,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     /// After Training has opened on a friend's door (never in the test build, whose session is made up): asks the
     /// server whether it has Virt's own accounts, then does what VirtCore's `AccountPlan` says with the answer: checks
-    /// the session where it lives (only a 401 signs out), swaps an old session for a Virt one once (`exchange`, never
-    /// with a workout or walk going), or, on a server without Virt's accounts, goes back to the old session. No answer
+    /// the session where it lives (a Virt 401 tries the old session before anyone is signed out), swaps an old session
+    /// for a Virt one once and moves the page to it while online (never with a workout or walk going), moves the page to
+    /// a Virt session already kept, or, on a server without Virt's accounts, goes back to the old session. No answer
     /// changes nothing, and nobody is signed out for an outage or a server that was rolled back.
     private func checkFriend() {
         if testing { return }
@@ -317,33 +346,85 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             case .nothing:
                 return
             case .check:
-                if await FriendAPI.check(s) == false, self.door == .friend, self.friendSession == s {
-                    self.leaveDoor(why: .ranOut)
-                }
+                await self.check(s)
             case .useOld:
-                // a server without Virt's accounts: the old session works there and Virt's doesn't, so Training opens
-                // again with it now (nothing is going: AccountPlan checked, and again here), and the next launch
-                // starts with it (AccountsMemory)
-                guard let old, !self.trainingBusy(atLaunch: false), self.door == .friend, self.friendSession == s else { return }
-                self.friendSession = old
-                self.installScripts()
-                self.web.stopLoading()
-                self.loadStart()
-                self.updateStatusLine()
+                if let old { self.useSession(old, from: s) }
+            case .useVirt:
+                if let virt { self.useSession(virt, from: s) }
             case .exchange:
-                let (status, data) = await FriendAPI.exchange(s)
-                switch AccountPlan.afterExchange(status: status, body: data, busy: self.trainingBusy(atLaunch: false)) {
-                case .keep(let v):
-                    // kept for the next launch; the old item stays as it is, and the page keeps the session it has
-                    FriendKeeper.keepSwapped(v)
+                let answer = await self.swapSession(s)
+                let theirs = AccountPlan.stillTheirs(doorIsFriend: self.door == .friend, oldNow: FriendKeeper.old.load(), swappedFrom: s)
+                switch AccountPlan.afterLaunchSwap(answer, stillTheirs: theirs, busy: self.trainingBusy(atLaunch: false)) {
+                case .useNow(let v):
+                    // kept with its mark of the old session (the old item stays as it is), and the page moves to it now,
+                    // while online, so its own copy on the phone is for this session from here on
+                    if FriendKeeper.keepSwapped(v, from: s) { self.useSession(v, from: s) }
+                case .keepForNext(let v):
+                    FriendKeeper.keepSwapped(v, from: s)
+                case .discard(let v):
+                    // the person left while it was asked: never kept, and ended on the server
+                    await FriendAPI.signOut(v)
                 case .signInAgain:
-                    guard self.door == .friend, self.friendSession == s else { return }
                     self.leaveDoor(why: .signInAgain)
-                case .later:
+                case .nothing:
                     break
                 }
             }
         }
+    }
+
+    /// `me` on the session's own path. A Virt session the server says is gone tries the old session on the old path
+    /// before anyone is signed out (VirtCore's `AccountPlan.afterCheck`, `afterOldCheck`).
+    private func check(_ s: FriendSession) async {
+        let answer = await FriendAPI.check(s)
+        guard door == .friend, friendSession == s else { return }
+        let (old, _) = Self.usableSessions()
+        switch AccountPlan.afterCheck(using: s.isVirt ? .virt : .old, answer: answer, hasOld: old != nil, oldIsOwner: old?.isOwner == true) {
+        case .fine:
+            return
+        case .ranOut:
+            leaveDoor(why: .ranOut)
+        case .tryOld, .dropVirtUseOld:
+            guard let old else { return leaveDoor(why: .ranOut) }
+            let oldAnswer = await FriendAPI.check(old)
+            guard door == .friend, friendSession == s else { return }
+            if AccountPlan.afterOldCheck(oldAnswer) == .ranOut { return leaveDoor(why: .ranOut) }
+            // the Virt session is gone for sure: its item goes, the page moves to the old one, and a later launch swaps
+            // it again
+            FriendKeeper.virt.clear()
+            useSession(old, from: s)
+        }
+    }
+
+    /// The exchange in flight, if any: one at a time (a second swap of the same old session would end the first's Virt
+    /// session), so a second ask for the same session waits for the first's answer.
+    private var swapping: (token: String, task: Task<(Int, Data), Never>)?
+
+    private func swapSession(_ s: FriendSession) async -> AccountPlan.ExchangeAnswer {
+        let task: Task<(Int, Data), Never>
+        if let f = swapping, f.token == s.token {
+            task = f.task
+        } else {
+            task = Task { await FriendAPI.exchange(s) }
+            swapping = (s.token, task)
+        }
+        let (status, data) = await task.value
+        if swapping?.token == s.token { swapping = nil }
+        return AccountPlan.readExchange(status: status, body: data)
+    }
+
+    /// The page moves to another session now (VirtCore's `AccountPlan`: a swap that just finished, a Virt session the
+    /// server now takes, the old session after a Virt 401, or the old one on a server without Virt's accounts): the
+    /// scripts carry it from the next load, and the page loads again where it is. Its own storage (a workout going,
+    /// what it hasn't sent) is kept across the reload. Only while `was` is still the page's session.
+    private func useSession(_ next: FriendSession, from was: FriendSession) {
+        guard door == .friend, !guest, friendSession == was else { return }
+        friendSession = next
+        HandedMemory.last = next.isVirt ? AccountPlan.Use.virt : AccountPlan.Use.old
+        installScripts()
+        web.stopLoading()
+        if web.url == nil || web.url?.scheme == "about" { loadStart() } else { web.reload() }
+        updateStatusLine()
     }
 
     /// Leaves the door in use and shows the first screen: a sign-out (Virt's settings, the friend's page signing out),
@@ -354,6 +435,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// Only when the same person is asked to sign in again do the page's data and their day stay (a workout it
     /// hasn't sent yet goes with the next sign-in).
     func leaveDoor(why: AccountPlan.Leave = .signOut) {
+        // a hidden load of the old page stops first, so it can't keep the session or set its cookie again after the wipe
+        mover?.cancel()
+        mover = nil
         let was = door
         let session = friendSession
         // his Apple ID opened his Training on this phone (builds before this one didn't note it): remember, so the
@@ -375,6 +459,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             // sign-out or after a delete each session is ended on the server as well, best-effort
             let held = FriendKeeper.load()
             FriendKeeper.forget(why.forgets)
+            HandedMemory.last = nil
             if why.signsOutOnServer {
                 var tokens = Set<String>()
                 let each = [held.virt, held.old, session].compactMap { $0 }.filter { tokens.insert($0.token).inserted }
@@ -382,15 +467,10 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             }
             if why.keepsPageData { break }
             let all = WKWebsiteDataStore.allWebsiteDataTypes()
-            // the page's data on either address (app.virtstrength.com, and train.time2play.live where builds up to 119
-            // kept it); bundled: the page's data is kept under the bundle's own origin, whatever WebKit calls that
-            // record, so everything goes but the studio's (which a friend's door never opens anyway)
-            let studio = ["tyleralocke.com", "cloudflareaccess.com"]
-            let training = ["virtstrength.com", "time2play.live"]
+            // every record but the studio's (VirtCore's AccountPlan.removesRecord): the page's data on either address
+            // and the bundle's own origin, whatever WebKit calls it, bundled this launch or not
             data.fetchDataRecords(ofTypes: all) { records in
-                data.removeData(ofTypes: all, for: records.filter { r in
-                    training.contains { r.displayName.hasSuffix($0) } || (wasBundled && !studio.contains { r.displayName.hasSuffix($0) })
-                }) {}
+                data.removeData(ofTypes: all, for: records.filter { AccountPlan.removesRecord(displayName: $0.displayName) }) {}
             }
             // and the page clears its own, in case the record goes by a name we didn't expect
             if wasBundled, Navigation.isBundled(web.url) { web.evaluateJavaScript(Self.forgetScript) { _, _ in } }
@@ -417,16 +497,13 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     /// Delete account (Virt's settings or the page's own, a friend only): a fresh Sign in with Apple so the server can
-    /// revoke it, then the server deletes the account and all of its Training, on the account's own path (VirtCore's
-    /// `AccountPlan.pick`: Virt's own for a Virt session, the old one otherwise). Only the server's `deleted: true` is
-    /// a delete (VirtCore's `DeleteAnswer`); then every session on this phone goes. Anything else says what happened,
-    /// and the account is still there to try again.
+    /// revoke it, then a fresh word from the server on its accounts, then the delete on the path VirtCore's
+    /// `AccountPlan.deletePlan` says: Virt's own with a Virt session; with only an old session, swapped first, so a
+    /// delete in Virt deletes only Virt; the old path only on a server without Virt's accounts. Only the server's
+    /// `deleted: true` is a delete (`DeleteAnswer`); then every session on this phone goes. Anything else says what
+    /// happened, and the account is still there to try again.
     func deleteFriendAccount() async -> DeleteAnswer {
         guard door == .friend, !guest, let page = friendSession, !page.isOwner else { return .notHere }
-        let (old, virt) = Self.usableSessions()
-        let use = AccountPlan.pick(virt: virt != nil, old: old != nil, oldIsOwner: old?.isOwner == true, server: AccountsMemory.last)
-        let s = (use == .virt ? virt : use == .old ? old : nil) ?? page
-        guard !s.isOwner else { return .notHere }
         var code: String?
         do {
             let c = try await AppleAuth().request()
@@ -435,7 +512,44 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             if (error as? ASAuthorizationError)?.code == .canceled { return .cancelled }
             // no fresh code: the server still deletes everything, it just can't revoke Sign in with Apple
         }
-        let answer = await FriendAPI.delete(s, authorizationCode: code)
+        dropVirtIfNotTheirs()
+        let held = FriendKeeper.load()
+        let server = await FriendAPI.server()
+        AccountsMemory.remember(server)
+        guard door == .friend else { return .notHere }
+        let session: FriendSession
+        switch AccountPlan.deletePlan(hasVirt: held.virt != nil, hasOld: held.old != nil, oldIsOwner: held.old?.isOwner == true, server: server) {
+        case .notHere:
+            return .notHere
+        case .cannotTell:
+            // nothing was sent: the server didn't say whether the old path would delete more than Virt
+            return .notDeleted
+        case .virt:
+            guard let v = held.virt else { return .notHere }
+            session = v
+        case .old:
+            guard let o = held.old else { return .notHere }
+            session = o
+        case .swapThenVirt:
+            guard let o = held.old else { return .notHere }
+            let swapped = await swapSession(o)
+            switch AccountPlan.afterDeleteSwap(swapped) {
+            case .deleteWith(let v):
+                guard AccountPlan.stillTheirs(doorIsFriend: door == .friend, oldNow: FriendKeeper.old.load(), swappedFrom: o) else {
+                    await FriendAPI.signOut(v)
+                    return .notHere
+                }
+                FriendKeeper.keepSwapped(v, from: o)
+                session = v
+            case .signInFirst:
+                // the server won't swap it: nothing is deleted; the first screen says to sign in, then delete
+                if door == .friend { leaveDoor(why: .signInToDelete) }
+                return .signInFirst
+            case .notDeleted:
+                return .notDeleted
+            }
+        }
+        let answer = await FriendAPI.delete(session, authorizationCode: code)
         guard answer == .deleted else { return answer }
         if door == .friend { leaveDoor(why: .deleted) } else { FriendKeeper.forget(AccountPlan.Leave.deleted.forgets) }
         return .deleted
@@ -685,7 +799,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             Task { @MainActor in
                 let answer = await self.deleteFriendAccount()
                 self.deletingFromPage = false
-                guard answer != .deleted else { return }
+                // deleted, or asked to sign in first: the first screen says so
+                guard !answer.leftTheDoor else { return }
                 // never "deleted" for anything but the server's own word; a try that can be made again is offered
                 let n = UIAlertController(title: nil, message: answer.message, preferredStyle: .alert)
                 if answer.canRetry {

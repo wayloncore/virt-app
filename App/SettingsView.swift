@@ -189,14 +189,16 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
-    /// Apple's sheet, then the server (ShellController.deleteFriendAccount). On `.deleted` the sheet is already going.
+    /// Apple's sheet, then the server (ShellController.deleteFriendAccount). When Virt has left the door the sheet is
+    /// already going.
     func runDelete() {
         deleting = true
         deleteNote = nil
         Task {
             let answer = await account.delete()
             deleting = false
-            guard answer != .deleted else { return }
+            // deleted, or asked to sign in first: Virt has left the door and its first screen says so
+            guard !answer.leftTheDoor else { return }
             deleteNote = answer.message
             retryDelete = answer.canRetry
         }

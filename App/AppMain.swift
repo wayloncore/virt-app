@@ -19,7 +19,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             DoorStore.forget()
             FriendKeeper.clearAll()
             UserDefaults.standard.removeObject(forKey: AccountsServer.key)
-            for k in [HostMove.doneKey, HostMove.triesKey] { UserDefaults.standard.removeObject(forKey: k) }
+            for k in [HostMove.doneKey, HostMove.triesKey, HostMove.missesKey, SessionItems.handedKey] { UserDefaults.standard.removeObject(forKey: k) }
             CookieKeeper.forget()
         }
         // the test build's doors: `-uitest-door-none` (the first screen), `-uitest-door-friend` (a friend signed in with
@@ -37,7 +37,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 DoorStore.choose(.friend)
                 let env = ProcessInfo.processInfo.environment
                 if let t = env["VIRT_FRIEND_TOKEN"] { FriendKeeper.old.save(FriendSession(token: t, name: "Sam")) }
-                if let t = env["VIRT_ACCOUNT_TOKEN"] { FriendKeeper.keepSwapped(FriendSession(token: t, name: "Sam")) }
+                if let t = env["VIRT_ACCOUNT_TOKEN"] { FriendKeeper.signedIn(FriendSession(token: t, name: "Sam")) }
             } else {
                 DoorStore.choose(.tyler)
                 // every other test is Tyler's studio door as before; `-uitest-apple-not-asked` is his phone from

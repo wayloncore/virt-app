@@ -149,11 +149,15 @@ enum FriendKeeper {
         }
     }
 
-    /// The Virt session an `exchange` gave: the new item only. The old item stays exactly as it was, so the build
-    /// before still reads it.
-    static func keepSwapped(_ s: FriendSession) {
-        guard s.isVirt else { return }
-        virt.save(s)
+    /// The Virt session an `exchange` gave, with its mark of the old session it came from (VirtCore's
+    /// `SessionItems.swapMark`, never the token): the new item only. The old item stays exactly as it was, so the build
+    /// before still reads it. True when it's kept.
+    @discardableResult
+    static func keepSwapped(_ s: FriendSession, from old: FriendSession) -> Bool {
+        guard s.isVirt else { return false }
+        var kept = s
+        kept.from = SessionItems.swapMark(of: old.token)
+        return virt.save(kept)
     }
 
     /// The items a leave forgets (VirtCore's `AccountPlan.Leave.forgets`: always both).
@@ -163,6 +167,26 @@ enum FriendKeeper {
 
     /// Everything (the test build's reset).
     static func clearAll() { forget([SessionItems.oldService, SessionItems.virtService]) }
+}
+
+/// Which item's session the page was handed last (VirtCore's `AccountPlan.launchPick`): only "virt" or "old", never a
+/// token (`SessionItems.handedKey`, a new key).
+enum HandedMemory {
+    static var last: AccountPlan.Use? {
+        get { UserDefaults.standard.string(forKey: SessionItems.handedKey).flatMap(AccountPlan.Use.init(rawValue:)) }
+        set { UserDefaults.standard.set(newValue?.rawValue, forKey: SessionItems.handedKey) }
+    }
+}
+
+/// Every account call refuses a redirect, so a session in the Authorization header can never follow one somewhere
+/// else: the redirect's own answer (a 3xx) is what the call gets.
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    static let shared = NoRedirects()
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
 }
 
 /// The server's last word on its accounts (VirtCore's `AccountsServer`), kept so the next launch starts with the
@@ -190,7 +214,7 @@ enum FriendAPI {
     }
 
     /// The status (0: no answer) and body. Both app headers: Virt's paths read `x-virt-app`, the old path
-    /// `x-t2p-app` (Virt's own accounts take either). Never a cached answer.
+    /// `x-t2p-app` (Virt's own accounts take either). Never a cached answer, and never a redirect (`NoRedirects`).
     static func send(_ url: URL, method: String = "POST", body: Data? = nil, token: String? = nil) async -> (Int, Data) {
         var req = URLRequest(url: url)
         req.httpMethod = method
@@ -202,7 +226,7 @@ enum FriendAPI {
         if let b = body { req.httpBody = b; req.setValue("application/json", forHTTPHeaderField: "content-type") }
         if let t = token, FriendSession.tokenOk(t) { req.setValue("Bearer \(t)", forHTTPHeaderField: "authorization") }
         do {
-            let (d, r) = try await URLSession.shared.data(for: req)
+            let (d, r) = try await URLSession.shared.data(for: req, delegate: NoRedirects.shared)
             return ((r as? HTTPURLResponse)?.statusCode ?? 0, d)
         } catch {
             return (0, Data())
