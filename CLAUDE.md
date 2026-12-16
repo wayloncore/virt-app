@@ -23,7 +23,12 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   inline) and the Week widget (Lock Screen circular and rectangular). Their views are in `Shared/TodayViews.swift`, the
   Live Activity's in `Shared/TimerViews.swift`, so the test build's widget gallery (`App/WidgetGallery.swift`,
   `-uitest-widgets`) draws them at real size for screenshots.
-- `Shared/SharedStore.swift`: the last `today` from the page, shared with the widgets through the keychain group
+- `Widget/FastingWidget.swift`: the Fasting widget (Dec 15, 2026; Home Screen small; Lock Screen circular, rectangular
+  and inline), its views in `Shared/FastingViews.swift` (the gallery's Fasting page). Never a Live Activity for fasting
+  (iOS ends those after 8 hours). `App/Fasting.swift` (`FastingHub`): fasting's notifications. See "Fasting" in the
+  bridge section.
+- `Shared/SharedStore.swift`: the last `today` from the page (and, since Dec 15, the last `fasting` message, in its own
+  item `fasting`), shared with the widgets through the keychain group
   `6WK983RXJT.com.tyleralocke.virt.shared` (not an App Group: App Store Connect's API can't create those). In an unsigned
   simulator build it falls back to the app's own copy.
 - `App/Intents.swift`: Siri, Shortcuts and the Action button (Start my workout; Start a rest timer). `App/Reminders.swift`:
@@ -206,6 +211,25 @@ logged or sent. A walk and a workout never run at once (`WalkRule`: `busy`, and 
 The Live Activity shows a walk through an added optional `TimerDisplay.walk` (no new `kind`, so the build before reads
 it as a stopwatch labeled "Walk"), with Pause/Resume and Finish (`WalkCommandIntent`, the same lock-screen rules as
 `TimerCommandIntent`). The test build's `-uitest-walk` feeds made-up fixes (1.4 m/s north) with no permission ask.
+Fasting (Tyler, Dec 15, 2026; `docs/fasting-2026-12.md`; VirtCore's `Fasting.swift`, `FastingTests`; the app's
+`App/Fasting.swift`): Virt sets `kineticApp.fasting = true` before every load, and the page posts `{ type: 'fasting',
+now: { start, end } | null, next: { start, end } | null, alerts: [{ id, at, title, body }] }` (epoch ms) on load and
+whenever fasting changes. Virt keeps it for the widget (SharedStore's `fasting`) and replaces every pending fasting
+notification with `alerts` (an empty list clears them): `virt.fasting.<id>`, category and thread `virt.fasting`, a plain
+alert with iOS's default sound and only the page's words; the reminders' are never touched. A number out of range, a
+fast whose end isn't after its start or that's over 73 hours, or no `alerts` list makes the whole message invalid; the
+first 40 alerts are read; a bad id (1 to 40 of `A-Za-z0-9:_-`), no time, a repeated id or no words drops that alert;
+titles are cut to 60 and bodies to 120; one past or more than 8 days ahead is dropped (`Limits`, `SafetyTests`). 40 and
+the reminders' 8 fit iOS's 64 pending. Nothing is scheduled while iOS has notifications off or has never asked; iOS is
+asked only on the page's `{ type: 'fastingAlertsAsk' }` (an `AppRequest`), only if it never has, and then the page hears
+`kinetic:prefs`; the way to Settings is `openNotificationSettings`. A guest's fasting messages and asks are ignored; a
+sign-out, a delete, a session that ran out (`AccountPlan.Leave.clearsFasting`) and opening a guest clear the pending
+and delivered fasting notifications and the widget's copy (a sign-in-again keeps them). The widget: a fast going (`now`,
+or a `next` whose start has come: a scheduled fast starts by itself) shows "Fasting", the time left (the system's timer
+text) and "ends 8:30 AM" (the day's name when it isn't today); between fasts, "Next fast" and its start; nothing,
+"No fast running". A `now` whose end has passed is never shown as going. Its timeline has an entry at each start and
+end and at midnight, and the app reloads it when a message changes the fasts. The test build's status line says
+`fasting <n> alerts · widget <state> · notify <permission>`.
 The contract is the website's `docs/kinetic/bridge.md` (`src/lib/training/kinetic.js`). The page posts to the
 `window.webkit.messageHandlers.kinetic` handler (keep that name: "Kinetic" was the app's working name) and takes
 lock-screen buttons back as `kinetic:command` events. Don't change the website from here: if Virt needs more, open a
@@ -298,7 +322,7 @@ the same contract in its docs/kinetic/bridge.md). All additive:
   .background`), and touches only what a locked phone allows after its first unlock (keychain copies "after first
   unlock, this phone only", moved at launch if not: `App/LockedRead.swift`, VirtCore's `LockedAccess`). It never asks
   iOS for alert permission. Nothing in a workout does (the timer has no notifications); only turning on the reminders
-  asks (`Reminders.turnOn`), with Virt open. Every reason iOS could ask
+  (`Reminders.turnOn`) or fasting's notifications (the page's `fastingAlertsAsk`) asks, with Virt open. Every reason iOS could ask
   for an unlock, with Apple's words, is in `docs/lock-screen-buttons.md`; VirtCore's `LockScreenButtonsTests` reads
   every button's intent from the source and fails if any of this goes.
 - A Log set press with no page to hand it to (iOS started Virt just for the press, or Training was loading) is held on
