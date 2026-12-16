@@ -112,7 +112,15 @@ Tyler, Nov 27: the workout timer's zero sound with the phone locked, and no noti
 notifications"). Build 90 sent each zero as a notification with a sound and no words; on his phone that made no
 sound at all (iOS plays a notification's sound only with words to show).
 
-What Virt does now (`App/BackgroundSound.swift`, VirtCore's `SoundKeeper`):
+**What Virt does now (since Dec 12, commit b8bbb1e):** no sound with the phone locked or Virt in the background, and
+Virt never touches the audio session then. Tyler, Dec 12: switching to another app mid-workout quieted, then stopped,
+his music ("take it out of the lock screen and figure out and build that later"). The timer keeps going, and the Live
+Activity on the Lock Screen and in the Dynamic Island still shows it, with its buttons. While Virt is open it plays its
+own sounds, as before. Only the test build's `-uitest-keeper-away` still runs the keeper (`Engine.updateKeeper`), so
+its UI test keeps checking it for when it comes back. Settings' Sounds footer says the same.
+
+What the keeper did from Nov 27 to Dec 12, for when it's rebuilt (`App/BackgroundSound.swift`, VirtCore's
+`SoundKeeper`; none of it runs in Release now):
 
 - **The sound keeper.** During a workout, with Virt off the screen and Sounds on, Virt keeps running in the
   background the way interval-timer apps do: the `audio` background mode, an audio session in `.playback` with

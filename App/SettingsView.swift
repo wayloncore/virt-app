@@ -93,8 +93,9 @@ struct SettingsView: View {
                     Text("Sounds")
                 } footer: {
                     // what really happens (audit M6): in the app they're ambient sounds, except a zero over music, which
-                    // takes the playback session to duck it; locked, the keeper's playback session ignores the switch
-                    Text("A sound at each zero, a 3-2-1 before it, a click when a set is logged, and a short finish. They mix with your music. With Virt open they follow the silent switch, except a zero that plays over your music. With the phone locked during a workout, the 3-2-1 and the zero sound play even with the silent switch on. With Sounds off, Virt makes no sound at all, on the Lock Screen too.")
+                    // takes the playback session to duck it; locked or away there's no sound since the keeper went off
+                    // (Tyler, Dec 12, b8bbb1e), and the Live Activity still shows the timer
+                    Text("A sound at each zero, a 3-2-1 before it, a click when a set is logged, and a short finish, while Virt is open. They mix with your music and follow the silent switch, except a zero that plays over your music. With the phone locked or Virt in the background there's no sound, and the Lock Screen still shows the timer. With Sounds off, Virt makes no sound at all.")
                 }
 
                 // The styles, one plain list (Nov 27: back to the three): tap one to choose it and hear it (its
