@@ -1009,8 +1009,6 @@ final class VirtUITests: XCTestCase {
         let web = app.webViews["studio"]
         XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
         XCTAssertTrue(web.staticTexts["fasting: yes"].exists, "kineticApp.fasting")
-        // kineticApp.prefs carries notificationsAsked before the page's scripts (true or false, by this simulator's state)
-        XCTAssertFalse(web.staticTexts["asked at start: none"].exists, "notificationsAsked is in kineticApp.prefs")
         web.buttons["Post fasting"].tap()
         XCTAssertTrue(waitStatus(app, contains: "widget fasting"), status(app))
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -1034,6 +1032,10 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(waitStatus(app, contains: "fasting 1 alerts · widget next"), status(app))
         web.buttons["Post nothing"].tap()
         XCTAssertTrue(waitStatus(app, contains: "fasting 0 alerts · widget none"), "an empty list clears them: \(status(app))")
+        // once iOS has been read, the next load's kineticApp.prefs carries notificationsAsked before the page's scripts
+        // (before that read it's left out, so the page says nothing)
+        app.buttons["dbg-reload"].tap()
+        XCTAssertTrue(web.staticTexts["asked at start: true"].waitForExistence(timeout: 20), status(app))
     }
 
     /// A sign-out takes fasting's notifications and the widget's copy with it: Virt opened again, not reset, finds none.
