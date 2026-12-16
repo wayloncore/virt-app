@@ -105,14 +105,21 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
 - **Sessions from builds up to 119** (VirtCore's `AccountPlan`): they signed in on `tyleralocke.com/live/players/`
   and kept the session in `com.tyleralocke.virt.friend` (`FriendKeeper.old`, which still holds Tyler's owner session
   and is never renamed). At launch, after Training opens, Virt asks `GET app.virtstrength.com/live/train/app`:
-  `accounts: true` and no workout or walk going means `exchange` once, the Virt session into the new item, the old item
-  untouched (the build before still reads it), used from the next launch. Exchange 401 (the server's own "sign in
-  again") is Sign in with Apple once, with the page's unsent data kept (`Leave.signInAgain`); a 503, no answer or
-  anything else keeps the old session and tries next launch. `accounts` missing (a rolled-back server) keeps the old
-  session and path, switches a Virt session back to the old one, and never signs anyone out; the answer is kept in
-  `virt.accounts.server`. New sign-ins use Virt's path unless the server is known not to have it. Sign out and Delete
-  account use the session's own path and drop both items (`Leave.forgets`); only the server's `deleted: true` is a
-  delete (`DeleteAnswer`), and a 503 says the account wasn't deleted and offers Try again.
+  `accounts: true` and no workout or walk going means `exchange` (one at a time), the Virt session into the new item
+  with `from`, its salted SHA-256 mark of the old session, the old item untouched (the build before still reads it), and
+  the page moved to it now while online, if the person is still signed in (otherwise never kept, and ended on the
+  server). Exchange 401 (the server's own "sign in again") is Sign in with Apple once, with the page's unsent data kept
+  (`Leave.signInAgain`); a 503, no answer or anything else keeps the old session and tries next launch. `accounts`
+  missing (a rolled-back server) keeps the old session and path, moves a Virt session's page back to the old one (mid-
+  workout too), and never signs anyone out; the answer is kept in `virt.accounts.server`. A launch with no signal or a
+  workout going hands the page the session it had last (`virt.account.handed`: which item, never a token), since the
+  page's offline copy is tied to it. A Virt 401 on `me` tries the old session before signing out. A Virt item whose
+  `from` doesn't match the old item (an older build wrote it since) is dropped (`AccountPlan.dropsVirt`). New sign-ins
+  use Virt's path unless the server is known not to have it. Sign out uses each session's own path and drops both items
+  (`Leave.forgets`). Delete account goes by `AccountPlan.deletePlan` with a fresh answer from the server: an old session
+  is swapped first and deleted on Virt's path, so a delete in Virt deletes only Virt; the old path only on a server with
+  no Virt accounts. Only the server's `deleted: true` is a delete (`DeleteAnswer`); a 503 says the account wasn't
+  deleted and offers Try again. Account calls never follow a redirect (`NoRedirects`).
 - The first screen (Tyler, Nov 23; rebranded Dec 2026): pure black, the flat cream VIRT wordmark (`VirtWord`, cropped
   from `docs/brand/virt-wordmark-flat.svg`; never re-letter it), "Strength is a virtue. Earn it daily.", Sign in with
   Apple at the bottom, and "For ages 13 and up. Terms · Privacy" (virtstrength.com/terms and /privacy since Dec 5;
@@ -132,13 +139,15 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
   asks iOS for alerts, and if iOS has them off for Virt, offers the way to Settings.
 - A friend's web view opens only app.virtstrength.com inside (not the old address); the studio and everything else go
   to Safari. Signing out of either door clears the widgets' `today`, the reminders, any timer, and that door's sign-in
-  on the phone (both Keychain items, and the page's data on both addresses).
+  on the phone (both Keychain items, and every website data record but the studio's).
 - **The one-time flush off the old address (build 120, VirtCore's `HostMove`, `App/BundleMove.swift`):** a page that
-  ran from train.time2play.live may have saved a workout in that address's own storage. Once, on the friends' door with
-  a session, a signal and no workout or walk going, Virt loads https://train.time2play.live/ hidden with the session
-  handed to that page only, for up to 10 seconds (`BundleMove.after`'s three tries), before Training opens
-  (`virt.host-moved`, `virt.host-move-tries`; the earlier `virt.bundle-moved` is left for the build before). Never for
-  a guest. A later build drops it with the old address (the website's plan, Stage 3).
+  ran from train.time2play.live may have saved a workout or walk in that address's own storage. Only when WebKit keeps a
+  record for that address on the phone (none: done, no load), once, on the friends' door with a session, a signal and
+  no workout or walk going, Virt loads https://train.time2play.live/ hidden with the session handed to that page only,
+  for up to 10 seconds, before Training opens; three tries with something still waiting, or three loads that never
+  finished, and it's done (`virt.host-moved`, `virt.host-move-tries`, `virt.host-move-misses`; the earlier
+  `virt.bundle-moved` is left for the build before). Never for a guest; a sign-out stops it first. A later build drops
+  it with the old address (the website's plan, Stage 3).
 - Virt's own `apple` accepts only `com.tyleralocke.virt` as the Apple token's audience; the friend's page is a 404
   until Tyler approves the `training-friends` switch.
 
@@ -151,7 +160,8 @@ The plan and the contract with the website are wayloncore/tyleralocke#822. The r
   train.time2play.live). The website's release that adds app.virtstrength.com must be live before a build is made.
   `scripts/fetch_bundle.py` runs in testflight.yml and mac.yml before the project is generated, checks every file, and
   fills `App/Bundle/` (`manifest.json` and `files/<path>`; only its `.gitkeep` is in git), which the app embeds as a
-  folder. A 404 for the manifest means no bundle; no answer or a wrong hash fails the TestFlight build.
+  folder. A 404 for the manifest means no bundle, except in testflight.yml, which runs it with `--require`: there a
+  404, no answer or a wrong hash fails the build. The Mac run only warns and builds without one.
 - **When it's used:** only when the build shipped with a bundle. Then the friends' door, the owner's session and a
   guest load `virt-app://train/` (a `WKURLSchemeHandler`; `"virt-app:"` in `WKAppBoundDomains` makes the scheme
   app-bound, the list's last entry) instead of the website, the page is told `kineticApp.bundled` and
