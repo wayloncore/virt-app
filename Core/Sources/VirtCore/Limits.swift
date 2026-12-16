@@ -27,6 +27,20 @@ public enum Limits {
     /// `trainingDays`: one week.
     public static let days = 7
 
+    // Fasting (Dec 15, 2026; `FastingInfo`, docs/fasting-2026-12.md): the page's `fasting` message.
+    /// The longest fast the page may send: a 3-day fast and an hour to spare. A longer one makes the message invalid.
+    public static let longestFast: TimeInterval = 73 * 60 * 60
+    /// A fasting notification's words, in characters: the title and the body.
+    public static let fastingTitle = 60
+    public static let fastingBody = 120
+    /// Fasting notifications kept pending at once: the first ones the page lists. iOS keeps 64 pending for Virt, and
+    /// the reminders use 8 at most (`ReminderPlan`); the workout timer schedules none.
+    public static let fastingAlerts = 40
+    /// How far ahead a fasting notification may be; a later one is dropped.
+    public static let fastingAhead: TimeInterval = 8 * 24 * 60 * 60
+    /// A fasting notification's id: 1 to 40 characters, letters, digits, ":", "_" and "-" only.
+    public static let fastingIDLength = 40
+
     /// A number the page sent that isn't usable: the message it came in is ignored.
     public struct Bad: Error, Equatable {}
 
@@ -67,6 +81,22 @@ public enum Limits {
 
     /// A string from the page, cut to `text` characters.
     public static func cut(_ s: String) -> String { s.count <= text ? s : String(s.prefix(text)) }
+
+    /// A string from the page, cut to `n` characters.
+    public static func cut(_ s: String, to n: Int) -> String { s.count <= n ? s : String(s.prefix(max(0, n))) }
+
+    /// A fasting notification's id as the page sent it, or nil (that alert is dropped) when it's empty, too long, or
+    /// has anything but letters, digits, ":", "_" and "-".
+    public static func fastingID(_ s: String?) -> String? {
+        guard let s, (1...fastingIDLength).contains(s.unicodeScalars.count) else { return nil }
+        let ok = s.unicodeScalars.allSatisfy { u in
+            switch u {
+            case "a"..."z", "A"..."Z", "0"..."9", ":", "_", "-": return true
+            default: return false
+            }
+        }
+        return ok ? s : nil
+    }
 
     /// A moment Virt can turn into numbers safely (kept copies: build 111's, or a damaged one).
     public static func sane(_ d: Date?) -> Bool {

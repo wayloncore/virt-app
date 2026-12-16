@@ -148,9 +148,13 @@ public enum AppRequest: Equatable, Sendable {
     case deleteAccount
     /// The page's Sign out, after its own confirmation (Virt asks no second time: `AccountAsk`).
     case signOut
+    /// The person turned on fasting notifications in the page (Dec 15, 2026): iOS asks for permission if it never has,
+    /// then the page hears `kinetic:prefs` (`notifications: 'on' | 'off'`). The only place fasting may ask.
+    case fastingAlertsAsk
 
     /// The message types this reads; anything else isn't an AppRequest at all.
-    public static let types: Set<String> = ["pref", "openNotificationSettings", "openLocationSettings", "deleteAccount", "signOut"]
+    public static let types: Set<String> = ["pref", "openNotificationSettings", "openLocationSettings", "deleteAccount", "signOut",
+                                            "fastingAlertsAsk"]
 
     /// True for a message of one of these types, valid or not (so the app never hands it on to the Engine).
     public static func isRequest(object: Any) -> Bool {
@@ -171,6 +175,7 @@ public enum AppRequest: Equatable, Sendable {
         case "openLocationSettings": return .openLocationSettings
         case "deleteAccount": return .deleteAccount
         case "signOut": return .signOut
+        case "fastingAlertsAsk": return .fastingAlertsAsk
         case "pref": break
         default: return nil
         }

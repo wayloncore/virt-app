@@ -106,6 +106,89 @@ final class SafetyTests: XCTestCase {
         XCTAssertEqual(TimerBoard.restored(from: TimerBoard.Snapshot.decode(data), now: s(10)), TimerBoard())
     }
 
+    // MARK: - Fasting (Dec 15, 2026): the page's `fasting` message
+
+    /// A number out of range anywhere, a fast that isn't one, or no list of alerts: the whole message is ignored, so the
+    /// notifications and the widget keep the last good one.
+    func testABadFastingMessageIsIgnoredWhole() {
+        let ok = #"{"start":1795000000000,"end":1795057600000}"#  // 16 hours
+        XCTAssertNotNil(read(#"{"type":"fasting","now":\#(ok),"next":\#(ok),"alerts":[]}"#))
+        let bad = [
+            // numbers out of range, wherever they are
+            #"{"type":"fasting","now":{"start":1e300,"end":1795057600000},"next":null,"alerts":[]}"#,
+            #"{"type":"fasting","now":{"start":-5,"end":1795057600000},"next":null,"alerts":[]}"#,
+            #"{"type":"fasting","now":null,"next":{"start":1795000000000,"end":1e300},"alerts":[]}"#,
+            #"{"type":"fasting","now":null,"next":null,"alerts":[{"id":"a","at":1e300,"title":"x"}]}"#,
+            #"{"type":"fasting","now":null,"next":null,"alerts":[{"id":"bad id","at":-1,"title":"x"}]}"#,
+            // a fast that isn't one: ends before it starts, or as it starts, or is missing a moment
+            #"{"type":"fasting","now":{"start":1795057600000,"end":1795000000000},"next":null,"alerts":[]}"#,
+            #"{"type":"fasting","now":{"start":1795000000000,"end":1795000000000},"next":null,"alerts":[]}"#,
+            #"{"type":"fasting","now":{"start":1795000000000},"next":null,"alerts":[]}"#,
+            #"{"type":"fasting","now":null,"next":{"end":1795000000000},"alerts":[]}"#,
+            #"{"type":"fasting","now":{},"next":null,"alerts":[]}"#,
+            #"{"type":"fasting","now":{"start":"8 AM","end":1795000000000},"next":null,"alerts":[]}"#,
+            #"{"type":"fasting","now":"yes","next":null,"alerts":[]}"#,
+            #"{"type":"fasting","now":true,"next":null,"alerts":[]}"#,
+            #"{"type":"fasting","now":[1795000000000,1795057600000],"next":null,"alerts":[]}"#,
+            // no list of alerts (an empty list is fine: it clears them)
+            #"{"type":"fasting","now":null,"next":null}"#,
+            #"{"type":"fasting","now":null,"next":null,"alerts":null}"#,
+            #"{"type":"fasting","now":null,"next":null,"alerts":{"id":"a"}}"#,
+            #"{"type":"fasting","now":null,"next":null,"alerts":"none"}"#,
+        ]
+        for m in bad { XCTAssertNil(read(m), m) }
+    }
+
+    func testAFastIsAt73HoursAtMost() {
+        XCTAssertEqual(Limits.longestFast, 73 * 60 * 60, "a 3-day fast and an hour to spare")
+        let start = 1_795_000_000_000
+        let limit = Int(Limits.longestFast * 1000)
+        XCTAssertNotNil(read(#"{"type":"fasting","now":{"start":\#(start),"end":\#(start + limit)},"next":null,"alerts":[]}"#))
+        XCTAssertNil(read(#"{"type":"fasting","now":{"start":\#(start),"end":\#(start + limit + 1)},"next":null,"alerts":[]}"#))
+        XCTAssertNil(read(#"{"type":"fasting","now":null,"next":{"start":\#(start),"end":\#(start + 2 * limit)},"alerts":[]}"#))
+    }
+
+    func testFastingStringsListsAndIdsAreCapped() throws {
+        XCTAssertEqual(Limits.fastingAlerts, 40)
+        XCTAssertEqual(Limits.fastingTitle, 60)
+        XCTAssertEqual(Limits.fastingBody, 120)
+        XCTAssertEqual(Limits.fastingAhead, 8 * 24 * 60 * 60)
+        // more than 40: the first 40, as listed
+        let list = (1...200).map { #"{"id":"a\#($0)","at":\#(1_795_000_000_000 + $0 * 60_000),"title":"T"}"# }.joined(separator: ",")
+        guard case .fasting(let f)? = read(#"{"type":"fasting","now":null,"next":null,"alerts":[\#(list)]}"#) else { return XCTFail() }
+        XCTAssertEqual(f.alerts.count, Limits.fastingAlerts)
+        XCTAssertEqual(f.alerts.first?.id, "a1")
+        XCTAssertEqual(f.alerts.last?.id, "a40")
+        // titles and bodies cut, never refused
+        let long = String(repeating: "x", count: 5000)
+        guard case .fasting(let w)? = read(#"{"type":"fasting","now":null,"next":null,"alerts":[{"id":"a","at":1795000000000,"title":"\#(long)","body":"\#(long)"}]}"#) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(w.alerts.first?.title.count, Limits.fastingTitle)
+        XCTAssertEqual(w.alerts.first?.body.count, Limits.fastingBody)
+        // ids: 1 to 40 of letters, digits, ":", "_" and "-"; a bad one drops that alert only
+        XCTAssertEqual(Limits.fastingID("end:1795051800000"), "end:1795051800000")
+        XCTAssertEqual(Limits.fastingID("a_B-9:"), "a_B-9:")
+        XCTAssertEqual(Limits.fastingID(String(repeating: "x", count: Limits.fastingIDLength))?.count, 40)
+        let badIDs: [String?] = [nil, "", String(repeating: "x", count: 41), "a b", "a.b", "a/b", "é", "a\n", "a\u{0}", "\u{1F600}"]
+        for id in badIDs { XCTAssertNil(Limits.fastingID(id), String(describing: id)) }
+        XCTAssertEqual(Limits.cut("abcdef", to: 3), "abc")
+        XCTAssertEqual(Limits.cut("ab", to: 3), "ab")
+        XCTAssertEqual(Limits.cut("ab", to: -1), "", "never traps")
+    }
+
+    /// A damaged copy kept on the phone never draws a fast that can't be one, and never traps.
+    func testADamagedFastingCopyIsDropped() throws {
+        let odd = FastingInfo(now: FastingSpan(start: Date(timeIntervalSince1970: 1e15), end: Date(timeIntervalSince1970: 2e15)),
+                              next: FastingSpan(start: s(0), end: s(-10)))
+        let back = try XCTUnwrap(FastingInfo.decodeStored(try XCTUnwrap(odd.encoded())))
+        XCTAssertNil(back.now)
+        XCTAssertNil(back.next)
+        XCTAssertEqual(back.display(at: s(0)).state, .none)
+        _ = FastingPlan.timeline(odd, from: s(0))
+        XCTAssertTrue(FastingPlan.timeline(odd, from: s(0)) == ([s(0)], nil), "nothing usable: one entry")
+    }
+
     // MARK: - H3: an end hours away is ignored
 
     func testEndsHoursAwayAreIgnored() {

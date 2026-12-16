@@ -381,6 +381,8 @@ public enum PageStart {
     /// Tells Training it's in Virt: Virt plays the lead-in, zero, set and finish sounds itself, has its own settings
     /// sheet, which app build this is (for the page's "Update Virt" card), and `bundled: true` when the page was
     /// served from inside the app. Also asks WebKit to mix the page's own sounds with his music.
+    /// `walks` and `fasting` (Dec 15, 2026: the fasting notifications and widget, docs/fasting-2026-12.md) say what
+    /// this Virt can do; every door gets both (a guest's page never needs fasting, and it's harmless there).
     /// `prefs`: Virt's settings for the You tab (`AppPrefs`), as `kineticApp.prefs`. That object itself isn't frozen:
     /// each `kinetic:prefs` event brings it up to date in place. Without it, the script is exactly as before.
     public static func script(build: Int, prefs: AppPrefs? = nil) -> String {
@@ -390,6 +392,7 @@ public enum PageStart {
           try {
             const app = { app: 'virt', version: 2, sounds: ['lead-in', 'zero', 'set', 'finish'], settings: true, build: \(build) };
             app.walks = true;
+            app.fasting = true;
             if (location.protocol === '\(Navigation.bundleScheme):') app.bundled = true;\(prefsLine)
             window.kineticApp = Object.freeze(app);
           } catch (e) {}

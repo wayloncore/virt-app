@@ -125,6 +125,7 @@ final class PrefsTests: XCTestCase {
         XCTAssertEqual(AppRequest.decode(json(#"{"type":"openNotificationSettings"}"#)), .openNotificationSettings)
         XCTAssertEqual(AppRequest.decode(json(#"{"type":"deleteAccount"}"#)), .deleteAccount)
         XCTAssertEqual(AppRequest.decode(json(#"{"type":"signOut","extra":1}"#)), .signOut, "more fields still read")
+        XCTAssertEqual(AppRequest.decode(json(#"{"type":"fastingAlertsAsk"}"#)), .fastingAlertsAsk, "fasting's one ask (Dec 15)")
         XCTAssertEqual(AppRequest.decode(object: ["type": "pref", "key": "sounds", "value": false]), .setSounds(false),
                        "as WebKit hands it over")
     }
