@@ -13,16 +13,17 @@ final class PrefsTests: XCTestCase {
 
     func testThePrefsObject() {
         XCTAssertEqual(standard.json,
-                       #"{"sounds":true,"soundStyle":"chime","reminders":true,"reminderLine":"6:00 PM on Mon, Tue and Thu","notifications":"on","soundStyles":"# + SoundStyle.listJSON + "}")
+                       #"{"sounds":true,"soundStyle":"chime","reminders":true,"reminderLine":"6:00 PM on Mon, Tue and Thu","notifications":"on","soundStyles":"# + SoundStyle.listJSON + #","notificationsAsked":true}"#)
         let off = AppPrefs(sounds: false, soundStyle: .classic, reminders: false, reminderLine: "6:00 PM every day",
                            notifications: false)
         XCTAssertEqual(off.json,
-                       #"{"sounds":false,"soundStyle":"classic","reminders":false,"reminderLine":"","notifications":"off","soundStyles":"# + SoundStyle.listJSON + "}",
+                       #"{"sounds":false,"soundStyle":"classic","reminders":false,"reminderLine":"","notifications":"off","soundStyles":"# + SoundStyle.listJSON + #","notificationsAsked":true}"#,
                        "the line is empty while reminders are off")
         // it's real JSON, with exactly the contract's keys and value types
         let o = try! JSONSerialization.jsonObject(with: json(standard.json)) as! [String: Any]
-        XCTAssertEqual(Set(o.keys), ["sounds", "soundStyle", "reminders", "reminderLine", "notifications", "soundStyles"])
+        XCTAssertEqual(Set(o.keys), ["sounds", "soundStyle", "reminders", "reminderLine", "notifications", "soundStyles", "notificationsAsked"])
         XCTAssertEqual(o["sounds"] as? Bool, true)
+        XCTAssertEqual(o["notificationsAsked"] as? Bool, true)
         // no lock since Nov 28: no lockAfter, which the website reads as "this app has no lock" (no Lock and privacy row)
         XCTAssertNil(o["lockAfter"])
         XCTAssertFalse(standard.json.contains("lockAfter"))
@@ -35,6 +36,27 @@ final class PrefsTests: XCTestCase {
         XCTAssertEqual(list.map { Set($0.keys) }, Array(repeating: ["id", "name", "group"], count: ids.count))
         XCTAssertEqual(list[0], ["id": "chime", "name": "Chime", "group": ""])
         XCTAssertNil(list.first { $0["id"] == "buzzer-horn" }, "the tone styles are gone (Nov 27)")
+    }
+
+    /// Dec 16 (fasting, H1): `notificationsAsked` is false only while iOS has never asked on this phone, so the page can
+    /// offer a "Turn on" that asks; `notifications` keeps its meaning (off only when iOS has them off).
+    func testTheNeverAskedState() throws {
+        for (p, on, asked) in [(NotificationPermission.notAsked, true, false), (.denied, false, true), (.allowed, true, true)] {
+            XCTAssertEqual(p.pageSaysOn, on, p.rawValue)
+            XCTAssertEqual(p.asked, asked, p.rawValue)
+            var prefs = standard
+            prefs.notifications = p.pageSaysOn
+            prefs.notificationsAsked = p.asked
+            let o = try XCTUnwrap(try JSONSerialization.jsonObject(with: json(prefs.json)) as? [String: Any])
+            XCTAssertEqual(o["notifications"] as? String, on ? "on" : "off", p.rawValue)
+            XCTAssertEqual(o["notificationsAsked"] as? Bool, asked, p.rawValue)
+            XCTAssertTrue(prefs.eventScript.contains(#""notificationsAsked":\#(asked)"#), "in every kinetic:prefs event too")
+            XCTAssertTrue(PageStart.script(build: 121, prefs: prefs).contains(#""notificationsAsked":\#(asked)"#), "and before the page loads")
+        }
+        // a change in it alone is a change (the page is told, and the next load's start script carries it)
+        var never = standard
+        never.notificationsAsked = false
+        XCTAssertNotEqual(never, standard)
     }
 
     func testTheLineCanNeverBreakOutOfItsQuotes() {
