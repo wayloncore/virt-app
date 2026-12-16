@@ -20,8 +20,8 @@ Before the page's scripts run, every load: `window.kineticApp.walks === true`. A
 Safari): no walk button.
 
 ## Page → app (post to `window.webkit.messageHandlers.kinetic`, like every other message)
-Only Training's own page is heard: the main frame, on the door's origin (train.time2play.live over https, or the
-bundle's `virt-app://train`). Anything from an embedded frame or another site is dropped.
+Only Training's own page is heard: the main frame, on the door's origin (app.virtstrength.com over https since build
+120, train.time2play.live before it, or the bundle's `virt-app://train`). Anything from an embedded frame or another site is dropped.
 
 | Message | Fields | What Virt does |
 |---|---|---|

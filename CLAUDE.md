@@ -42,9 +42,11 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   Name, Email Address, Health, Fitness, Customer Support, Other User Content, User ID, Other Diagnostic Data, each
   linked, App Functionality, not tracking. Change both together. The widget declares none (it sends nothing).
 - The web view is bound to Training's domains (Info.plist `WKAppBoundDomains`, the same list as
-  `Navigation.appBoundDomains`; five of iOS's ten since the studio sign-in's five left in Dec 2026), which is what lets
-  Training's service worker run in the app. A main-frame page outside them opens in Safari; only http(s), mailto and
-  tel ever leave the app (`Navigation.opensOutside`), from links and `window.open` alike.
+  `Navigation.appBoundDomains`; six of iOS's ten since build 120: app.virtstrength.com, and train.time2play.live for the
+  one hidden flush only, below), which is what lets Training's service worker run in the app. tyleralocke.com and the
+  studio stay in Release too (one Info.plist serves both builds; Release never opens that door). A main-frame page
+  outside them opens in Safari; only http(s), mailto and tel ever leave the app (`Navigation.opensOutside`), from
+  links and `window.open` alike.
 - What the page may send (Dec 2026, `Core/.../Limits.swift`, `SafetyTests`): a number out of range or not finite
   makes the message invalid and it's ignored; strings are cut to 120 characters, `upcoming` to 64, `then` to 12; an
   end more than 3 h away is ignored by the board; a saved board with an unusable time is dropped at launch. Bridge
@@ -86,18 +88,31 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
 ## The two doors (#578 part 2, #580)
 The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which way in; the choice is saved
 (`virt.door` in UserDefaults) and Settings' "Sign out" goes back to it.
-- **No "Time2Play" anywhere a person reads in Virt** (Tyler, Dec 5): the account is "your Virt account" (it's the
-  Time2Play accounts server underneath; only code, comments and identifiers say so), the screens are "Virt" ("Load
-  Virt from the website", "Can't reach Virt right now"). Identifiers (`kinetic`, `T2P_SESSION`, keychain services,
-  UserDefaults keys) keep their names.
+- **No "Time2Play" anywhere a person reads in Virt** (Tyler, Dec 5; VirtCore's `VirtAccountTests` reads the sources
+  for it): the account is "your Virt account" (Virt's own accounts since build 120), the screens are "Virt" ("Load
+  Virt from the website", "Can't reach Virt right now"). Identifiers (`kinetic`, `T2P_SESSION`, `x-t2p-app`, keychain
+  services, UserDefaults keys) keep their names.
 - **Tyler's studio (the test build's door only):** Release never opens it (`Door.atLaunch`); the UI tests' stand-in
   pages run there. Virt no longer saves or restores the studio's cookies (Dec 2026); `CookieKeeper` only reads the old
   copy, which marks Tyler's phone (`DoorStore.studioUsed`, `usedBefore`).
-- **Training for friends:** Sign in with Apple (`com.apple.developer.applesignin`; `asc.py ready`
-  turns the capability on), `POST tyleralocke.com/live/players/apple` (the Time2Play accounts server), the session in
-  this phone's Keychain (`FriendKeeper`, service `com.tyleralocke.virt.friend`), then train.time2play.live with the
-  session handed over as `window.T2P_SESSION` before the page runs (`FriendSignIn.handoverScript`, that host only).
+- **Training for friends (build 120: Virt's own address and accounts; `docs/own-address-2026-12.md`):** Sign in with
+  Apple (`com.apple.developer.applesignin`; `asc.py ready` turns the capability on), `POST
+  app.virtstrength.com/live/train/account/apple` (Virt's own accounts, VirtCore's `VirtAccount`; headers `x-virt-app`
+  and `x-t2p-app`), the `Vacct` session in this phone's Keychain (`FriendKeeper.virt`, service
+  `com.tyleralocke.virt.account`), then app.virtstrength.com (or the bundle) with the session handed over as
+  `window.VIRT_SESSION` and `window.T2P_SESSION` before the page runs (`FriendSignIn.handoverScript`, that host only).
   The page's "Sign out here" posts to Virt's own `virtAccount` handler, and Virt signs out too.
+- **Sessions from builds up to 119** (VirtCore's `AccountPlan`): they signed in on `tyleralocke.com/live/players/`
+  and kept the session in `com.tyleralocke.virt.friend` (`FriendKeeper.old`, which still holds Tyler's owner session
+  and is never renamed). At launch, after Training opens, Virt asks `GET app.virtstrength.com/live/train/app`:
+  `accounts: true` and no workout or walk going means `exchange` once, the Virt session into the new item, the old item
+  untouched (the build before still reads it), used from the next launch. Exchange 401 (the server's own "sign in
+  again") is Sign in with Apple once, with the page's unsent data kept (`Leave.signInAgain`); a 503, no answer or
+  anything else keeps the old session and tries next launch. `accounts` missing (a rolled-back server) keeps the old
+  session and path, switches a Virt session back to the old one, and never signs anyone out; the answer is kept in
+  `virt.accounts.server`. New sign-ins use Virt's path unless the server is known not to have it. Sign out and Delete
+  account use the session's own path and drop both items (`Leave.forgets`); only the server's `deleted: true` is a
+  delete (`DeleteAnswer`), and a 503 says the account wasn't deleted and offers Try again.
 - The first screen (Tyler, Nov 23; rebranded Dec 2026): pure black, the flat cream VIRT wordmark (`VirtWord`, cropped
   from `docs/brand/virt-wordmark-flat.svg`; never re-letter it), "Strength is a virtue. Earn it daily.", Sign in with
   Apple at the bottom, and "For ages 13 and up. Terms · Privacy" (virtstrength.com/terms and /privacy since Dec 5;
@@ -106,33 +121,42 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
   pages (`Door.atLaunch`, `studioAllowed`). On Tyler's phone a sign-in that can't reach his Training says so, and an
   unlinked Apple ID is asked to link in the studio on the web, never made a friend's account (`Door.ownerStep`).
 - "Try a workout" (website #806, switch `training-guest`): the first screen's second button opens
-  train.time2play.live/try on the friends' door with no session (`guest`, never saved). The page's own Sign in with
-  Apple sends `{ type: 'signIn' }` on the bridge, and Virt shows its first screen over the workout, with "Back to the
-  workout". Signing in opens their Training, where the page keeps the workout they just did.
+  app.virtstrength.com/try (or the bundle's /try) on the friends' door with no session (`guest`, never saved). The
+  page's own Sign in with Apple sends `{ type: 'signIn' }` on the bridge, and Virt shows its first screen over the
+  workout, with "Back to the workout". Signing in opens their Training, where the page keeps the workout they just did.
 - Virt's settings from the page: Virt sets `kineticApp.settings: true`, and the page's "Account and app settings" row on
   You sends `{ type: 'settings' }` on the bridge; Virt opens its settings sheet (sign out, Delete account), so account
   deletion is one tap from inside the app. Never for a guest.
 - The streak's morning nudge: `today` may carry `streak`, `streakAtRisk` and `streakAtRiskTomorrow` (website #804);
   with reminders on, Virt sets one plain notification at 9:00 on such a day (`ReminderPlan.streakPlan`). "Remind me"
   asks iOS for alerts, and if iOS has them off for Virt, offers the way to Settings.
-- A friend's web view opens only train.time2play.live inside; the studio and everything else go to Safari. Signing
-  out of either door clears the widgets' `today`, the reminders, any timer, and that door's sign-in on the phone.
-- The server checks the Apple token's audience; it has to accept `com.tyleralocke.virt` as well as Time2Play's
-  bundle id (a website issue), and the friend's page is a 404 until Tyler approves the `training-friends` switch.
+- A friend's web view opens only app.virtstrength.com inside (not the old address); the studio and everything else go
+  to Safari. Signing out of either door clears the widgets' `today`, the reminders, any timer, and that door's sign-in
+  on the phone (both Keychain items, and the page's data on both addresses).
+- **The one-time flush off the old address (build 120, VirtCore's `HostMove`, `App/BundleMove.swift`):** a page that
+  ran from train.time2play.live may have saved a workout in that address's own storage. Once, on the friends' door with
+  a session, a signal and no workout or walk going, Virt loads https://train.time2play.live/ hidden with the session
+  handed to that page only, for up to 10 seconds (`BundleMove.after`'s three tries), before Training opens
+  (`virt.host-moved`, `virt.host-move-tries`; the earlier `virt.bundle-moved` is left for the build before). Never for
+  a guest. A later build drops it with the old address (the website's plan, Stage 3).
+- Virt's own `apple` accepts only `com.tyleralocke.virt` as the Apple token's audience; the friend's page is a 404
+  until Tyler approves the `training-friends` switch.
 
 ## Training's screens inside the app (the bundle, tyleralocke#822)
 The plan and the contract with the website are wayloncore/tyleralocke#822. The rules are VirtCore's
 `TrainBundle.swift` (tested on Linux); the app's side is `App/BundleStore.swift`, `BundleScheme.swift` and
 `BundleMove.swift`.
 - **Where it comes from:** the website's build lists every file its four pages need in
-  `https://train.time2play.live/app/manifest.json` (sizes and SHA-256s). `scripts/fetch_bundle.py` runs in
-  testflight.yml and mac.yml before the project is generated, checks every file, and fills `App/Bundle/`
-  (`manifest.json` and `files/<path>`; only its `.gitkeep` is in git), which the app embeds as a folder. A 404 for
-  the manifest means no bundle; a wrong hash fails the TestFlight build.
+  `https://app.virtstrength.com/app/manifest.json` (sizes and SHA-256s; builds up to 119 read the same bytes at
+  train.time2play.live). The website's release that adds app.virtstrength.com must be live before a build is made.
+  `scripts/fetch_bundle.py` runs in testflight.yml and mac.yml before the project is generated, checks every file, and
+  fills `App/Bundle/` (`manifest.json` and `files/<path>`; only its `.gitkeep` is in git), which the app embeds as a
+  folder. A 404 for the manifest means no bundle; no answer or a wrong hash fails the TestFlight build.
 - **When it's used:** only when the build shipped with a bundle. Then the friends' door, the owner's session and a
   guest load `virt-app://train/` (a `WKURLSchemeHandler`; `"virt-app:"` in `WKAppBoundDomains` makes the scheme
   app-bound, the list's last entry) instead of the website, the page is told `kineticApp.bundled` and
-  `window.T2P_API_BASE`, and its API calls go to https://train.time2play.live with the session as a Bearer token.
+  `window.VIRT_API_BASE` (and `T2P_API_BASE`, the same value), and its API calls go to https://app.virtstrength.com
+  with the session as a Bearer token.
   **With no shipped bundle, Virt loads the website exactly as before and never downloads one.**
 - **Updates:** on launch and when the app comes forward (at most every 30 minutes, never during a workout)
   `BundleStore` asks for the manifest, fetches only the files it doesn't have (https, that host only, no cookies),
@@ -141,8 +165,9 @@ The plan and the contract with the website are wayloncore/tyleralocke#822. The r
 - **The fallback:** a version that has never posted a `kinetic` message gets 8 seconds from the start of its first
   load; if it stays silent it's marked failed (never tried again by this build) and Training reloads from the one
   before, then the shipped copy, then the website. A new app build starts from its own shipped copy.
-- **Moving from the old way:** a phone signed in before bundles loads the old page once, hidden, for up to 10
-  seconds so it can send a workout it had saved (`virt.bundle-moved` in UserDefaults; with no signal, a later launch).
+- **Moving from the old way:** builds up to 119 loaded the old page once, hidden, for up to 10 seconds so it could
+  send a workout it had saved (`virt.bundle-moved`). Build 120 runs the same load as its flush off the old address
+  (above, `HostMove`, its own keys), bundled or not.
 - **Testing:** `cd Core && swift test` covers the rules. The UI tests never read the embedded bundle or the network:
   `-uitest-bundle` makes a three-file bundle in the test build (`BundleFixture`), and without it there is no bundle,
   so every older test runs the website path. The status line shows `page <address>` and `bundle <version>`.
@@ -368,7 +393,8 @@ the same contract in its docs/kinetic/bridge.md). All additive:
 
 ## Rules
 - **Health data never reaches any AI.** No AI anywhere in Virt. Nothing about workouts leaves the phone except to the
-  studio itself (or, for a friend, train.time2play.live), through the web view. No analytics, no third-party SDKs.
+  studio itself (or, for a friend, app.virtstrength.com; once, hidden, train.time2play.live), through the web view.
+  No analytics, no third-party SDKs.
 - **The route never leaves the phone.** A walk's fixes go only to its file on the phone, deleted when the walk ends;
   the page and the Live Activity get numbers only.
 - **Keys only in GitHub secrets**, never in the repo, an issue, a comment or a log.
