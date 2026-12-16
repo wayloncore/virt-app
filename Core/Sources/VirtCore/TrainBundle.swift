@@ -1,7 +1,8 @@
 import Foundation
 
 /// Training's screens shipped inside the app (wayloncore/tyleralocke#822). The website's build lists every file its
-/// four pages can ask for in a manifest (`https://train.time2play.live/app/manifest.json`); Virt keeps a copy of those
+/// four pages can ask for in a manifest (`https://app.virtstrength.com/app/manifest.json` since build 120; builds up to
+/// 119 ask train.time2play.live, which serves the same bytes); Virt keeps a copy of those
 /// files (one embedded when the app is built, newer ones downloaded quietly) and serves them itself at
 /// `virt-app://train/`, so Training opens at once and with no signal. Everything here is plain values, so it tests on
 /// Linux; the app's `BundleStore` does the files and the network.
@@ -97,7 +98,8 @@ public struct BundleManifest: Equatable, Sendable {
     public let files: [BundleFile]
     private let byPath: [String: BundleFile]
 
-    public static let host = "train.time2play.live"
+    /// The friends' host (Virt's own address since build 120): the build's shipped copy and every update come from here.
+    public static let host = Navigation.friendHost
     public static let url = URL(string: "https://\(host)/app/manifest.json")!
     /// The only manifest format this build reads.
     public static let format = 1
@@ -146,7 +148,8 @@ public struct BundleManifest: Equatable, Sendable {
     }
 
     /// `base` as a path prefix: none, "/app/files", or the same written with the site's own address. Anything else
-    /// (another host, another scheme) makes the manifest unusable: Virt only ever talks to train.time2play.live.
+    /// (another host, another scheme) makes the manifest unusable: Virt only ever talks to the host it asked
+    /// (app.virtstrength.com).
     private static func base(_ v: Any?) -> String? {
         if v == nil || v is NSNull { return "" }
         guard var s = v as? String else { return nil }
@@ -181,7 +184,7 @@ public struct BundleManifest: Equatable, Sendable {
         return .notFound
     }
 
-    /// Where a file is downloaded from: always https on train.time2play.live.
+    /// Where a file is downloaded from: always https on the host the manifest came from (app.virtstrength.com).
     public func source(of file: BundleFile) -> URL? {
         guard let p = (base + file.path).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
         guard let u = URL(string: "https://\(Self.host)\(p)"), Self.allowed(u) else { return nil }
@@ -396,20 +399,27 @@ public enum PageStart {
     }
 
     /// Bundled mode only: tells the page where its API is (the website's own hook, besides the scheme). Only on the
-    /// bundled page.
-    public static let apiBaseScript = """
-        (() => { try { if (\(Navigation.bundledCheck)) window.T2P_API_BASE = 'https://\(Navigation.friendHost)'; } catch (e) {} })();
-        """
+    /// bundled page. Virt's own address under both names: the page reads `VIRT_API_BASE` first and honors exactly
+    /// https://app.virtstrength.com or https://train.time2play.live (the website's bundled.js); a page from before the
+    /// website's Stage 1 reads neither value (it's bundled by its scheme and calls the old address, which still serves
+    /// Training with either kind of session).
+    public static let apiBaseScript = "(() => { try { if (\(Navigation.bundledCheck)) { window.VIRT_API_BASE = '\(apiBase)'; window.T2P_API_BASE = '\(apiBase)'; } } catch (e) {} })();"
+
+    /// The address the bundled page's API calls go to: Virt's own.
+    public static let apiBase = "https://\(Navigation.friendHost)"
 }
 
 /// Moving from the old way (tyleralocke#822). A phone that used a build before bundles may have a workout saved on
 /// the phone and not yet sent, in train.time2play.live's own storage, which the bundled page (another origin) can't
 /// see. So the first launch in bundled mode with a signal loads the old page once, hidden, with the session handed
 /// over, and gives it up to 10 seconds to send what's waiting; then Virt is on the bundle for good.
+/// Build 120 runs this same hidden load for the move to Virt's own address (`HostMove`, its own keys): `after` and
+/// `waitingScript` are shared. Build 120 no longer reads or writes this move's keys; they stay for the build before.
 public enum BundleMove {
-    /// UserDefaults: the move is done (or there was nothing to move). A new key.
+    /// UserDefaults: the move is done (or there was nothing to move). A new key. Builds up to 119 only.
     public static let doneKey = "virt.bundle-moved"
     /// UserDefaults: how many times the old page was given its 10 seconds and still had something waiting. A new key.
+    /// Builds up to 119 only.
     public static let triesKey = "virt.bundle-move-tries"
     /// After this many tries with something still waiting, Virt stops trying (it would never send).
     public static let maxTries = 3

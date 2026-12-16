@@ -66,7 +66,8 @@ final class PageCommandTests: XCTestCase {
         XCTAssertEqual(Navigation.todayAction(current: u("https://studio.tyleralocke.com/zareli"), midWorkout: false), .loadHome)
         XCTAssertEqual(Navigation.todayAction(current: nil, midWorkout: false), .stay)
         XCTAssertLessThanOrEqual(Navigation.appBoundDomains.count, 10, "iOS allows ten")
-        XCTAssertTrue(Navigation.appBoundDomains.contains("train.time2play.live"))
+        XCTAssertTrue(Navigation.appBoundDomains.contains("app.virtstrength.com"))
+        XCTAssertTrue(Navigation.appBoundDomains.contains("train.time2play.live"), "build 120's one hidden load")
         for gone in ["proud-unit-177a.cloudflareaccess.com", "challenges.cloudflare.com", "accounts.google.com",
                      "login.microsoftonline.com", "github.com"] {
             XCTAssertFalse(Navigation.appBoundDomains.contains(gone), "the studio sign-in's domains left in Dec 2026: \(gone)")

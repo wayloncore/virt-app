@@ -40,9 +40,10 @@ final class NavigationTests: XCTestCase {
     }
 
     func testTheGuestPageIsTrainingOnTheFriendsDoor() {
-        XCTAssertEqual(Navigation.guestHome.absoluteString, "https://train.time2play.live/try")
+        XCTAssertEqual(Navigation.guestHome.absoluteString, "https://app.virtstrength.com/try")
         XCTAssertTrue(Navigation.isTraining(Navigation.guestHome, door: .friend))
-        XCTAssertFalse(Navigation.isTraining(URL(string: "https://train.time2play.live/privacy"), door: .friend))
+        XCTAssertFalse(Navigation.isTraining(URL(string: "https://app.virtstrength.com/privacy"), door: .friend))
+        XCTAssertFalse(Navigation.isTraining(URL(string: "https://train.time2play.live/try"), door: .friend), "the old address")
         XCTAssertTrue(BridgeMessage.isGuestSignIn(object: ["type": "signIn", "from": "guest"]))
         XCTAssertFalse(BridgeMessage.isGuestSignIn(object: ["type": "today"]))
         XCTAssertFalse(BridgeMessage.isGuestSignIn(object: "signIn"))

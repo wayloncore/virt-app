@@ -170,11 +170,12 @@ final class PrefsTests: XCTestCase {
     }
 
     func testOnlyTrainingsOwnMainFrameMayAsk() {
-        XCTAssertTrue(AppRequest.allowed(isMainFrame: true, scheme: "https", host: "train.time2play.live", bundled: false))
+        XCTAssertTrue(AppRequest.allowed(isMainFrame: true, scheme: "https", host: "app.virtstrength.com", bundled: false))
+        XCTAssertFalse(AppRequest.allowed(isMainFrame: true, scheme: "https", host: "train.time2play.live", bundled: false), "not the old address")
         XCTAssertTrue(AppRequest.allowed(isMainFrame: true, scheme: "https", host: "studio.tyleralocke.com", bundled: false))
         XCTAssertTrue(AppRequest.allowed(isMainFrame: true, scheme: "virt-app", host: "train", bundled: true))
         XCTAssertFalse(AppRequest.allowed(isMainFrame: true, scheme: "virt-app", host: "train", bundled: false), "the bundle's origin only in bundled mode")
-        XCTAssertFalse(AppRequest.allowed(isMainFrame: false, scheme: "https", host: "train.time2play.live", bundled: false), "never an embedded frame")
+        XCTAssertFalse(AppRequest.allowed(isMainFrame: false, scheme: "https", host: "app.virtstrength.com", bundled: false), "never an embedded frame")
         XCTAssertFalse(AppRequest.allowed(isMainFrame: false, scheme: "https", host: "studio.tyleralocke.com", bundled: false))
         XCTAssertFalse(AppRequest.allowed(isMainFrame: true, scheme: "http", host: "studio.tyleralocke.com", bundled: false))
         XCTAssertFalse(AppRequest.allowed(isMainFrame: true, scheme: "https", host: "tyleralocke.com", bundled: false))
