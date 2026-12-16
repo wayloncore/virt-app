@@ -367,7 +367,7 @@ def wait(number, minutes=40):
 # ---------- the friends' external TestFlight (#581) ----------
 
 FEEDBACK_EMAIL = "hello@tyleralocke.com"
-PRIVACY_URL = "https://train.time2play.live/privacy"
+PRIVACY_URL = "https://virtstrength.com/privacy"
 BETA_DESCRIPTION = ("Virt is a workout tracker. Pick a starter plan or build your own, log your sets, and rest with a "
                     "timer that keeps going on the lock screen and in the Dynamic Island. Your workouts stay in your own "
                     "account. No AI, no ads, no analytics.")

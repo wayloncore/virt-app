@@ -14,7 +14,7 @@ final class DoorTests: XCTestCase {
         XCTAssertNil(Door.resolve(saved: "none", usedBefore: true), "signed out of a door: asks again, even on Tyler's phone")
         XCTAssertNil(Door.resolve(saved: "something-newer", usedBefore: true), "an unknown value asks again")
         XCTAssertEqual(Door.tyler.home, Navigation.home)
-        XCTAssertEqual(Door.friend.home.absoluteString, "https://train.time2play.live/")
+        XCTAssertEqual(Door.friend.home.absoluteString, "https://app.virtstrength.com/", "Virt's own address since build 120")
         XCTAssertEqual(Door.key, "virt.door")
     }
 
@@ -87,8 +87,10 @@ final class DoorTests: XCTestCase {
     func testHandoverScript() throws {
         let token = String(repeating: "ab12", count: 8)
         let s = try XCTUnwrap(FriendSignIn.handoverScript(token: token))
-        XCTAssertTrue(s.contains("window.T2P_SESSION = '\(token)'"), "the name the page's client.js reads")
-        XCTAssertTrue(s.contains("location.hostname === 'train.time2play.live'"), "only on the friends' page")
+        XCTAssertTrue(s.contains("window.VIRT_SESSION = '\(token)'"), "Virt's own name, which the page reads first")
+        XCTAssertTrue(s.contains("window.T2P_SESSION = '\(token)'"), "and the old one, which an older page reads")
+        XCTAssertTrue(s.contains("location.hostname === 'app.virtstrength.com'"), "only on the friends' page")
+        XCTAssertFalse(s.contains("time2play"), "never the old address")
         XCTAssertTrue(s.contains("location.protocol === 'https:'"))
         XCTAssertNil(FriendSignIn.handoverScript(token: "abcdefghijklmnop'+x+'"), "never writes anything but letters and digits")
         XCTAssertTrue(FriendSignIn.signOutWatchScript.contains("[data-sign-out]"), "the page's Sign out here button")
@@ -105,8 +107,10 @@ final class DoorTests: XCTestCase {
     }
 
     func testAFriendSeesNoneOfTylersPages() {
-        XCTAssertEqual(choose("https://train.time2play.live/", door: .friend), .load)
-        XCTAssertEqual(choose("https://train.time2play.live/privacy", door: .friend), .load)
+        XCTAssertEqual(choose("https://app.virtstrength.com/", door: .friend), .load)
+        XCTAssertEqual(choose("https://app.virtstrength.com/privacy", door: .friend), .load)
+        // the old address (builds up to 119) is never inside since build 120: only the hidden one-time load opens it
+        XCTAssertEqual(choose("https://train.time2play.live/", door: .friend), .openOutside)
         XCTAssertEqual(choose("https://studio.tyleralocke.com/training", door: .friend), .openOutside, "the studio never opens inside")
         XCTAssertEqual(choose("https://tyleralocke.com/", door: .friend), .openOutside)
         XCTAssertEqual(choose("https://proud-unit-177a.cloudflareaccess.com/cdn-cgi/access/login/x", door: .friend), .openOutside)
@@ -116,23 +120,26 @@ final class DoorTests: XCTestCase {
         XCTAssertEqual(choose("https://virtstrength.com/privacy", door: .friend), .openOutside)
         XCTAssertTrue(Navigation.opensOutside(URL(string: "https://virtstrength.com/terms")))
         XCTAssertTrue(Navigation.opensOutside(URL(string: "https://virtstrength.com/privacy")))
-        XCTAssertEqual(choose("https://train.time2play.live.example.com/", door: .friend), .openOutside, "a look-alike")
-        XCTAssertEqual(choose("http://train.time2play.live/", door: .friend), .openOutside, "https only")
+        XCTAssertEqual(choose("https://virtstrength.com/", door: .friend), .openOutside, "the marketing site isn't Training")
+        XCTAssertEqual(choose("https://app.virtstrength.com.example.com/", door: .friend), .openOutside, "a look-alike")
+        XCTAssertEqual(choose("http://app.virtstrength.com/", door: .friend), .openOutside, "https only")
         XCTAssertEqual(choose("javascript:alert(1)", door: .friend), .block)
         XCTAssertEqual(choose("https://www.youtube.com/embed/x", door: .friend, main: false), .load, "frames load where they are")
-        // Tyler's door is unchanged, and train.time2play.live isn't part of it
+        // Tyler's door is unchanged, and neither Training address is part of it
         XCTAssertEqual(choose("https://studio.tyleralocke.com/training", door: .tyler), .load)
+        XCTAssertEqual(choose("https://app.virtstrength.com/", door: .tyler), .openOutside)
         XCTAssertEqual(choose("https://train.time2play.live/", door: .tyler), .openOutside)
     }
 
     func testFriendTrainingAndToday() {
         let u = { (s: String) in URL(string: s) }
-        XCTAssertTrue(Navigation.isTraining(u("https://train.time2play.live/#today"), door: .friend))
-        XCTAssertFalse(Navigation.isTraining(u("https://train.time2play.live/privacy"), door: .friend))
+        XCTAssertTrue(Navigation.isTraining(u("https://app.virtstrength.com/#today"), door: .friend))
+        XCTAssertFalse(Navigation.isTraining(u("https://app.virtstrength.com/privacy"), door: .friend))
+        XCTAssertFalse(Navigation.isTraining(u("https://train.time2play.live/"), door: .friend), "the old address isn't Training any more")
         XCTAssertFalse(Navigation.isTraining(u("https://studio.tyleralocke.com/training"), door: .friend))
-        XCTAssertEqual(Navigation.todayAction(current: u("https://train.time2play.live/#history"), midWorkout: false, door: .friend), .stay)
-        XCTAssertEqual(Navigation.todayAction(current: u("https://train.time2play.live/privacy"), midWorkout: false, door: .friend), .loadHome)
-        XCTAssertEqual(Navigation.todayAction(current: u("https://train.time2play.live/privacy"), midWorkout: true, door: .friend), .stay)
+        XCTAssertEqual(Navigation.todayAction(current: u("https://app.virtstrength.com/#history"), midWorkout: false, door: .friend), .stay)
+        XCTAssertEqual(Navigation.todayAction(current: u("https://app.virtstrength.com/privacy"), midWorkout: false, door: .friend), .loadHome)
+        XCTAssertEqual(Navigation.todayAction(current: u("https://app.virtstrength.com/privacy"), midWorkout: true, door: .friend), .stay)
     }
 
     /// Info.plist's WKAppBoundDomains (project.yml) and Navigation.appBoundDomains are the same list.
@@ -155,7 +162,9 @@ final class DoorTests: XCTestCase {
             break
         }
         XCTAssertEqual(list, Navigation.appBoundDomains)
-        XCTAssertTrue(list.contains("train.time2play.live"))
+        XCTAssertTrue(list.contains("app.virtstrength.com"), "Virt's own address, everyone's Training")
+        XCTAssertTrue(list.contains("train.time2play.live"), "the old address, for the one hidden load in build 120")
+        XCTAssertEqual(list.count, 6)
         XCTAssertLessThanOrEqual(list.count, 10, "iOS allows ten")
     }
 
@@ -176,7 +185,8 @@ final class DoorTests: XCTestCase {
         XCTAssertEqual(OwnerSignIn.outcome(status: 404, body: Data()), .unavailable)
         XCTAssertEqual(OwnerSignIn.outcome(status: 0, body: Data()), .unavailable)
         XCTAssertEqual(OwnerSignIn.outcome(status: 500, body: Data("{}".utf8)), .unavailable)
-        XCTAssertEqual(OwnerSignIn.url("owner/apple").absoluteString, "https://train.time2play.live/live/train/owner/apple")
+        XCTAssertEqual(OwnerSignIn.url("owner/apple").absoluteString, "https://app.virtstrength.com/live/train/owner/apple")
+        XCTAssertEqual(OwnerSignIn.url("me").absoluteString, "https://app.virtstrength.com/live/train/me")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: OwnerSignIn.appleBody(identityToken: "abc")) as? [String: String])
         XCTAssertEqual(body, ["identityToken": "abc"])
     }

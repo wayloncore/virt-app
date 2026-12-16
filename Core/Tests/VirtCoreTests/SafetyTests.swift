@@ -221,14 +221,16 @@ final class SafetyTests: XCTestCase {
     // MARK: - M4: only Training's own page speaks on the bridge, and links open only web, mail and phone
 
     func testOnlyTrainingsOwnOriginForTheDoor() {
-        XCTAssertTrue(Navigation.isTrainingOrigin(scheme: "https", host: "train.time2play.live", door: .friend, bundled: false))
+        XCTAssertTrue(Navigation.isTrainingOrigin(scheme: "https", host: "app.virtstrength.com", door: .friend, bundled: false))
+        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "train.time2play.live", door: .friend, bundled: false), "not the old address")
+        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "virtstrength.com", door: .friend, bundled: false))
         XCTAssertTrue(Navigation.isTrainingOrigin(scheme: "virt-app", host: "train", door: .friend, bundled: true))
         XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "virt-app", host: "train", door: .friend, bundled: false))
         XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "studio.tyleralocke.com", door: .friend, bundled: false))
         XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "tyleralocke.com", door: .friend, bundled: true))
-        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "http", host: "train.time2play.live", door: .friend, bundled: false))
+        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "http", host: "app.virtstrength.com", door: .friend, bundled: false))
         XCTAssertTrue(Navigation.isTrainingOrigin(scheme: "https", host: "studio.tyleralocke.com", door: .tyler, bundled: false))
-        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "train.time2play.live", door: .tyler, bundled: false))
+        XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "app.virtstrength.com", door: .tyler, bundled: false))
         XCTAssertFalse(Navigation.isTrainingOrigin(scheme: "https", host: "appleid.apple.com", door: .tyler, bundled: false))
     }
 

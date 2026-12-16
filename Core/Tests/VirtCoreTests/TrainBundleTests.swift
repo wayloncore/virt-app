@@ -37,7 +37,8 @@ final class TrainBundleTests: XCTestCase {
         XCTAssertEqual(m.files.count, 3)
         XCTAssertEqual(m.entries["/try"], "/pages/try.html")
         XCTAssertEqual(m.file("/pages/index.html"), BundleFile(path: "/pages/index.html", sha256: a, bytes: 10))
-        XCTAssertEqual(BundleManifest.url.absoluteString, "https://train.time2play.live/app/manifest.json")
+        XCTAssertEqual(BundleManifest.url.absoluteString, "https://app.virtstrength.com/app/manifest.json", "Virt's own address")
+        XCTAssertEqual(BundleManifest.host, Navigation.friendHost)
     }
 
     func testABadManifestIsNoManifest() {
@@ -74,27 +75,31 @@ final class TrainBundleTests: XCTestCase {
 
     func testBaseIsOnlyEverOnTheSite() throws {
         let m = try manifest()
-        XCTAssertEqual(m.source(of: m.files[2])?.absoluteString, "https://train.time2play.live/_train/immutable/entry/start.abc.js")
+        XCTAssertEqual(m.source(of: m.files[2])?.absoluteString, "https://app.virtstrength.com/_train/immutable/entry/start.abc.js")
         let based = try XCTUnwrap(BundleManifest.parse(json(extra: #""base": "/app/files","#)))
         XCTAssertEqual(based.base, "/app/files")
-        XCTAssertEqual(based.source(of: based.files[0])?.absoluteString, "https://train.time2play.live/app/files/pages/index.html")
-        let full = try XCTUnwrap(BundleManifest.parse(json(extra: #""base": "https://train.time2play.live/app/files/","#)))
+        XCTAssertEqual(based.source(of: based.files[0])?.absoluteString, "https://app.virtstrength.com/app/files/pages/index.html")
+        let full = try XCTUnwrap(BundleManifest.parse(json(extra: #""base": "https://app.virtstrength.com/app/files/","#)))
         XCTAssertEqual(full.base, "/app/files")
+        XCTAssertNil(BundleManifest.parse(json(extra: #""base": "https://train.time2play.live/app/files","#)),
+                     "only the host Virt asked: the old address's files are never fetched by build 120")
         XCTAssertEqual(try XCTUnwrap(BundleManifest.parse(json(extra: #""base": "","#))).base, "")
         XCTAssertEqual(try XCTUnwrap(BundleManifest.parse(json(extra: #""base": null,"#))).base, "")
         XCTAssertNil(BundleManifest.parse(json(extra: #""base": "https://example.com/files","#)), "never another host")
-        XCTAssertNil(BundleManifest.parse(json(extra: #""base": "http://train.time2play.live/x","#)), "never plain http")
+        XCTAssertNil(BundleManifest.parse(json(extra: #""base": "http://app.virtstrength.com/x","#)), "never plain http")
         XCTAssertNil(BundleManifest.parse(json(extra: #""base": "/a/../b","#)))
         XCTAssertNil(BundleManifest.parse(json(extra: #""base": 7,"#)))
         let spaced = try manifest(files: """
             { "path": "/pages/index.html", "sha256": "\(a)", "bytes": 10 }, { "path": "/pages/try.html", "sha256": "\(b)", "bytes": 11 },
             { "path": "/img/goblet squat.webp", "sha256": "\(c)", "bytes": 5 }
             """)
-        XCTAssertEqual(spaced.source(of: spaced.files[2])?.absoluteString, "https://train.time2play.live/img/goblet%20squat.webp")
-        XCTAssertTrue(BundleManifest.allowed(URL(string: "https://train.time2play.live/x")))
-        XCTAssertFalse(BundleManifest.allowed(URL(string: "http://train.time2play.live/x")))
+        XCTAssertEqual(spaced.source(of: spaced.files[2])?.absoluteString, "https://app.virtstrength.com/img/goblet%20squat.webp")
+        XCTAssertTrue(BundleManifest.allowed(URL(string: "https://app.virtstrength.com/x")))
+        XCTAssertFalse(BundleManifest.allowed(URL(string: "http://app.virtstrength.com/x")))
+        XCTAssertFalse(BundleManifest.allowed(URL(string: "https://train.time2play.live/x")), "not the old address")
+        XCTAssertFalse(BundleManifest.allowed(URL(string: "https://virtstrength.com/x")))
         XCTAssertFalse(BundleManifest.allowed(URL(string: "https://tyleralocke.com/x")))
-        XCTAssertFalse(BundleManifest.allowed(URL(string: "https://train.time2play.live.example.com/x")))
+        XCTAssertFalse(BundleManifest.allowed(URL(string: "https://app.virtstrength.com.example.com/x")))
         XCTAssertFalse(BundleManifest.allowed(nil))
     }
 
@@ -319,7 +324,7 @@ final class TrainBundleTests: XCTestCase {
         XCTAssertEqual(Navigation.choose(u("virt-app://train/"), mainFrame: true, door: .friend, bundled: true), .load)
         XCTAssertEqual(Navigation.choose(u("virt-app://train/privacy"), mainFrame: true, door: .friend, bundled: true), .load)
         XCTAssertEqual(Navigation.choose(u("virt-app://elsewhere/"), mainFrame: true, door: .friend, bundled: true), .block)
-        XCTAssertEqual(Navigation.choose(u("https://train.time2play.live/live/train/export"), mainFrame: true, door: .friend, bundled: true), .openOutside)
+        XCTAssertEqual(Navigation.choose(u("https://app.virtstrength.com/live/train/export"), mainFrame: true, door: .friend, bundled: true), .openOutside)
         XCTAssertEqual(Navigation.choose(u("https://example.com/"), mainFrame: true, door: .friend, bundled: true), .openOutside)
         XCTAssertEqual(Navigation.choose(u("https://studio.tyleralocke.com/training"), mainFrame: true, door: .friend, bundled: true), .openOutside)
         XCTAssertEqual(Navigation.choose(u("https://www.youtube.com/embed/x"), mainFrame: false, door: .friend, bundled: true), .load, "an embedded frame")
@@ -327,14 +332,14 @@ final class TrainBundleTests: XCTestCase {
         // not bundled: the scheme is never loaded, and everything else is as before
         XCTAssertEqual(Navigation.choose(u("virt-app://train/"), mainFrame: true, door: .friend), .block)
         XCTAssertEqual(Navigation.choose(u("virt-app://train/"), mainFrame: true, door: .tyler, bundled: true), .block, "never the studio's door")
-        XCTAssertEqual(Navigation.choose(u("https://train.time2play.live/"), mainFrame: true, door: .friend), .load)
+        XCTAssertEqual(Navigation.choose(u("https://app.virtstrength.com/"), mainFrame: true, door: .friend), .load)
 
         XCTAssertTrue(Navigation.isTraining(u("virt-app://train/"), door: .friend, bundled: true))
         XCTAssertTrue(Navigation.isTraining(u("virt-app://train/try"), door: .friend, bundled: true))
         XCTAssertFalse(Navigation.isTraining(u("virt-app://train/privacy"), door: .friend, bundled: true))
-        XCTAssertFalse(Navigation.isTraining(u("https://train.time2play.live/"), door: .friend, bundled: true))
+        XCTAssertFalse(Navigation.isTraining(u("https://app.virtstrength.com/"), door: .friend, bundled: true))
         XCTAssertFalse(Navigation.isTraining(u("virt-app://train/"), door: .friend), "only in bundled mode")
-        XCTAssertTrue(Navigation.isTraining(u("https://train.time2play.live/"), door: .friend))
+        XCTAssertTrue(Navigation.isTraining(u("https://app.virtstrength.com/"), door: .friend))
 
         XCTAssertEqual(Navigation.todayAction(current: u("virt-app://train/"), midWorkout: false, door: .friend, bundled: true), .stay)
         XCTAssertEqual(Navigation.todayAction(current: u("virt-app://train/privacy"), midWorkout: false, door: .friend, bundled: true), .loadHome)
@@ -345,22 +350,25 @@ final class TrainBundleTests: XCTestCase {
         let pages: Set<String> = ["/", "/try", "/privacy", "/terms"]
         let isPage = { (p: String) in pages.contains(p) }
         let u = { (s: String) in URL(string: s) }
-        XCTAssertEqual(Navigation.bundledPage(for: u("https://train.time2play.live/privacy"), isPage: isPage)?.absoluteString, "virt-app://train/privacy")
-        XCTAssertEqual(Navigation.bundledPage(for: u("https://train.time2play.live/"), isPage: isPage)?.absoluteString, "virt-app://train/")
-        XCTAssertEqual(Navigation.bundledPage(for: u("https://train.time2play.live"), isPage: isPage)?.absoluteString, "virt-app://train/")
-        XCTAssertNil(Navigation.bundledPage(for: u("https://train.time2play.live/live/train/export"), isPage: isPage))
+        XCTAssertEqual(Navigation.bundledPage(for: u("https://app.virtstrength.com/privacy"), isPage: isPage)?.absoluteString, "virt-app://train/privacy")
+        XCTAssertEqual(Navigation.bundledPage(for: u("https://app.virtstrength.com/"), isPage: isPage)?.absoluteString, "virt-app://train/")
+        XCTAssertEqual(Navigation.bundledPage(for: u("https://app.virtstrength.com"), isPage: isPage)?.absoluteString, "virt-app://train/")
+        XCTAssertNil(Navigation.bundledPage(for: u("https://app.virtstrength.com/live/train/export"), isPage: isPage))
         XCTAssertNil(Navigation.bundledPage(for: u("https://example.com/privacy"), isPage: isPage))
-        XCTAssertNil(Navigation.bundledPage(for: u("http://train.time2play.live/privacy"), isPage: isPage))
+        XCTAssertNil(Navigation.bundledPage(for: u("http://app.virtstrength.com/privacy"), isPage: isPage))
+        XCTAssertNil(Navigation.bundledPage(for: u("https://train.time2play.live/privacy"), isPage: isPage), "the old address goes to Safari")
         XCTAssertNil(Navigation.bundledPage(for: nil, isPage: isPage))
     }
 
     func testWhoMayTalkToVirt() {
-        XCTAssertTrue(Navigation.isFriendOrigin(scheme: "https", host: "train.time2play.live", bundled: false))
-        XCTAssertTrue(Navigation.isFriendOrigin(scheme: "https", host: "train.time2play.live", bundled: true))
+        XCTAssertTrue(Navigation.isFriendOrigin(scheme: "https", host: "app.virtstrength.com", bundled: false))
+        XCTAssertTrue(Navigation.isFriendOrigin(scheme: "https", host: "app.virtstrength.com", bundled: true))
+        XCTAssertFalse(Navigation.isFriendOrigin(scheme: "https", host: "train.time2play.live", bundled: false), "not the old address")
+        XCTAssertFalse(Navigation.isFriendOrigin(scheme: "https", host: "train.time2play.live", bundled: true))
         XCTAssertTrue(Navigation.isFriendOrigin(scheme: "virt-app", host: "train", bundled: true))
         XCTAssertFalse(Navigation.isFriendOrigin(scheme: "virt-app", host: "train", bundled: false), "only in bundled mode")
         XCTAssertFalse(Navigation.isFriendOrigin(scheme: "virt-app", host: "other", bundled: true))
-        XCTAssertFalse(Navigation.isFriendOrigin(scheme: "http", host: "train.time2play.live", bundled: true))
+        XCTAssertFalse(Navigation.isFriendOrigin(scheme: "http", host: "app.virtstrength.com", bundled: true))
         XCTAssertFalse(Navigation.isFriendOrigin(scheme: "https", host: "train", bundled: true))
         XCTAssertFalse(Navigation.isFriendOrigin(scheme: "https", host: "example.com", bundled: true))
         XCTAssertEqual(Navigation.appBoundDomains.last, "virt-app:", "the scheme, as WebKit reads it (a trailing colon)")
@@ -371,9 +379,11 @@ final class TrainBundleTests: XCTestCase {
         let plain = try XCTUnwrap(FriendSignIn.handoverScript(token: token))
         XCTAssertFalse(plain.contains("virt-app"), "outside bundled mode the session goes to the site only, as before")
         let s = try XCTUnwrap(FriendSignIn.handoverScript(token: token, bundled: true))
-        XCTAssertTrue(s.contains("window.T2P_SESSION = '\(token)'"))
+        XCTAssertTrue(s.contains("window.VIRT_SESSION = '\(token)'"))
+        XCTAssertTrue(s.contains("window.T2P_SESSION = '\(token)'"), "an older bundle's page reads only this name")
         XCTAssertTrue(s.contains("location.protocol === 'virt-app:' && location.host === 'train'"), "the bundled page")
-        XCTAssertTrue(s.contains("location.protocol === 'https:' && location.hostname === 'train.time2play.live'"), "and the site, nothing else")
+        XCTAssertTrue(s.contains("location.protocol === 'https:' && location.hostname === 'app.virtstrength.com'"), "and the site, nothing else")
+        XCTAssertFalse(s.contains("time2play"))
         XCTAssertNil(FriendSignIn.handoverScript(token: "abcdefghijklmnop'+x+'", bundled: true))
 
         XCTAssertFalse(FriendSignIn.signOutWatchScript.contains("virt-app"))
@@ -381,7 +391,10 @@ final class TrainBundleTests: XCTestCase {
         let w = FriendSignIn.signOutWatch(bundled: true)
         XCTAssertTrue(w.contains("virt-app:") && w.contains("[data-sign-out]") && w.contains("virtAccount"))
 
-        XCTAssertTrue(PageStart.apiBaseScript.contains("window.T2P_API_BASE = 'https://train.time2play.live'"))
+        XCTAssertTrue(PageStart.apiBaseScript.contains("window.VIRT_API_BASE = 'https://app.virtstrength.com'"), "read first by the page")
+        XCTAssertTrue(PageStart.apiBaseScript.contains("window.T2P_API_BASE = 'https://app.virtstrength.com'"), "the same address under the old name")
+        XCTAssertFalse(PageStart.apiBaseScript.contains("time2play"))
+        XCTAssertEqual(PageStart.apiBase, "https://app.virtstrength.com", "one of exactly two the page honors (the website's bundled.js)")
         XCTAssertTrue(PageStart.apiBaseScript.contains("location.protocol === 'virt-app:' && location.host === 'train'"), "only on the bundled page")
 
         let start = PageStart.script(build: 81)

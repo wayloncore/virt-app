@@ -84,7 +84,8 @@ audit H2, and lets the server end an activity a page left behind.
 ### The native side
 - `Activity.request(..., pushType: .token)` (today `nil`, `Engine.swift`), watch `pushTokenUpdates`, and on iOS 17.2+
   `Activity<VirtTimerAttributes>.pushToStartTokenUpdates`. Tokens go to the server with the session (Bearer), at
-  `POST https://train.time2play.live/live/train/push-token` `{ kind: 'activity' | 'start', token, build }`.
+  `POST https://app.virtstrength.com/live/train/push-token` `{ kind: 'activity' | 'start', token, build }` (Virt's own
+  address since build 120; this note first named train.time2play.live).
 - The `ContentState` stays `TimerDisplay` (its JSON is what the server sends); the saved-data rule applies to it.
 
 ### The bridge

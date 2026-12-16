@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
 """Fetches Training's screens for the build to embed in the app (wayloncore/tyleralocke#822).
 
-Downloads the manifest (https://train.time2play.live/app/manifest.json) and every file it lists, checks each file's
+Downloads the manifest (https://app.virtstrength.com/app/manifest.json, Virt's own address since build 120; builds up
+to 119 fetched the same bytes from train.time2play.live) and every file it lists, checks each file's
 size and SHA-256, and writes them under App/Bundle/ (manifest.json, plus each file at its own path under files/, so
 a site file that happens to be called /manifest.json can't collide with it). The app's
 BundleStore serves that copy at virt-app://train/ from the first launch, with no signal needed.
 
   python3 scripts/fetch_bundle.py            # into App/Bundle
   python3 scripts/fetch_bundle.py --out DIR  # somewhere else
+  python3 scripts/fetch_bundle.py --require  # a 404 fails too (the TestFlight build: it must ship Training's screens)
 
 Exit 0 and no bundle written when the manifest answers 404: the website side isn't live yet, and the app then builds
-and behaves exactly as it did before bundles (it loads the website). Exit 1 when there is a manifest but it can't be
+and behaves exactly as it did before bundles (it loads the website). With --require a 404 is exit 1 instead: since
+build 120 a build with no bundle would load app.virtstrength.com straight away, so the TestFlight build never ships
+without one (the Mac test runs keep the old behavior, so they still work before the website deploy). Exit 1 when there is a manifest but it can't be
 used, a file is missing, or a size or hash is wrong: the build must fail rather than ship a broken copy.
 
-Python's standard library only. Only train.time2play.live is ever contacted. The rules for what a manifest may say
+Python's standard library only. Only app.virtstrength.com is ever contacted (the website's release must have added it
+before a build is made: a name that doesn't answer fails the build). The rules for what a manifest may say
 (safe paths, the `base` field) are the same as VirtCore's BundleManifest, which is the one the app trusts.
 """
 import argparse
@@ -28,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-HOST = "train.time2play.live"
+HOST = "app.virtstrength.com"
 SITE = "https://" + HOST
 MANIFEST = SITE + "/app/manifest.json"
 AGENT = "virt-app-build/1.0"
@@ -140,6 +145,7 @@ def main():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap.add_argument("--out", default=os.path.join(here, "App", "Bundle"), help="where to write the bundle (default App/Bundle)")
     ap.add_argument("--manifest", default=MANIFEST, help=argparse.SUPPRESS)  # for trying it against a local copy
+    ap.add_argument("--require", action="store_true", help="fail when the manifest answers 404 (no bundle to ship)")
     args = ap.parse_args()
     out = os.path.abspath(args.out)
 
@@ -155,6 +161,8 @@ def main():
         raw, status = get(args.manifest)
     except Exception as e:  # no answer at all: a build can't tell "not live yet" from "the site is down"
         fail("couldn't reach %s: %s" % (args.manifest, e))
+    if status == 404 and args.require:
+        fail("no manifest at %s (404), and this build must ship Training's screens: is the website's release live?" % args.manifest)
     if status == 404:
         say("no manifest at %s (404): the website side isn't live yet." % args.manifest)
         say("No bundle written. The app builds and behaves as before (it loads the website).")

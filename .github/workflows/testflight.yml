@@ -132,9 +132,10 @@ jobs:
           done
           echo "KEYCHAIN=$KC" >> "$GITHUB_ENV"
       - name: Training's screens, embedded in the app (every size and hash checked)
-        # No manifest on the site yet (a 404): no bundle, and the app loads the website as before. A manifest with a
-        # missing file or a wrong hash fails the build here.
-        run: python3 scripts/fetch_bundle.py
+        # From app.virtstrength.com (build 120 on). --require: no manifest (a 404) fails the build too, so a TestFlight
+        # build never ships without Training's screens; a missing file or a wrong hash fails it as before. The Mac test
+        # run (mac.yml) keeps going without a bundle.
+        run: python3 scripts/fetch_bundle.py --require
       - name: Generate the Xcode project
         run: brew install xcodegen >/dev/null && xcodegen generate
       - name: Archive (signed)

@@ -15,8 +15,9 @@ struct SettingsAccount {
     /// Switching waits until the workout's done.
     var midWorkout: Bool
     var leave: () -> Void
-    /// Deletes a friend's account: nil when it's done, otherwise why not.
-    var delete: () async -> String?
+    /// Deletes a friend's account (VirtCore's `DeleteAnswer`): `.deleted` only on the server's own word, and then
+    /// Virt has already left the door (the sheet goes with it); anything else says why, and may be tried again.
+    var delete: () async -> DeleteAnswer
     /// Training's screens are running from inside the app (the bundle).
     var bundled = false
     /// Loads Training from the website instead, for the rest of this launch (audit M5's escape hatch).
@@ -31,6 +32,8 @@ struct SettingsView: View {
     @State private var confirmDelete = false
     @State private var deleting = false
     @State private var deleteNote: String?
+    /// The last delete didn't go through and can be tried again: the alert offers it.
+    @State private var retryDelete = false
 
     @State private var soundsOn = SoundBoard.shared.enabled
     @State private var style = SoundBoard.shared.style
@@ -90,8 +93,9 @@ struct SettingsView: View {
                     Text("Sounds")
                 } footer: {
                     // what really happens (audit M6): in the app they're ambient sounds, except a zero over music, which
-                    // takes the playback session to duck it; locked, the keeper's playback session ignores the switch
-                    Text("A sound at each zero, a 3-2-1 before it, a click when a set is logged, and a short finish. They mix with your music. With Virt open they follow the silent switch, except a zero that plays over your music. With the phone locked during a workout, the 3-2-1 and the zero sound play even with the silent switch on. With Sounds off, Virt makes no sound at all, on the Lock Screen too.")
+                    // takes the playback session to duck it; locked or away there's no sound since the keeper went off
+                    // (Tyler, Dec 12, b8bbb1e), and the Live Activity still shows the timer
+                    Text("A sound at each zero, a 3-2-1 before it, a click when a set is logged, and a short finish, while Virt is open. They mix with your music and follow the silent switch, except a zero that plays over your music. With the phone locked or Virt in the background there's no sound, and the Lock Screen still shows the timer. With Sounds off, Virt makes no sound at all.")
                 }
 
                 // The styles, one plain list (Nov 27: back to the three): tap one to choose it and hear it (its
@@ -166,17 +170,17 @@ struct SettingsView: View {
             Text(AccountCopy.signOutMessage(account.door))
         }
         .alert(AccountCopy.deleteTitle, isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive) {
-                deleting = true
-                deleteNote = nil
-                Task {
-                    deleteNote = await account.delete()
-                    deleting = false
-                }
-            }
+            Button("Delete", role: .destructive) { runDelete() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(AccountCopy.deleteMessage)
+        }
+        // never "deleted" unless the server said so; a try that didn't go through is offered again
+        .alert(AccountCopy.notDeletedTitle, isPresented: $retryDelete) {
+            Button("Try again") { runDelete() }
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text(deleteNote ?? "")
         }
         .task {
             let s = await UNUserNotificationCenter.current().notificationSettings()
@@ -186,6 +190,21 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
+    /// Apple's sheet, then the server (ShellController.deleteFriendAccount). When Virt has left the door the sheet is
+    /// already going.
+    func runDelete() {
+        deleting = true
+        deleteNote = nil
+        Task {
+            let answer = await account.delete()
+            deleting = false
+            // deleted, or asked to sign in first: Virt has left the door and its first screen says so
+            guard !answer.leftTheDoor else { return }
+            deleteNote = answer.message
+            retryDelete = answer.canRetry
+        }
+    }
+
     var signInFooter: String {
         if account.midWorkout { return AccountAsk.finishFirstLine }
         if deleting { return "Deleting…" }
@@ -207,7 +226,8 @@ enum AccountCopy {
             : "This phone signs out of the studio and Virt goes back to its first screen. The copy on this phone stays."
     }
     static let deleteTitle = "Delete your account?"
-    static let deleteMessage = "This deletes your Virt account and everything in it, for good. Apple asks you to confirm it's you."
+    static let deleteMessage = "This deletes your Virt account and all of your training, for good. Apple asks you to confirm it's you."
+    static let notDeletedTitle = "Not deleted"
 }
 
 private struct Tip: View {

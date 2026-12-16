@@ -173,7 +173,7 @@ final class VirtUITests: XCTestCase {
         app.buttons["Delete account"].tap()
         let del = app.alerts["Delete your account?"]
         XCTAssertTrue(del.waitForExistence(timeout: 8), "the sheet's Delete account asks once")
-        XCTAssertTrue(del.staticTexts["This deletes your Virt account and everything in it, for good. Apple asks you to confirm it's you."].exists,
+        XCTAssertTrue(del.staticTexts["This deletes your Virt account and all of your training, for good. Apple asks you to confirm it's you."].exists,
                       "Virt's own words, no other app's name")
         shot("delete-confirm")
         del.buttons["Cancel"].tap()
@@ -189,18 +189,19 @@ final class VirtUITests: XCTestCase {
         XCTAssertFalse(app.buttons["door-tyler"].exists, "no studio sign-in on a friend's phone")
     }
 
-    /// A friend signed in (a made-up session): train.time2play.live gets the session before its scripts run, the
-    /// kinetic bridge works there the same (a rest, its alert at zero, the Live Activity), and the page's own
-    /// "Sign out here" signs Virt out too, back to the first screen. The stand-in page talks like the friends' page
-    /// (the real one is a 404 until Tyler approves the training-friends switch).
+    /// A friend signed in (a made-up session from the old path, as builds up to 119 kept it): app.virtstrength.com
+    /// (build 120) gets the session before its scripts run, the kinetic bridge works there the same (a rest, its alert
+    /// at zero, the Live Activity), and the page's own "Sign out here" signs Virt out too, back to the first screen.
+    /// The stand-in page talks like the friends' page.
     func testFriendDoorOpensTraining() {
         let token = "uitestfriendsession0123456789"
         let app = launch(env: ["VIRT_TEST_HTML": Self.friendPage, "VIRT_FRIEND_TOKEN": token], args: ["-uitest-door-friend"])
         let web = app.webViews["studio"]
         XCTAssertTrue(web.staticTexts["session: handed over"].waitForExistence(timeout: 20), "the page got the session: \(status(app))")
-        XCTAssertTrue(web.staticTexts["handler: yes"].exists, "the kinetic bridge on train.time2play.live")
+        XCTAssertTrue(web.staticTexts["handler: yes"].exists, "the kinetic bridge on app.virtstrength.com")
         XCTAssertTrue(waitStatus(app, contains: "door friend"), status(app))
-        XCTAssertTrue(status(app).contains("host train.time2play.live"), status(app))
+        XCTAssertTrue(status(app).contains("host app.virtstrength.com"), status(app))
+        XCTAssertTrue(status(app).contains("account old"), "the old item's session, not swapped in the test build: \(status(app))")
         sleep(2)
         shot("friend-today")
 
@@ -210,6 +211,19 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(status(app).contains("alerts 1"), "the alert at zero: \(status(app))")
         XCTAssertTrue(status(app).contains("workout Full body A"), status(app))
 
+        web.buttons["Sign out here"].tap()
+        XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 10), "signed out: the first screen")
+    }
+
+    /// A Virt account session (build 120, `Vacct` and 64 hex, made up) in the new Keychain item: the page on Virt's own
+    /// address gets it under both names, and the page's own "Sign out here" signs Virt out, back to the first screen.
+    func testAVirtSessionIsHandedToVirtsOwnAddress() {
+        let token = "Vacct" + String(repeating: "0a", count: 32)
+        let app = launch(env: ["VIRT_TEST_HTML": Self.friendPage, "VIRT_ACCOUNT_TOKEN": token], args: ["-uitest-door-friend"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["session: handed over"].waitForExistence(timeout: 20), "the page got the session: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "account virt"), status(app))
+        XCTAssertTrue(status(app).contains("host app.virtstrength.com"), status(app))
         web.buttons["Sign out here"].tap()
         XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 10), "signed out: the first screen")
     }
@@ -232,7 +246,8 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["origin: virt-app://train"].exists, "the page's own address")
         XCTAssertTrue(web.staticTexts["session: handed over"].exists, "the session, before the page's scripts")
         XCTAssertTrue(web.staticTexts["app: bundled, build ok"].exists, "window.kineticApp says bundled and the build number")
-        XCTAssertTrue(web.staticTexts["api: https://train.time2play.live"].exists, "window.T2P_API_BASE")
+        XCTAssertTrue(web.staticTexts["api: https://app.virtstrength.com, https://app.virtstrength.com"].exists,
+                      "window.VIRT_API_BASE and window.T2P_API_BASE: Virt's own address")
         XCTAssertTrue(web.staticTexts["script: loaded"].waitForExistence(timeout: 10), "a script file from the bundle ran")
         XCTAssertTrue(web.staticTexts["missing: 404"].waitForExistence(timeout: 10), "a path that isn't in the manifest is a 404")
         sleep(1)
@@ -302,7 +317,7 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(waitStatus(app, contains: "bundle none (failed fixture-1)", 30), "the silent bundle was given up on: \(status(app))")
         let web = app.webViews["studio"]
         XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
-        XCTAssertTrue(waitStatus(app, contains: "page https://train.time2play.live/"), "the website, as before: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "page https://app.virtstrength.com/"), "the website, Virt's own address: \(status(app))")
         XCTAssertTrue(web.staticTexts["session: handed over"].exists, "and the session still reaches it")
         XCTAssertFalse(status(app).contains("offline screen"), status(app))
     }
@@ -407,9 +422,11 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(status(app).contains("cue none"), status(app))
     }
 
-    /// The real trip: Virt leaves the screen mid-rest and the keeper starts; back on the screen it's off again and
-    /// the app plays its own sounds, as before.
-    func testSoundKeeperStartsWhenVirtLeavesTheScreen() {
+    /// The real trip, with the keeper off (Tyler, Dec 12, b8bbb1e: switching apps mid-workout quieted, then stopped, his
+    /// music): Virt leaves the screen mid-rest and the keeper never starts, so Virt doesn't touch the audio session
+    /// while away; the timer keeps going and the Live Activity still shows it. Back on the screen the app plays its own
+    /// sounds, as before. Only `-uitest-keeper-away` still runs the keeper (`testSoundKeeperFollowsTheTimer`).
+    func testSoundKeeperStaysOffWhenVirtLeavesTheScreen() {
         let app = launch(env: ["VIRT_TEST_HTML": Self.page])
         let web = app.webViews["studio"]
         XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20))
@@ -419,8 +436,10 @@ final class VirtUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         sleep(3)
         app.activate()
-        XCTAssertTrue(waitStatus(app, contains: "sound keeper off", 10), status(app))
-        XCTAssertTrue(status(app).contains("keeper-seen on>off"), "it ran while away: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "timer rest:", 10), "the rest kept going while away: \(status(app))")
+        XCTAssertTrue(status(app).contains("sound keeper off"), status(app))
+        XCTAssertTrue(status(app).contains("keeper-seen none"), "it never ran while away: \(status(app))")
+        XCTAssertTrue(status(app).contains("activity on"), "the Live Activity still shows the timer: \(status(app))")
         web.buttons["Finish"].tap()
         XCTAssertTrue(waitStatus(app, contains: "timer none"), status(app))
     }
@@ -1028,9 +1047,9 @@ final class VirtUITests: XCTestCase {
     </script></body></html>
     """
 
-    /// Stands in for train.time2play.live's Today (the friends' Training): its paper look, the session the app hands
-    /// over (window.T2P_SESSION, read once and deleted, as the page's client.js does), the kinetic bridge, and the
-    /// page's own "Sign out here" (data-sign-out).
+    /// Stands in for app.virtstrength.com's Today (the friends' Training): its paper look, the session the app hands
+    /// over (window.VIRT_SESSION or window.T2P_SESSION, read once and both deleted, as the page's client.js does), the
+    /// kinetic bridge, and the page's own "Sign out here" (data-sign-out).
     /// The stand-in for Training's page inside the bundle (`-uitest-bundle` serves it at virt-app://train/ and
     /// /try). It says what it was given, loads a script from the bundle, asks for a file that isn't there, and
     /// posts a first bridge message as it opens, as Training does.
@@ -1042,7 +1061,7 @@ final class VirtUITests: XCTestCase {
     <p><button onclick="go()" style="font-size: 18px; padding: 10px 18px; border: 0; border-radius: 12px; background: #ff4b3a; color: #fff">Start rest</button>
     <button onclick="fin()" style="font-size: 18px; padding: 10px 18px">Finish</button></p>
     <p><button data-sign-out onclick="out()" style="font-size: 16px">Sign out here</button></p>
-    <p><a href="https://train.time2play.live/privacy" style="color: #dfc297; font-size: 18px">Privacy</a></p>
+    <p><a href="https://app.virtstrength.com/privacy" style="color: #dfc297; font-size: 18px">Privacy</a></p>
     <p id="origin" style="font-size: 13px">origin: ?</p>
     <p id="session" style="font-size: 13px">session: none</p>
     <p id="has" style="font-size: 13px">handler: no</p>
@@ -1052,13 +1071,13 @@ final class VirtUITests: XCTestCase {
     <p id="missing" style="font-size: 13px">missing: ?</p>
     <p id="cmd" style="font-size: 13px">command: none</p>
     <script>
-    const t = window.T2P_SESSION;
-    try { delete window.T2P_SESSION; } catch (e) {}
+    const t = [window.VIRT_SESSION, window.T2P_SESSION].find((v) => typeof v === 'string' && /^[A-Za-z0-9]{16,200}$/.test(v));
+    try { delete window.VIRT_SESSION; delete window.T2P_SESSION; } catch (e) {}
     document.getElementById('origin').textContent = 'origin: ' + location.origin;
-    document.getElementById('session').textContent = typeof t === 'string' && /^[A-Za-z0-9]{16,200}$/.test(t) ? 'session: handed over' : 'session: none';
+    document.getElementById('session').textContent = t ? 'session: handed over' : 'session: none';
     const k = window.kineticApp || {};
     document.getElementById('app').textContent = 'app: ' + (k.bundled === true ? 'bundled' : 'not bundled') + ', build ' + (typeof k.build === 'number' && k.build >= 0 ? 'ok' : 'missing');
-    document.getElementById('api').textContent = 'api: ' + (window.T2P_API_BASE || 'none');
+    document.getElementById('api').textContent = 'api: ' + (window.VIRT_API_BASE || 'none') + ', ' + (window.T2P_API_BASE || 'none');
     const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
     document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
     const post = (m) => h && h.postMessage(m);
@@ -1097,9 +1116,9 @@ final class VirtUITests: XCTestCase {
     <p id="session" style="font-size: 13px; color: #6b5a4a">session: none</p>
     <p id="has" style="font-size: 13px; color: #6b5a4a">handler: no</p>
     <script>
-    const t = window.T2P_SESSION;
-    try { delete window.T2P_SESSION; } catch (e) {}
-    document.getElementById('session').textContent = typeof t === 'string' && /^[A-Za-z0-9]{16,200}$/.test(t) && window.T2P_SESSION === undefined ? 'session: handed over' : 'session: none';
+    const t = [window.VIRT_SESSION, window.T2P_SESSION].find((v) => typeof v === 'string' && /^[A-Za-z0-9]{16,200}$/.test(v));
+    try { delete window.VIRT_SESSION; delete window.T2P_SESSION; } catch (e) {}
+    document.getElementById('session').textContent = t && window.VIRT_SESSION === undefined && window.T2P_SESSION === undefined ? 'session: handed over' : 'session: none';
     const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
     document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
     const post = (m) => h && h.postMessage(m);

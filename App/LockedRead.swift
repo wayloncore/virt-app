@@ -6,7 +6,8 @@ import VirtCore
 /// Keeps what Virt saves readable while the phone is locked (after its first unlock), so a lock-screen press never
 /// meets data it can't read (docs/lock-screen-buttons.md).
 ///
-/// - The keychain copies (the widgets' `today`, the studio's sign-in, a friend's session) are written "after first
+/// - The keychain copies (the widgets' `today`, the studio's sign-in, the sessions: VirtCore's `SessionItems`, the
+///   old item and build 120's Virt item) are written "after first
 ///   unlock, this phone only". Apple's default for an item is "when unlocked", so `moveIfNeeded` checks each one at
 ///   launch and whenever the phone unlocks, and moves any item kept another way to that class. The data stays the
 ///   same, so the build before this one reads it exactly as before.
@@ -23,7 +24,8 @@ enum LockedRead {
     static let items: [Item] = [
         Item(name: "today", service: SharedStore.service, account: SharedStore.todayKey, group: SharedStore.group),
         Item(name: "signin", service: "com.tyleralocke.virt.signin", account: "session-cookies", group: nil),
-        Item(name: "friend", service: "com.tyleralocke.virt.friend", account: "session", group: nil),
+        Item(name: "friend", service: SessionItems.oldService, account: SessionItems.account, group: nil),
+        Item(name: "account", service: SessionItems.virtService, account: SessionItems.account, group: nil),
     ]
 
     private static func query(_ i: Item) -> [String: Any] {

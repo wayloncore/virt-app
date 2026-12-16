@@ -4,8 +4,9 @@ import Foundation
 /// settings can switch it.
 ///
 /// - `tyler`: Tyler's own. Cloudflare Access's sign-in, then studio Training. Exactly as before friends existed.
-/// - `friend`: Training for friends. Sign in with Apple (a Time2Play account), then train.time2play.live, the same
-///   Training screens on the friend's own data with Tyler's private parts left out.
+/// - `friend`: Training for friends. Sign in with Apple (a Virt account since build 120; the shared accounts server
+///   before), then app.virtstrength.com (or the bundle's copy of it), the same Training screens on the friend's own
+///   data with Tyler's private parts left out.
 ///
 /// Saved-data rule: the saved value is the raw string under `Door.key` (a new key; nothing older is renamed).
 public enum Door: String, Codable, Sendable, CaseIterable {
@@ -63,8 +64,11 @@ public enum Door: String, Codable, Sendable, CaseIterable {
     }
 }
 
-/// A friend's Time2Play session: what `POST /live/players/apple` answers (the website's src/lib/server/accounts/api.js).
-/// Kept in this phone's Keychain by the app. Saved-data rule: fields are only ever added (new ones optional).
+/// A signed-in session, as the accounts paths answer it: a Virt account session (`POST /live/train/account/apple` or
+/// `exchange` on app.virtstrength.com, build 120 on: `VirtAccount`), an older one from the shared accounts path
+/// (`POST /live/players/apple`, builds up to 119: `FriendSignIn`), or Tyler's owner session (`OwnerSignIn`). The token
+/// says which (`isVirt`, `isOwner`). Kept in this phone's Keychain by the app, each kind in its own item
+/// (`SessionItems`). Saved-data rule: fields are only ever added (new ones optional).
 public struct FriendSession: Codable, Equatable, Sendable {
     public var token: String
     /// The account's name, for Virt's settings ("Signed in as Sam").
@@ -72,18 +76,29 @@ public struct FriendSession: Codable, Equatable, Sendable {
     /// When the server's session ends, in epoch milliseconds (the server's own clock), if it said.
     public var expires: Double?
     /// Tyler's own Training (#732): an owner session from `POST /live/train/owner/apple`, for the studio's Training on
-    /// train.time2play.live. Checked and signed out on that host, never deleted from the phone. Added field (optional).
+    /// the friends' host (app.virtstrength.com since build 120; the server takes it on either address). Checked and
+    /// signed out on that host, never deleted from the phone. Added field (optional).
     public var owner: Bool?
+    /// A Virt session made by swapping an old one (`exchange`): the old session's mark (`SessionItems.swapMark`, a
+    /// salted SHA-256, never the token), so a later launch can tell whether the old item still holds that session or an
+    /// older build has written another person's there since (`AccountPlan.dropsVirt`). nil for a Virt session from a
+    /// fresh sign-in, and never set on the old item's sessions. Added field (optional).
+    public var from: String?
 
-    public init(token: String, name: String, expires: Double? = nil, owner: Bool? = nil) {
+    public init(token: String, name: String, expires: Double? = nil, owner: Bool? = nil, from: String? = nil) {
         self.token = token
         self.name = name
         self.expires = expires
         self.owner = owner
+        self.from = from
     }
 
     /// An owner session (Tyler's own Training).
     public var isOwner: Bool { owner == true }
+
+    /// A Virt account session (`Vacct` and 64 hex): it's checked, signed out and deleted on Virt's own accounts paths.
+    /// Worked out from the token, never saved, so the build before reads the same JSON as always.
+    public var isVirt: Bool { VirtAccount.isVirtToken(token) }
 
     /// A token as the website takes it: letters and digits only, 16 to 200 of them (client.js `tokenOk`). That's also
     /// what makes it safe to write into the hand-over script.
@@ -102,23 +117,26 @@ public struct FriendSession: Codable, Equatable, Sendable {
     public static func decode(_ d: Data) -> FriendSession? { try? JSONDecoder().decode(FriendSession.self, from: d) }
 }
 
-/// The friend sign-in's talk with the website, as plain values: the requests' bodies and what the answers mean. The
-/// app sends them (URLSession); the tests check them here. The accounts paths are on tyleralocke.com only
-/// (time2play-app's Accounts.swift does the same); train.time2play.live answers only its own /live/train/.
+/// The old accounts path's talk with the website (the shared accounts server, tyleralocke.com/live/players/), as plain
+/// values: the requests' bodies and what the answers mean. Every build up to 119 signed in here. Build 120 uses it only
+/// for a session made here that hasn't been swapped for a Virt one yet, and for a server that doesn't have Virt's own
+/// accounts (`AccountPlan`); Virt's own paths are `VirtAccount`. The app sends them (URLSession); the tests check
+/// them here. The handover scripts below are for every session, whichever path made it.
 public enum FriendSignIn {
     public static let api = URL(string: "https://tyleralocke.com/live/players/")!
     public static func url(_ path: String) -> URL { api.appendingPathComponent(path) }
-    /// The face a new account gets (Time2Play's own default); a friend can change it in the Time2Play app.
+    /// The face a new account on this path gets (the shared server's own default). Virt's own accounts have no face.
     public static let face = 9
 
-    /// `POST /live/players/apple`: Apple's identity token, checked by the server. A new account needs `over13: true`
-    /// and a name; an existing one ignores both.
+    /// `POST /live/players/apple` (the old path): Apple's identity token, checked by the server. A new account needs
+    /// `over13: true` and a name; an existing one ignores both.
     public static func appleBody(identityToken: String, name: String, over13: Bool, app: String) -> Data {
         let o: [String: Any] = ["identityToken": identityToken, "name": name, "face": face, "over13": over13, "app": app]
         return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
     }
 
-    /// `POST /live/players/delete`: a fresh Apple authorization code lets the server revoke Sign in with Apple.
+    /// `POST /live/players/delete`, and Virt's own `POST /live/train/account/delete` (the same body): a fresh Apple
+    /// authorization code lets the server revoke Sign in with Apple.
     public static func deleteBody(authorizationCode: String?) -> Data {
         let o: [String: Any] = authorizationCode.map { ["authorizationCode": $0] } ?? [:]
         return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
@@ -136,7 +154,7 @@ public enum FriendSignIn {
         case failed(String)
     }
 
-    /// What an answer from the accounts paths means. `status` 0 is no answer at all.
+    /// What an answer from either accounts path means (the same shapes). `status` 0 is no answer at all.
     public static func outcome(status: Int, body: Data) -> Outcome {
         let j = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         let code = j["code"] as? String
@@ -161,8 +179,9 @@ public enum FriendSignIn {
         return .failed(error ?? "Something went wrong (\(status)). Try again.")
     }
 
-    /// `GET /live/players/me` at launch: true if the session is good, false if the server says it's gone (a 401), nil
-    /// when it can't tell (no signal, a server problem). Only a false signs the friend out.
+    /// `GET me` at launch (either path): true if the session is good, false if the server says it's gone (a 401), nil
+    /// when it can't tell (no signal, a server problem: a 503 is a retry, never "signed out"). Only a false signs the
+    /// friend out, and Virt's own path is asked only once the server has said it has Virt's accounts (`AccountPlan`).
     public static func stillSignedIn(status: Int, body: Data) -> Bool? {
         if (200..<300).contains(status) { return true }
         if status == 401 { return false }
@@ -171,22 +190,31 @@ public enum FriendSignIn {
 
     private static func tokenOk(_ t: String) -> Bool { FriendSession.tokenOk(t) }
 
-    /// Runs at the start of each train.time2play.live page: hands the page the session the way its client.js reads it
-    /// (`window.T2P_SESSION`, never in the address). The page swaps it once for its own cookie and deletes it. Only on
-    /// that host, so no other page ever sees it; nil for a token that isn't letters and digits.
+    /// Runs at the start of each app.virtstrength.com page: hands the page the session the way its client.js reads it,
+    /// never in the address. Both names: `window.VIRT_SESSION` (Virt's own, which the page reads first) and
+    /// `window.T2P_SESSION` (the only one a page from before the website's Stage 1 knew); the page takes the first good
+    /// one and deletes both. The page swaps it once for its own cookie. Only on that host, so no other page ever sees
+    /// it; nil for a token that isn't letters and digits.
     /// In bundled mode (tyleralocke#822) it's also handed to the bundle's own page, virt-app://train, which keeps it
     /// in memory and sends it as `Authorization: Bearer`; still no other page.
     public static func handoverScript(token: String, bundled: Bool = false) -> String? {
-        guard tokenOk(token) else { return nil }
-        let site = "location.protocol === 'https:' && location.hostname === '\(Navigation.friendHost)'"
-        let test = bundled ? "(\(site)) || (\(Navigation.bundledCheck))" : site
-        return """
-            (() => { try { if (\(test)) \
-            window.T2P_SESSION = '\(token)'; } catch (e) {} })();
-            """
+        handover(token: token, host: Navigation.friendHost, bundled: bundled)
     }
 
-    /// Runs on train.time2play.live pages: tells Virt when the friend taps the page's own "Sign out here", so Virt
+    /// The same hand-over for one host's own page, never the bundle's: the hidden load of the old address
+    /// (`HostMove`, train.time2play.live) uses it. Only Training's two addresses; nil for any other host.
+    public static func handoverScript(token: String, host: String) -> String? {
+        handover(token: token, host: host, bundled: false)
+    }
+
+    private static func handover(token: String, host: String, bundled: Bool) -> String? {
+        guard tokenOk(token), host == Navigation.friendHost || host == Navigation.oldFriendHost else { return nil }
+        let site = "location.protocol === 'https:' && location.hostname === '\(host)'"
+        let test = bundled ? "(\(site)) || (\(Navigation.bundledCheck))" : site
+        return "(() => { try { if (\(test)) { window.VIRT_SESSION = '\(token)'; window.T2P_SESSION = '\(token)'; } } catch (e) {} })();"
+    }
+
+    /// Runs on app.virtstrength.com pages: tells Virt when the friend taps the page's own "Sign out here", so Virt
     /// signs out too (and doesn't hand the page its session again on the next load). Posts to Virt's own `virtAccount`
     /// handler, not the page's `kinetic` bridge.
     public static let signOutWatchScript = signOutWatch(bundled: false)
@@ -215,8 +243,9 @@ public enum FriendSignIn {
 
 /// Tyler's own Training with Sign in with Apple (#730, #732; the website's src/lib/server/training-friends/owner.js).
 /// Everyone signs in with Apple. Virt asks the owner path first: Tyler's linked Apple ID gets an owner session for his
-/// studio Training; anyone else gets "not linked" and goes on to their own Time2Play account (FriendSignIn). The server
-/// decides whose data it is; the page never picks.
+/// studio Training; anyone else gets "not linked" and goes on to their own Virt account (`VirtAccount`, or the old path
+/// `FriendSignIn` on a server without Virt's accounts). The server decides whose data it is; the page never picks. On
+/// the friends' host (app.virtstrength.com since build 120; the owner paths answer on either address).
 public enum OwnerSignIn {
     public static let base = URL(string: "https://\(Navigation.friendHost)/live/train/")!
     public static func url(_ path: String) -> URL { base.appendingPathComponent(path) }
