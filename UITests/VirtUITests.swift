@@ -59,6 +59,17 @@ final class VirtUITests: XCTestCase {
         return false
     }
 
+    /// The stand-in page is up: first Virt's own word that its web view finished loading a page (the status line's
+    /// `loaded`, counted from didFinish; `restarts` says whether WebKit's content process ended on the way, and the test
+    /// build then gives the stand-in page again), then the page's own first line, "handler: yes". Dec 16: one launch in
+    /// the fasting branch's Mac run never showed that line in 20 s while ten others did; this waits on what Virt says
+    /// instead of a fixed time, and a failure now tells which side stalled.
+    func pageUp(_ app: XCUIApplication, _ timeout: TimeInterval = 30) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end, status(app).range(of: #"loaded [1-9]"#, options: .regularExpression) == nil { usleep(300_000) }
+        return app.webViews["studio"].staticTexts["handler: yes"].waitForExistence(timeout: max(5, end.timeIntervalSinceNow))
+    }
+
     /// When the running timer reaches zero, as the status line says ("ends at 1794933871", epoch seconds).
     func endsAt(_ app: XCUIApplication) -> Int? {
         let t = status(app)
@@ -670,7 +681,7 @@ final class VirtUITests: XCTestCase {
     func testARestBeforeTheNextExerciseSaysSo() {
         let app = launch(env: ["VIRT_TEST_HTML": Self.page])
         let web = app.webViews["studio"]
-        XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
+        XCTAssertTrue(pageUp(app), "the page loaded and sees the handler: \(status(app))")
         web.buttons["Open exercise"].tap()
         XCTAssertTrue(waitStatus(app, contains: "next Chest press machine · set 2 of 4 · 105 × 10"), status(app))
         XCTAssertTrue(app.buttons["dbg-log"].waitForExistence(timeout: 10))

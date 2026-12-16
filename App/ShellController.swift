@@ -64,6 +64,10 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private var readyWork: DispatchWorkItem?
     /// The last load error, for the test build's status line.
     private var lastError = "none"
+    /// For the test build's status line: pages the web view finished loading, and times WebKit's content process ended
+    /// and Training was started again (so a stalled first load says where it stalled).
+    private var loadsFinished = 0
+    private var contentRestarts = 0
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -1098,6 +1102,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loadsFinished += 1
         refresher.endRefreshing()
         hideSplash()
         matchStatusBar()
@@ -1126,7 +1131,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
+        contentRestarts += 1
+        // the test build's stand-in page is HTML given straight to the web view, with a made-up address: reloading would
+        // fetch that address instead, so it's given again (Release always reloads, as before)
+        if testHTML != nil, !bundled { loadStart() } else { webView.reload() }
+        updateStatusLine()
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -1283,7 +1292,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             + " · style \(SoundBoard.shared.style.rawValue)"
         // fasting's own part, added on its own (the line above is already a long sum for the type checker)
         let fasting = FastingHub.shared.status
-        l.text = (l.text ?? "") + " · " + fasting
+        l.text = (l.text ?? "") + " · " + fasting + " · loaded \(loadsFinished) · restarts \(contentRestarts)"
         view.bringSubviewToFront(l.superview ?? l)
     }
 }
