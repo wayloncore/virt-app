@@ -38,8 +38,10 @@ Added Dec 16 (the review of #39; additive, the same names on the website):
   or non-list `later` reads as none. The widget walks `now`, `next`, then `later`, so on an intermittent schedule it
   stays right for days with Virt closed.
 - **B. `notificationsAsked`:** `kineticApp.prefs` and every `kinetic:prefs` event carry `notificationsAsked: Bool`,
-  false while iOS has never asked on this phone (its setting is "not determined"). `notifications` keeps its meaning.
-  Virt keeps the last answer (`notifications.asked`, a new UserDefaults key), so the first load already has it.
+  false while iOS has never asked on this phone (its setting is "not determined"). It's left out until iOS has been
+  read once this launch (the page then says nothing, so no "Turn on" flashes after an update), and is in every event
+  after that read. `notifications` keeps its meaning: off only when iOS has them off (a state a later iOS adds reads
+  on, as it always has; only "allowed" schedules).
 - **C.** The ask's answer is the `kinetic:prefs` event above, sent once iOS's question has closed.
 
 ## What Virt does
@@ -70,9 +72,19 @@ Added Dec 16 (the review of #39; additive, the same names on the website):
   they stay, until a launch before they've signed in (then the launch clean-up takes them, and their page puts its list
   back once they sign in). A guest's own `fasting` and `fastingAlertsAsk` are ignored.
 - **The widget** (Home Screen small; Lock Screen circular, rectangular, inline): while a fast is going, "Fasting", the
-  time left counted down by the system's own timer text, a gold bar, and "ends 8:30 AM" ("ends Tue 8:30 AM" when it
-  isn't today, "ends Dec 22, 8:30 AM" past six days); between fasts, "Next fast" and its start; nothing known, a quiet
-  "No fast running". It walks `now`, `next` and `later`: its timeline has an entry at each start and end still ahead and
+  time left with its units, a gold bar, and "ends 8:30 AM" ("ends Tue 8:30 AM" when it isn't today, "ends Dec 22,
+  8:30 AM" past six days); between fasts, "Next fast" and its start (in the small widget its day is a small line above
+  the time, so "8:00 PM" never wraps); nothing known, a quiet "No fast running"; before the phone's first unlock, when
+  the copy can't be read, the caption and the hourglass only (it claims nothing), and it asks again in 15 minutes.
+- **The time left carries its units** (Tyler's rule for the fasting dial: a time that reads like a clock carries its
+  units). The small, rectangular and inline widgets use the system's relative date text, `Text(end, style: .relative)`:
+  WidgetKit keeps it counting with Virt closed and writes it with unit words (Apple's "Displaying dynamic dates in
+  widgets": "11 min, 14 sec"), the two largest units: "6 hr, 29 min", "1 day, 17 hr", and "6 min, 9 sec" in the last
+  minutes (its seconds tick then). iOS 18's format styles would allow dropping the seconds, but Virt supports iOS 17.
+  The small circle has no room for that text, so it shows words its timeline changes (`FastingPlan.circleLeft`):
+  "1 day" over "17 hr", "6 hr", "29 min" in the last hour, "<1 min"; an entry at each whole hour left and each minute in
+  the last hour, up to the next midnight's refresh (`circleMoments`; each entry shows the words from that moment on).
+  The bar is still the system's live progress. It walks `now`, `next` and `later`: its timeline has an entry at each start and end still ahead and
   at each midnight before the last one (where "Tue" becomes today), at most 8 days out, so it flips with Virt closed.
   It always asks for a fresh timeline by the next local midnight, and in 15 minutes when the copy couldn't be read
   (before the phone's first unlock: never "no more"). The app asks it to draw again at launch, each time Virt comes
@@ -83,6 +95,8 @@ Added Dec 16 (the review of #39; additive, the same names on the website):
   already declared, CA92.1), so the privacy manifests are unchanged, and so are the App Privacy answers.
 
 ## Accepted as is (known)
+- When the same person is asked to sign in again, their fasting notifications stay; but if Virt is opened again before
+  they sign in, the launch clean-up (no door saved) takes them, and their page puts its list back once they sign in.
 - The widget's own fixed words ("Fasting", "Next fast", "No fast running", "ends", "left") are in the app, not the page.
 - The Fasting widget shows in the widget picker to everyone, fasting or not.
 - What the Lock Screen shows of a notification follows the person's own iPhone setting (Show Previews).
