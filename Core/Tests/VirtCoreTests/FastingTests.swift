@@ -3,7 +3,8 @@ import XCTest
 
 /// Fasting (Dec 15, 2026; docs/fasting-2026-12.md): the page's `fasting` message, the notifications Virt keeps pending
 /// for it, what the Fasting widget shows and when it draws again, and the app's wiring (read from its sources). The
-/// message's limits are in SafetyTests.
+/// message's limits are in SafetyTests; the UI tests (`testFastingAlertsFollowThePagesList`, `testSigningOutClearsFasting`,
+/// the widget gallery's Fasting page) check the same in the simulator.
 final class FastingTests: XCTestCase {
     /// A fixed calendar (New York's standard time), so the tests don't depend on the machine's time zone.
     let cal: Calendar = {
