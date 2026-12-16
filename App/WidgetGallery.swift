@@ -215,7 +215,8 @@ struct WidgetGallery: View {
         .padding(.vertical, 8)
     }
 
-    /// Fasting (Dec 15): each case at every size. Never a Live Activity (iOS ends those after 8 hours).
+    /// Fasting (Dec 15): each case at every size, the time left with its units (Dec 16). Never a Live Activity (iOS ends
+    /// those after 8 hours).
     var fastingPage: some View {
         VStack(spacing: 18) {
             fastingRow(hoursLeft, "Fasting, hours left")
@@ -224,6 +225,7 @@ struct WidgetGallery: View {
             fastingRow(laterToday, "Next fast later today")
             fastingRow(tomorrow, "Next fast tomorrow")
             fastingRow(noFast, "Nothing known")
+            fastingRow(.unreadable, "Before the first unlock")
         }
         .padding(.vertical, 8)
     }

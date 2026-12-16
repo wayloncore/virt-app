@@ -9,8 +9,9 @@ struct FastingEntry: TimelineEntry {
 }
 
 /// Reads the last `fasting` message the page sent (SharedStore) and lays out every moment the widget changes by itself
-/// (VirtCore's FastingPlan.timeline): a fast beginning or ending in `now`, `next` and `later`, and midnight. The time left
-/// counts itself in between. It always asks for a fresh timeline by the next midnight, and in 15 minutes when the copy
+/// (VirtCore's FastingPlan.entries): a fast beginning or ending in `now`, `next` and `later`, midnight, and the small
+/// circle's words changing (hourly, and each minute in the last hour). The time left elsewhere is the system's relative
+/// text, which counts itself in between. It always asks for a fresh timeline by the next midnight, and in 15 minutes when the copy
 /// couldn't be read (before the phone's first unlock); never "no more". The app asks for one too at launch, each time it
 /// comes forward, when the clock or time zone changes, and when a `fasting` message changes the fasts.
 struct FastingProvider: TimelineProvider {
@@ -18,14 +19,17 @@ struct FastingProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (FastingEntry) -> Void) {
         let now = Date()
-        completion(FastingEntry(date: now, display: context.isPreview ? .sample(now: now) : SharedStore.loadFasting().display(at: now)))
+        let read = SharedStore.readFasting()
+        completion(FastingEntry(date: now, display: context.isPreview ? .sample(now: now)
+                                    : FastingPlan.shown(read.info, at: now, readable: read.readable)))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<FastingEntry>) -> Void) {
         let now = Date()
         let read = SharedStore.readFasting()
-        let plan = FastingPlan.timeline(read.info, from: now, readable: read.readable)
-        let entries = plan.dates.map { FastingEntry(date: $0, display: read.info.display(at: $0)) }
+        // unreadable (before the first unlock): a neutral entry that claims nothing, and again in 15 minutes
+        let plan = FastingPlan.entries(read.info, from: now, readable: read.readable)
+        let entries = plan.dates.map { FastingEntry(date: $0, display: FastingPlan.shown(read.info, at: $0, readable: read.readable)) }
         completion(Timeline(entries: entries, policy: .after(plan.reloadAt)))
     }
 }
