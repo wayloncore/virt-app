@@ -998,6 +998,8 @@ final class VirtUITests: XCTestCase {
         let web = app.webViews["studio"]
         XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
         XCTAssertTrue(web.staticTexts["fasting: yes"].exists, "kineticApp.fasting")
+        // kineticApp.prefs carries notificationsAsked before the page's scripts (true or false, by this simulator's state)
+        XCTAssertFalse(web.staticTexts["asked at start: none"].exists, "notificationsAsked is in kineticApp.prefs")
         web.buttons["Post fasting"].tap()
         XCTAssertTrue(waitStatus(app, contains: "widget fasting"), status(app))
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -1008,7 +1010,9 @@ final class VirtUITests: XCTestCase {
         // the page's ask: iOS asks if it never has (this simulator may have said yes in an earlier test)
         web.buttons["Turn on alerts"].tap()
         allowAlerts()
-        XCTAssertTrue(web.staticTexts["notifications: on"].waitForExistence(timeout: 10), "the page heard kinetic:prefs: \(status(app))")
+        // the page's answer (an earlier event may have said "on" already: never asked reads on, so wait for "asked")
+        XCTAssertTrue(web.staticTexts["asked: true"].waitForExistence(timeout: 10), "the ask's answer says iOS has asked: \(status(app))")
+        XCTAssertTrue(web.staticTexts["notifications: on"].exists, "and the real setting")
         XCTAssertTrue(waitStatus(app, contains: "fasting 2 alerts · widget fasting · notify allowed"), status(app))
         sleep(1)
         shot("fasting-alerts")
@@ -1028,7 +1032,7 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
         web.buttons["Turn on alerts"].tap()
         allowAlerts()
-        XCTAssertTrue(web.staticTexts["notifications: on"].waitForExistence(timeout: 10), status(app))
+        XCTAssertTrue(web.staticTexts["asked: true"].waitForExistence(timeout: 10), status(app))
         web.buttons["Post fasting"].tap()
         XCTAssertTrue(waitStatus(app, contains: "fasting 2 alerts · widget fasting"), status(app))
         web.buttons["Sign out"].tap()
@@ -1058,10 +1062,14 @@ final class VirtUITests: XCTestCase {
     <p><button onclick="postNone()" style="font-size: 17px">Post nothing</button>
     <button onclick="post({ type: 'signOut' })" style="font-size: 17px">Sign out</button></p>
     <p id="notify">notifications: none</p>
+    <p id="asked">asked: none</p>
+    <p id="askedAtStart">asked at start: none</p>
     <script>
     const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
     document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
     document.getElementById('cap').textContent = (window.kineticApp || {}).fasting === true ? 'fasting: yes' : 'fasting: no';
+    const p0 = (window.kineticApp || {}).prefs || {};
+    document.getElementById('askedAtStart').textContent = 'asked at start: ' + ('notificationsAsked' in p0 ? p0.notificationsAsked : 'none');
     const post = (m) => h && h.postMessage(m);
     const H = 3600e3;
     // 2 hours into a 16-hour fast, the next one 6 hours after it ends: two alerts, plus one in the past and one with a bad id
@@ -1082,7 +1090,9 @@ final class VirtUITests: XCTestCase {
     function postBad() { const n = Date.now(); post({ type: 'fasting', now: { start: n, end: n - 1 }, next: null, alerts: [] }); }
     function postNone() { post({ type: 'fasting', now: null, next: null, alerts: [] }); }
     addEventListener('kinetic:prefs', (e) => {
-      document.getElementById('notify').textContent = 'notifications: ' + ((e.detail || {}).notifications || 'none');
+      const d = e.detail || {};
+      document.getElementById('notify').textContent = 'notifications: ' + (d.notifications || 'none');
+      document.getElementById('asked').textContent = 'asked: ' + ('notificationsAsked' in d ? d.notificationsAsked : 'none');
     });
     </script></body></html>
     """

@@ -26,36 +26,69 @@ is `App/Fasting.swift` (`FastingHub`), the widget `Widget/FastingWidget.swift` w
      time, an id already listed, or neither a title nor a body is dropped. Titles are cut to 60 characters and bodies to
      120. An alert in the past, or more than 8 days ahead, is dropped.
 3. **Turning notifications on:** the page posts `{ type: 'fastingAlertsAsk' }`. iOS asks for permission only if it
-   never has (the same options as the reminders' "Remind me": alert and sound), then the page hears `kinetic:prefs` with
-   `notifications: 'on' | 'off'`, as it always has. The way to Settings stays `openNotificationSettings`. Virt never
-   asks anywhere else for fasting.
+   never has (the same options as the reminders' "Remind me": alert and sound). Once its question has closed (or at once,
+   if it was decided already) the page hears `kinetic:prefs` with `notificationsAsked: true` and the real
+   `notifications: 'on' | 'off'`: that event is the page's answer. The way to Settings stays `openNotificationSettings`.
+   Virt never asks anywhere else for fasting.
+
+Added Dec 16 (the review of #39; additive, the same names on the website):
+- **A. `later`:** the message may carry `later: [ { start, end } ]`, the scheduled fasts after `next`, soonest first, up
+  to 8 days ahead. Virt reads the first 14; an entry with no start or end, the end not after the start, or longer than
+  73 hours is dropped on its own (a number out of range still makes the whole message invalid, as anywhere); a missing
+  or non-list `later` reads as none. The widget walks `now`, `next`, then `later`, so on an intermittent schedule it
+  stays right for days with Virt closed.
+- **B. `notificationsAsked`:** `kineticApp.prefs` and every `kinetic:prefs` event carry `notificationsAsked: Bool`,
+  false while iOS has never asked on this phone (its setting is "not determined"). `notifications` keeps its meaning.
+  Virt keeps the last answer (`notifications.asked`, a new UserDefaults key), so the first load already has it.
+- **C.** The ask's answer is the `kinetic:prefs` event above, sent once iOS's question has closed.
 
 ## What Virt does
 - **Notifications:** `virt.fasting.<id>`, category and thread `virt.fasting` (no buttons), a plain alert with iOS's
   default sound and the page's words only, at the exact moment (a time-interval trigger, so a time zone change on the
-  way doesn't move it). Nothing is scheduled while iOS has notifications off or has never asked. The reminders'
-  notifications (`virt.reminder.`) are never touched, and the reminders' clean-up never touches fasting's. Changes run
-  one at a time, so two messages close together never leave the first one's notifications behind. While Virt is open a
-  fasting alert still shows as a banner (only the timer's and the reminders' are held back then).
+  way doesn't move it; the moment is also kept in its userInfo, `virtAt`). Nothing is scheduled while iOS has
+  notifications off or has never asked. The reminders' notifications (`virt.reminder.`) are never touched, and the
+  reminders' clean-up never touches fasting's. Changes run one at a time, so two messages close together never leave
+  the first one's notifications behind. While Virt is open a fasting alert still shows as a banner (only the timer's and
+  the reminders' are held back then).
+- **A replacement, in order** (`FastingPlan.replacement`): first the pending fasting notifications not on the list go,
+  except one due within 2 seconds (it's about to show; the page's list no longer has it only because its moment just
+  passed); then each one on the list is added in the page's order. One due within 1 second is never added (a wait
+  clamped up to a second would show one that just came due twice).
+- **Put back only for the person signed in** (`FastingPlan.reapplies`): the kept list goes in place again when Virt
+  comes forward only while someone is signed in on a door that can have fasting (never signed out, never a guest), and
+  only a list their page sent since this launch. A copy an earlier launch kept may be someone else's (121, then 120,
+  whose sign-out leaves fasting behind, then 121 with another person signed in) and is never brought back; their page's
+  own list replaces whatever is pending as it loads.
 - **iOS's limit:** iOS keeps 64 pending notifications per app. Fasting's 40 and the reminders' 8 at most fit (the workout
   timer schedules none since Nov 27).
 - **The kept copy:** the last message, in the shared keychain (`fasting`, its own item beside `today`, "after first
   unlock, this phone only", moved to that class at launch if not: `LockedRead`). The build before never reads it.
-- **Cleared:** a sign-out, a delete, or a session that ran out (`AccountPlan.Leave.clearsFasting`), and opening a guest:
+- **Cleared:** a sign-out, a delete, or a session that ran out (`AccountPlan.Leave.clearsFasting`), opening a guest, and
+  a launch with no one signed in (`AccountPlan.clearsLeftoversAtLaunch`: an older build's sign-out leaves fasting
+  behind, and a reinstall keeps the keychain copy, so a reinstall mid-fast never shows that fast while signed out):
   pending and delivered fasting notifications and the widget's copy go. When the same person is asked to sign in again
-  they stay (the fast is still going and the page still has it). A guest's own `fasting` and `fastingAlertsAsk` are
-  ignored.
+  they stay, until a launch before they've signed in (then the launch clean-up takes them, and their page puts its list
+  back once they sign in). A guest's own `fasting` and `fastingAlertsAsk` are ignored.
 - **The widget** (Home Screen small; Lock Screen circular, rectangular, inline): while a fast is going, "Fasting", the
   time left counted down by the system's own timer text, a gold bar, and "ends 8:30 AM" ("ends Tue 8:30 AM" when it
   isn't today, "ends Dec 22, 8:30 AM" past six days); between fasts, "Next fast" and its start; nothing known, a quiet
-  "No fast running". Its timeline has an entry at each start and end still ahead and at each midnight before the last
-  one (where "Tue" becomes today), at most 8 days out, so it flips with Virt closed; the app asks it to draw again when a
-  message changes the fasts. A tap opens Virt to Today (a workout going is never left).
+  "No fast running". It walks `now`, `next` and `later`: its timeline has an entry at each start and end still ahead and
+  at each midnight before the last one (where "Tue" becomes today), at most 8 days out, so it flips with Virt closed.
+  It always asks for a fresh timeline by the next local midnight, and in 15 minutes when the copy couldn't be read
+  (before the phone's first unlock: never "no more"). The app asks it to draw again at launch, each time Virt comes
+  forward, when the clock or the time zone changes (so "ends 8:30 AM" follows the phone's zone), and when a message
+  changes the fasts. A tap opens Virt to Today (a workout going is never left).
 - **Privacy:** the widget and notifications show only times and the page's fixed words. Nothing leaves the phone. No
   new required-reason API is used (the keychain, UserNotifications and WidgetKit aren't on Apple's list; UserDefaults was
   already declared, CA92.1), so the privacy manifests are unchanged, and so are the App Privacy answers.
 
-## How the contract was read (decisions to confirm)
+## Accepted as is (known)
+- The widget's own fixed words ("Fasting", "Next fast", "No fast running", "ends", "left") are in the app, not the page.
+- The Fasting widget shows in the widget picker to everyone, fasting or not.
+- What the Lock Screen shows of a notification follows the person's own iPhone setting (Show Previews).
+- A change made on another device reaches this phone only when Virt opens here (the page sends its list then).
+
+## How the contract was read (confirmed in the review, Dec 16)
 - **`next` once its start has come counts as fasting** until its end: a scheduled fast starts by itself (Tyler, Dec 14),
   so at `next.start` the widget flips to "Fasting" with `next`'s end, not to "No fast running". After that end, with no
   new message, it shows "No fast running" until the page sends the following fast.
@@ -69,8 +102,10 @@ is `App/Fasting.swift` (`FastingHub`), the widget `Widget/FastingWidget.swift` w
 - **The 40** are the first 40 as listed (the page sends them soonest first); the 41st never takes a dropped one's place.
 
 ## Checked and not checked
-- Checked: VirtCore's tests on Linux (core.yml), the message, the limits, the plan, the widget's words and timeline,
-  and the app's wiring read from its sources.
+- Checked: VirtCore's tests on Linux (core.yml), the message (an example with every field, `later` included), the limits,
+  the replacement and its order, the 1- and 2-second rules, applying with no one signed in, the leftovers after
+  121 → 120 → 121 and a reinstall, the never-asked state, the widget's words and timeline (an unreadable store, when it
+  redraws, `later`, and New York's clock change on Nov 1), and the app's wiring read from its sources.
 - Not checked: nothing here was compiled for iOS or run (no Mac run was started: Tyler's call, one per finished piece).
   A Mac run proves it builds (the app and the widget extension), the UI tests (`testFastingAlertsFollowThePagesList`,
   `testSigningOutClearsFasting`, the widget gallery's Fasting page) and the screenshots. A phone proves the
