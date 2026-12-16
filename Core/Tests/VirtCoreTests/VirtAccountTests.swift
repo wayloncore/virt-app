@@ -414,6 +414,72 @@ final class VirtAccountTests: XCTestCase {
         XCTAssertTrue(fetch.contains(#"HOST = "app.virtstrength.com""#))
     }
 
+    // MARK: - The last review (N1 to N4)
+
+    /// N1: a page still on its first load starts over (a reload would load the empty starting document, with no
+    /// session); one that has shown something reloads where it is.
+    func testThePageLoadsAgainWhereItIsOnlyOnceItHasShownSomething() throws {
+        XCTAssertEqual(AccountPlan.pageLoad(hasCommittedPage: true, scheme: "virt-app"), .reload)
+        XCTAssertEqual(AccountPlan.pageLoad(hasCommittedPage: true, scheme: "https"), .reload)
+        XCTAssertEqual(AccountPlan.pageLoad(hasCommittedPage: false, scheme: "https"), .startOver, "the first load still going")
+        XCTAssertEqual(AccountPlan.pageLoad(hasCommittedPage: false, scheme: nil), .startOver)
+        XCTAssertEqual(AccountPlan.pageLoad(hasCommittedPage: true, scheme: "about"), .startOver, "about:blank after a sign-out")
+        XCTAssertEqual(AccountPlan.pageLoad(hasCommittedPage: true, scheme: "ABOUT"), .startOver)
+        let shell = try XCTUnwrap(source("App/ShellController.swift"), "the app's sources aren't next to the package")
+        XCTAssertTrue(shell.contains("AccountPlan.pageLoad(hasCommittedPage: web.backForwardList.currentItem != nil, scheme: web.url?.scheme)"))
+        XCTAssertFalse(shell.contains("if web.url == nil || web.url?.scheme == \"about\" { loadStart() } else { web.reload() }"))
+    }
+
+    /// N2: moving to a Virt session waits for a workout started while the server was answering; going back to the old
+    /// session doesn't (M4).
+    func testAMoveToAVirtSessionWaitsForAWorkoutStartedMeanwhile() throws {
+        XCTAssertTrue(AccountPlan.movesPageNow(to: .virt, busyNow: false))
+        XCTAssertFalse(AccountPlan.movesPageNow(to: .virt, busyNow: true))
+        XCTAssertTrue(AccountPlan.movesPageNow(to: .old, busyNow: true), "the page can't work with the session it has")
+        XCTAssertTrue(AccountPlan.movesPageNow(to: .old, busyNow: false))
+        XCTAssertFalse(AccountPlan.movesPageNow(to: .neither, busyNow: false))
+        let shell = try XCTUnwrap(source("App/ShellController.swift"), "the app's sources aren't next to the package")
+        XCTAssertTrue(shell.contains("if let virt, AccountPlan.movesPageNow(to: .virt, busyNow: self.trainingBusy(atLaunch: false))"),
+                      "checked again at the moment of the move, not with the launch's answer")
+    }
+
+    /// N3: a sign-out on an older build leaves the Virt item behind; with no door saved at launch both items go. Never
+    /// for a signed-in person, never before the first unlock.
+    func testLeftoversAreClearedOnlyWithNoDoorAndAfterTheFirstUnlock() throws {
+        let c = AccountPlan.clearsLeftoversAtLaunch
+        XCTAssertTrue(c(nil, true), "never chose a door, or a reinstall")
+        XCTAssertTrue(c("none", true), "signed out, here or on an older build")
+        XCTAssertFalse(c("friend", true), "signed in: never")
+        XCTAssertFalse(c("tyler", true), "the test build's studio door: never")
+        XCTAssertFalse(c("something-newer", true), "a newer build's door: never")
+        XCTAssertFalse(c(nil, false), "before the first unlock the saved door reads as nothing: never then")
+        XCTAssertFalse(c("none", false))
+        XCTAssertEqual(Door.none, "none")
+        let shell = try XCTUnwrap(source("App/ShellController.swift"), "the app's sources aren't next to the package")
+        let pick = try XCTUnwrap(shell.range(of: "private func pickDoor() {"))
+        XCTAssertTrue(shell[pick.upperBound...].hasPrefix("\n        clearLeftoversIfSignedOut()"), "first, before a door is opened")
+        XCTAssertTrue(shell.contains("protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable"))
+    }
+
+    /// N4: only a blocked or missing old address, with the phone online, counts toward giving the flush up.
+    func testOnlyABlockedOrMissingOldAddressCountsAsAMiss() {
+        let m = HostMove.countsAsMiss
+        // urlErrorCode, timedOut, online
+        XCTAssertTrue(m(nil, true, true), "the 10-second limit")
+        XCTAssertTrue(m(-1003, false, true), "the name didn't resolve")
+        XCTAssertTrue(m(-1006, false, true), "DNS lookup failed")
+        XCTAssertTrue(m(-1004, false, true), "connection refused")
+        XCTAssertTrue(m(-1001, false, true), "the request's own timeout")
+        XCTAssertFalse(m(-1009, false, true), "not connected to the internet never counts")
+        XCTAssertFalse(m(-1009, true, true), "not even with the limit")
+        XCTAssertFalse(m(nil, true, false), "offline: never")
+        XCTAssertFalse(m(-1003, false, false))
+        XCTAssertFalse(m(-1005, false, true), "a dropped connection")
+        XCTAssertFalse(m(-1200, false, true), "a certificate problem")
+        XCTAssertFalse(m(-999, false, true), "cancelled")
+        XCTAssertFalse(m(nil, false, true), "another domain's error (a policy cancel)")
+    }
+
     // MARK: - Leaving: sign out, delete, ran out, sign in again
 
     func testLeavingDropsBothSessions() {
@@ -481,13 +547,16 @@ final class VirtAccountTests: XCTestCase {
         XCTAssertFalse(HostMove.isOldRecord(displayName: "virtstrength.com"))
         XCTAssertFalse(HostMove.isOldRecord(displayName: "nottime2play.live"))
         XCTAssertFalse(HostMove.isOldRecord(displayName: "tyleralocke.com"))
-        // M5: a load that never finishes counts, three of them and it's done; one that finished counts its tries
-        XCTAssertTrue(HostMove.after(loaded: false, waiting: true, tries: 0, misses: 0) == (false, 0, 1))
-        XCTAssertTrue(HostMove.after(loaded: false, waiting: true, tries: 1, misses: 1) == (false, 1, 2))
-        XCTAssertTrue(HostMove.after(loaded: false, waiting: true, tries: 1, misses: 2) == (true, 1, 3), "never every launch for ever")
-        XCTAssertTrue(HostMove.after(loaded: true, waiting: false, tries: 0, misses: 2) == (true, 0, 2), "sent, or nothing to send")
-        XCTAssertTrue(HostMove.after(loaded: true, waiting: true, tries: 0, misses: 0) == (false, 1, 0))
-        XCTAssertTrue(HostMove.after(loaded: true, waiting: true, tries: 2, misses: 0) == (true, 3, 0), "three tries")
+        // M5: a load that never finishes counts (when it says the address is blocked or gone), three of them and it's done;
+        // one that finished counts its tries
+        XCTAssertTrue(HostMove.after(loaded: false, waiting: true, tries: 0, misses: 0, missCounts: true) == (false, 0, 1))
+        XCTAssertTrue(HostMove.after(loaded: false, waiting: true, tries: 1, misses: 1, missCounts: true) == (false, 1, 2))
+        XCTAssertTrue(HostMove.after(loaded: false, waiting: true, tries: 1, misses: 2, missCounts: true) == (true, 1, 3), "never every launch for ever")
+        XCTAssertTrue(HostMove.after(loaded: false, waiting: true, tries: 1, misses: 2, missCounts: false) == (false, 1, 2),
+                      "N4: a bad connection never counts")
+        XCTAssertTrue(HostMove.after(loaded: true, waiting: false, tries: 0, misses: 2, missCounts: false) == (true, 0, 2), "sent, or nothing to send")
+        XCTAssertTrue(HostMove.after(loaded: true, waiting: true, tries: 0, misses: 0, missCounts: false) == (false, 1, 0))
+        XCTAssertTrue(HostMove.after(loaded: true, waiting: true, tries: 2, misses: 0, missCounts: true) == (true, 3, 0), "three tries")
         XCTAssertEqual(HostMove.maxMisses, 3)
         XCTAssertEqual(HostMove.missesKey, "virt.host-move-misses")
         // L6: a walk waiting at the old address counts as much as a workout
@@ -577,7 +646,10 @@ final class VirtAccountTests: XCTestCase {
         XCTAssertTrue(move.contains("HostMove.allows(action.request.url)"))
         XCTAssertTrue(move.contains("BundleCheck.moveSeconds"), "bounded time")
         XCTAssertTrue(move.contains("HostMove.waitingScript"), "L6: workouts and walks")
-        XCTAssertTrue(move.contains("HostMove.after(loaded: loaded, waiting: waiting, tries: Self.tries, misses: Self.misses)"), "M5: misses count")
+        XCTAssertTrue(move.contains("HostMove.after(loaded: loaded, waiting: waiting, tries: Self.tries, misses: Self.misses, missCounts: missCounts)"),
+                      "M5: misses count")
+        XCTAssertTrue(move.contains("HostMove.countsAsMiss(urlErrorCode: nil, timedOut: true, online: BundleStore.shared.online)"), "N4: the 10-second limit")
+        XCTAssertTrue(move.contains("HostMove.countsAsMiss(urlErrorCode: e.domain == NSURLErrorDomain ? e.code : nil, timedOut: false"), "N4: a load's own error")
         XCTAssertTrue(move.contains("func cancel()"), "L2: a leave can stop it")
     }
 

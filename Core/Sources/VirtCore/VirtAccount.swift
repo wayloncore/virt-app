@@ -334,6 +334,36 @@ public enum AccountPlan {
         }
     }
 
+    /// Whether the page moves to another session now (`useOld`, `useVirt`, or the old one after a Virt 401), checked
+    /// again at the moment of the move. To the old session: always, mid-workout too (the page can't work with the
+    /// session it has, and the workout is in its own storage). To a Virt session: only with no workout or walk going
+    /// now, so one started while the server was answering isn't reloaded (the next launch moves it).
+    public static func movesPageNow(to: Use, busyNow: Bool) -> Bool {
+        switch to {
+        case .old: return true
+        case .virt: return !busyNow
+        case .neither: return false
+        }
+    }
+
+    /// How the page loads again with its new session: where it is, when it has shown something; from the start when
+    /// nothing is committed yet (its first load still going: the address is set but its history is empty, so a reload
+    /// would load the empty starting document) or it's on about:blank.
+    public enum PageLoad: Equatable, Sendable { case reload, startOver }
+
+    public static func pageLoad(hasCommittedPage: Bool, scheme: String?) -> PageLoad {
+        !hasCommittedPage || scheme?.lowercased() == "about" ? .startOver : .reload
+    }
+
+    /// At launch with no door saved (nil: a phone that never chose one, or a reinstall; "none": signed out, on this
+    /// build or an older one, which clears only the old item and the door), both Keychain items go and a Virt session
+    /// found there is ended on the server, so a session an older build's sign-out left behind can't be used again.
+    /// Never for a signed-in person (any other saved value), and never before the phone's first unlock, when neither
+    /// the saved door nor the Keychain can be read (`protectedDataAvailable`).
+    public static func clearsLeftoversAtLaunch(savedDoor: String?, protectedDataAvailable: Bool) -> Bool {
+        protectedDataAvailable && (savedDoor == nil || savedDoor == Door.none)
+    }
+
     /// Which website data records a friend's sign-out or delete removes: every one but the studio's (Tyler's test
     /// door), whatever WebKit calls the bundle's own origin, and whether or not this launch was bundled.
     public static func removesRecord(displayName: String) -> Bool {
@@ -443,12 +473,33 @@ public enum HostMove {
     }
 
     /// After the hidden load: whether the move is done, and the counts so far. One that loaded with nothing waiting is
-    /// done; one still waiting gets `BundleMove.maxTries` in all; one that never finished counts toward `maxMisses`.
-    public static func after(loaded: Bool, waiting: Bool, tries: Int, misses: Int) -> (done: Bool, tries: Int, misses: Int) {
-        guard loaded else { return (misses + 1 >= maxMisses, tries, misses + 1) }
+    /// done; one still waiting gets `BundleMove.maxTries` in all; one that never finished counts toward `maxMisses` only
+    /// when `missCounts` (`countsAsMiss`), so a few bad connections never leave an unsent workout there for good.
+    public static func after(loaded: Bool, waiting: Bool, tries: Int, misses: Int, missCounts: Bool) -> (done: Bool, tries: Int, misses: Int) {
+        guard loaded else {
+            guard missCounts else { return (false, tries, misses) }
+            return (misses + 1 >= maxMisses, tries, misses + 1)
+        }
         let r = BundleMove.after(loaded: true, waiting: waiting, tries: tries)
         return (r.done, r.tries, misses)
     }
+
+    /// Whether a load that never finished says the old address is blocked or gone, with the phone online: its name
+    /// didn't resolve, the connection was refused, or it timed out (the 10-second limit, or the request's own). "Not
+    /// connected to the internet", a dropped connection, a certificate problem or anything else never counts.
+    /// `urlErrorCode`: the NSURLErrorDomain code, nil for another domain or none.
+    public static func countsAsMiss(urlErrorCode: Int?, timedOut: Bool, online: Bool) -> Bool {
+        guard online, urlErrorCode != notConnected else { return false }
+        if timedOut { return true }
+        guard let c = urlErrorCode else { return false }
+        return missCodes.contains(c)
+    }
+
+    /// NSURLErrorNotConnectedToInternet.
+    static let notConnected = -1009
+    /// NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed (the name), NSURLErrorCannotConnectToHost (refused),
+    /// NSURLErrorTimedOut.
+    static let missCodes: Set<Int> = [-1003, -1006, -1004, -1001]
 
     /// Run on the old page: true while a finished workout (Training's offline queue, the website's
     /// src/lib/health/client-local.js) or a saved walk (`studio.training.walks-waiting`, its walk-bridge.js) is still
