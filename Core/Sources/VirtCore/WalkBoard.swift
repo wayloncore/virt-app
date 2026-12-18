@@ -91,6 +91,8 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public static let maxMarks = 250
     /// Under this Doppler speed (m/s), a reading says still.
     public static let stillSpeed: Double = 0.35
+    /// With no speed from iOS, steps this recent (s) say moving (the pedometer speaks about every 2.5 s while walking).
+    public static let stepWindow: TimeInterval = 5
 
 
     public struct PaceSample: Codable, Equatable, Sendable {
@@ -197,7 +199,7 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         filter = k
         let here = k.position
         // rule 4: moving or not. With iOS's speed, the speed alone decides: stopped once it reads under 0.35 m/s three
-        // times in a row. With no speed (often indoors), moving only with steps in the last 10 s. Stopped, nothing counts
+        // times in a row. With no speed (often indoors), moving only with steps in the last 5 s. Stopped, nothing counts
         if let v = fix.speed {
             lows = v < Self.stillSpeed ? (lows ?? 0) + 1 : 0
         } else {
@@ -227,13 +229,13 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         lows = 0
     }
 
-    /// Steps counted in the 10 s before `now` (the pedometer only speaks when there are new steps, so silence is
+    /// Steps counted in the `stepWindow` before `now` (the pedometer only speaks when there are new steps, so silence is
     /// standing still, or no pedometer).
     func recentSteps(at now: Date) -> Bool {
         guard let log = stepLog else { return false }
         for (i, m) in log.enumerated().reversed() {
             let age = now.timeIntervalSince(m.at)
-            if age > 10 { return false }
+            if age > Self.stepWindow { return false }
             if age < -Self.clockSlack { continue }
             // the oldest kept mark has no mark before it once the log is full: it says nothing
             guard i > 0 || log.count < 30 else { return false }
