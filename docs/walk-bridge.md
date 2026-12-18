@@ -50,6 +50,7 @@ going, the page's `workout.start` and `timer.start` are ignored (see "A walk and
   meters: 2104,               // whole meters
   paceSecPerKm: 714,          // optional: left out until 200 m are walked, or when it isn't a walking pace (2:00 to 60:00 per km)
   steps: 2840,                // optional: left out where the phone can't count steps, or before the first count
+  precise: false,             // optional (Dec 18): only while Precise Location is off for Virt; distance can't count
   accuracy: 'good',           // 'good' (a fix in the last 15 s, 20 m or better) | 'weak' | 'none' (no fix for a minute)
   reason: 'quiet'             // optional, see the states
 }
@@ -90,24 +91,61 @@ they're harmless). For `walk.stop` it saves the summary from the next `kinetic:w
 `keep`. Today's `commandOf` ignores these (they aren't in `COMMANDS`); a `walkCommandOf` alongside it is the addition.
 
 ## A walk and a workout
-Never at once (VirtCore's `WalkRule`): the simplest rule that keeps one Live Activity, the sound keeper and the
-screen-awake rule simple.
-- `walk.start` during a live workout (the page's `live: true` on `today`, or Virt's own 45-minute rule): `busy`.
-- During a walk: the page's `workout.start` and `timer.start`, and Siri's or a quick action's rest, are ignored. The
-  page should hide Start workout while a walk is going (and offer "Finish the walk first").
+One clock at a time (VirtCore's `WalkRule`), so there's one Live Activity and one screen-awake rule.
+- `walk.start` while a countdown runs **or is paused**: `busy` (`reason: 'workout'`). With a workout open and no
+  countdown, the walk starts as a part of it (Dec 18).
+- During a walk: the page's `workout.start`, `timer.start` and `timer.resume`, Siri's or a quick action's rest, and
+  every timer button (the Live Activity's, Control Center's Log set) are ignored. The walk's own Pause, Resume and
+  Finish are the only buttons.
 
 ## Measuring (for the page's copy)
-- Location: best accuracy, fitness activity, a 5 m distance filter, While Using the App with the blue indicator
-  while locked. Fixes worse than 30 m, out of order, or implying more than 7 m/s are dropped; moves inside the
-  fix's own accuracy circle aren't counted until they add up (standing still adds nothing). After a gap (a tunnel),
-  the straight line counts if it's a walking speed.
-- Steps: the phone's pedometer, counted from the walk's start.
+Accuracy first (Tyler, Dec 18). Location: best accuracy, fitness activity, **no distance filter** (every fix, with
+iOS's Doppler speed and course), While Using the App with the blue indicator while locked. Five plain rules
+(VirtCore's `WalkBoard.add`, `WalkFilter`):
+1. A fix worse than 30 m is dropped.
+2. A fix that would mean moving faster than 7 m/s beyond both fixes' accuracy is dropped as a jump; after 2 minutes
+   with no fix, or 5 jumps in a row, the path starts again from the next good fix, adding at most the straight line.
+3. One smoother (a Kalman filter per axis) weighs each fix by its accuracy and iOS's speed by its own accuracy.
+4. You're stopped when iOS's speed reads under 0.35 m/s three times in a row, or the pedometer counted fewer than 2
+   steps in the last 6 seconds; stopped, nothing is added.
+5. The distance moves on only once the smoothed position is farther from the last counted point than its own noise
+   (at least 2 m), so corners and curves stay corners and curves.
+Time is the clock's (start to now, less pauses), never a count of fixes. Steps: the phone's pedometer from the
+walk's start.
+
+Made-up walks with noise as large as iOS's stated accuracy (VirtCore's `WalkAccuracyTests`; three seeds each, 5 / 10
+/ 20 m accuracy): 400 m laps walked within 2.0% / 3.3% / 6.4%, run within 0.8% / 1.7% / 2.4%; a four-corner block
+within 2.0% / 1.8% / 1.4%; twice round a 60 m pond within 1.9% / 3.6% / 3.0%; out and back within 1.6% / 2.4% / 3.4%;
+stop and go within 0.9% / 3.6% / 2.5%; slow laps of a 15 m yard 2 to 11% / 7 to 13% / 9 to 22% short, never zero;
+standing 5 minutes and a phone on a table for 20 minutes 0 m; a 30 s gap adds at most the straight line. A real walk
+is still the proof that counts.
+
 - Caps: 200 km, 12 hours, 300,000 steps.
+- **Precise Location off** (iOS gives only a rough area): the walk goes on and the time counts, the map says
+  "Precise Location is off, so distance can't be measured." with Settings, the distance reads "--", and every
+  `kinetic:walk` carries `precise: false` (added, optional; left out otherwise). Turned back on, distance counts from
+  there.
+
+## When something goes wrong (nothing loses the walk)
+- **GPS lost** (a tunnel, 30 s to 10 min): the time runs on, the distance waits, then adds at most the straight line;
+  the line on the map joins the two ends with one straight piece. Over 30 minutes with no fix and no button: the quiet
+  rule ends it with what it had.
+- **Virt killed or the phone restarted** (iOS, a swipe, a dead battery): the walk file is written at least every 5
+  seconds while fixes come in (and at each pause, resume, unit and finish). Opened again, the walk carries on from it,
+  its time counted from the start (the time Virt was gone included), the map back over Training; only up to the last
+  5 seconds of distance can be lost, and the gap adds at most the straight line. A file that can't be read is deleted,
+  never a crash. A dead phone records nothing while it's dead: with no power there's no GPS or clock to read; the
+  walk picks up when it's back on (or offers Finish), and nothing measured before is lost.
+- **Locked, or another app in front:** tracking goes on (background location with the blue indicator, a background
+  activity session). iOS can still end Virt for memory; the next fix or launch brings it back from the file.
+- **Permission off mid-walk:** the walk ends with what it had (`denied`). **Low Power Mode, airplane mode, no map
+  tiles:** the walk goes on; GPS works offline and in airplane mode; only the map's picture may be blank.
+- **The page reloading, or WebKit's process restarting:** the walk is native; it carries on, and the page hears it
+  when it's back up.
 
 ## Saved on the phone
 `Application Support/Walks/current.json` (the board and the route, file protection "until first unlock"), while the
-walk runs only. iOS may end Virt mid-walk and launch it again: the walk carries on from the file. A file that can't be
-a walk any more (finished, over 12 hours old, damaged) is deleted at launch.
+walk runs only. A file that can't be a walk any more (finished, over 12 hours old, damaged) is deleted at launch.
 
 
 ## Walk or run (Tyler, Dec 18, 2026; the native map and kept routes)
@@ -161,11 +199,15 @@ there's nothing to draw, a guest, or the id can't name a file). The splits and t
   `{ type: 'walk.delete', id }` (deleted in History) deletes a kept one. Delete account deletes every route kept for
   the account. A sign-out keeps them under the account's mark; another account on the phone never sees them.
 - `walk.keep`, `walk.discard` and `walk.delete` also end a finished walk still waiting on the board.
-- The account mark is a salted SHA-256 of the Apple ID's user identifier from the Sign in with Apple that made the
-  session (kept on the session, `FriendSession.accountMark`, an added field), never a token. A session signed in before
-  this build has none, and its mark comes from the session's own line instead (unchanged by the old-to-Virt
-  exchange). The one limit: such a person's routes stay under that mark, so after they sign out and in again those
-  older maps no longer show (their numbers do). Walks were off until this build, so no route is kept before it.
+- The account mark is a salted SHA-256 of the server's own account id (`account.id`, which sign-in, the exchange and
+  `me` all return; the website's `publicVirtAccount`), kept on the session (`FriendSession.accountMark`), never the id
+  or a token. Tyler's owner session has one fixed mark. Until the id is known (a session from before this build,
+  before its first `me`), the Apple ID's mark or the session's own line stands in; the marks a person had before are
+  kept on the session (`marksBefore`, added) and their routes move under the mark now whenever it opens
+  (`RouteStore.adopt`), so signing out and in again never loses a map. Delete account deletes the routes under every
+  one of them.
+- Pictures are a cache beside their route: past 48 MB in all, the oldest routes' pictures go down to 24 MB (drawn again
+  if asked for). Kept routes themselves are never capped.
 - The file: `{ v: 1, id, finishedAt, points: [[lat, lon]], unit?, startedAt?, endedAt?, meters?, seconds? }`,
   fields only ever added. Never logged, never sent, never in UserDefaults or the page's storage.
 
