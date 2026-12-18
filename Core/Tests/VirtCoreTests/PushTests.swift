@@ -281,7 +281,9 @@ final class PushTests: XCTestCase {
         XCTAssertTrue(yml.contains("        VIRT_APS_ENVIRONMENT: development\n"), "Debug")
         XCTAssertTrue(yml.contains("        Release:\n          VIRT_APS_ENVIRONMENT: production\n"), "the signed TestFlight and App Store build")
         XCTAssertTrue(yml.contains("UIBackgroundModes: [audio, location]"), "no remote-notification mode: no silent pushes")
-        XCTAssertFalse(yml.contains("remote-notification"))
+        for line in yml.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
+            XCTAssertFalse(line.contains("remote-notification"), line)
+        }
         let asc = try XCTUnwrap(source("scripts/asc.py"))
         XCTAssertTrue(asc.contains(#""capabilityType": "PUSH_NOTIFICATIONS""#))
         XCTAssertTrue(asc.contains("b\"aps-environment\""), "a profile without it is made again")
