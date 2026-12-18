@@ -194,7 +194,7 @@ its strip) and Finish (top right; it asks once). The numbers are a sheet with ex
 bottom 15 percent (time, distance, Pause), and Open, 80 percent (Time and Distance, the average mile, Pause, the latest
 six splits, this mile's pace, steps, when it started). One toggle at its top right says "Open" or "Close"; a drag
 settles to one of the two. It opens Small (the map is the screen) and remembers the last state for the walk. Time
-reads as a clock (24:18, "min" and "sec" small underneath); digits are tabular in fixed-width slots, so nothing moves
+reads as a clock under "TIME" (24:18, 1:04:18 past an hour; no "min" or "sec" under it, Tyler, Dec 18: "that is common knowledge"); digits are tabular in fixed-width slots, so nothing moves
 as it ticks. On Finish the walk ends at once, the map zooms out to the whole route (just shows it with Reduce Motion)
 and holds it about a second, then the page's summary shows through.
 

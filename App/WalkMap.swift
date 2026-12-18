@@ -297,11 +297,11 @@ struct WalkMapScreen: View {
         let secs = Int((b?.moving(at: now) ?? 0).rounded())
         let (d, spoken) = distanceText(b?.meters ?? 0)
         return HStack(spacing: 14) {
-            ClockReadout(seconds: secs, size: 30, theme: theme)
+            smallStat("Time") { ClockReadout(seconds: secs, size: 30, theme: theme) }
                 .accessibilityElement(children: .ignore).accessibilityLabel("Time, \(WalkWords.spoken(secs))")
                 .accessibilityIdentifier("walk-time")
             Spacer(minLength: 4)
-            Readout(value: d, widest: "00.00", unit: unit.short, size: 30, theme: theme)
+            smallStat("Distance") { Readout(value: d, widest: "00.00", unit: unit.short, size: 30, theme: theme) }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Distance, \(spoken)")
                 .accessibilityIdentifier("walk-distance")
@@ -403,6 +403,14 @@ struct WalkMapScreen: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Small's label over its number, the same words as Open's, smaller.
+    private func smallStat<V: View>(_ label: String, @ViewBuilder value: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(1.2).foregroundStyle(theme.labels)
+            value()
+        }
+    }
+
     private func stat<V: View>(_ label: String, spoken: String, id: String, @ViewBuilder value: () -> V) -> some View {
         VStack(spacing: 4) {
             Text(label.uppercased()).font(.system(size: 12, weight: .semibold)).tracking(1.4).foregroundStyle(theme.labels)
@@ -439,8 +447,9 @@ struct Readout: View {
     }
 }
 
-/// Time as a steady clock, "24:18", each pair in its own fixed slot with its unit small underneath ("min", "sec"; "hr"
-/// from an hour on), so nothing shifts as it ticks (9:59 to 10:00 included).
+/// Time as a steady clock, "24:18" ("1:04:18" from an hour on), each pair in its own fixed slot so nothing shifts as it
+/// ticks (9:59 to 10:00 included). No "min" or "sec" under it (Tyler, Dec 18: "that is common knowledge"); the
+/// "TIME" label above it says what it is, and VoiceOver reads it in words.
 struct ClockReadout: View {
     let seconds: Int
     let size: CGFloat
@@ -448,23 +457,19 @@ struct ClockReadout: View {
 
     var body: some View {
         let parts = WalkWords.timeParts(seconds)
-        HStack(alignment: .top, spacing: 0) {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
             ForEach(Array(parts.enumerated()), id: \.offset) { i, p in
                 if i > 0 {
-                    Text(":").font(.system(size: size, weight: .semibold)).foregroundStyle(theme.units)
+                    Text(":").foregroundStyle(theme.units)
                 }
-                VStack(spacing: 0) {
-                    ZStack(alignment: i == 0 ? .trailing : .center) {
-                        Text("00").hidden()
-                        Text(p.value)
-                    }
-                    .font(.system(size: size, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(theme.numbers)
-                    Text(p.unit).font(.system(size: max(10, size * 0.22), weight: .medium)).foregroundStyle(theme.units)
-                        .accessibilityIdentifier("clock-unit-\(p.unit)")
+                ZStack(alignment: i == 0 ? .trailing : .center) {
+                    Text("00").hidden()
+                    Text(p.value)
                 }
+                .foregroundStyle(theme.numbers)
             }
         }
+        .font(.system(size: size, weight: .semibold).monospacedDigit())
         .fixedSize()
     }
 }
