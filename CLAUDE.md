@@ -226,12 +226,15 @@ to its next phase; on a hold or rest it ends it, as the page does. Live Activity
 `docs/next-native.md` (not built); push itself is built for Friends (below).
 Walks (Dec 2026, built; the page's contract is `docs/walk-bridge.md`): the page posts `walk.start/pause/resume/stop`
 and `openLocationSettings`, Virt answers `kinetic:walk` (meters, seconds, steps, never a place) and sets
-`kineticApp.walks = true`. The rules are VirtCore's `WalkBoard` (fix filter, Haversine, moving time, pace over the last
-200 m, the 30-minute quiet rule, restore; `WalkTests`); the sensors are `App/Walks.swift` (`CLLocationManager` When In
+`kineticApp.walks = true`. The rules are VirtCore's `WalkBoard` and `WalkFilter` (five plain rules, docs/walk-bridge.md "Measuring": drop fixes
+worse than 30 m, drop jumps, one Kalman smoother with iOS's Doppler speed, a moving-or-not gate from Doppler and the
+pedometer, count only past the smoothed position's own noise; moving time from the clock, pace over the last 200 m,
+the 30-minute quiet rule, restore; `WalkTests`, `WalkAccuracyTests` with noise at the stated accuracy, whose numbers
+core.yml prints; the walk file is written at least every 5 s); the sensors are `App/Walks.swift` (`CLLocationManager` When In
 Use, `allowsBackgroundLocationUpdates`, `CLBackgroundActivitySession`, `CMPedometer`), the route and board are kept in
 `Application Support/Walks/current.json` (`completeUntilFirstUserAuthentication`), deleted on save or discard, never
-logged or sent. A walk and a workout timer never run at once (`WalkRule`: `busy` while a countdown runs, and timer
-starts ignored during a walk; since Dec 18 a walk may start with a workout open, as a part of it).
+logged or sent. A walk and a workout timer never run at once (`WalkRule`: `busy` while a countdown runs or is paused, and timer
+starts, resumes, buttons and Siri's rests ignored during a walk; since Dec 18 a walk may start with a workout open, as a part of it).
 The Live Activity shows a walk through an added optional `TimerDisplay.walk` (no new `kind`, so the build before reads
 it as a stopwatch labeled "Walk"), with Pause/Resume and Finish (`WalkCommandIntent`, the same lock-screen rules as
 `TimerCommandIntent`). The test build's `-uitest-walk` feeds made-up fixes (1.4 m/s north, or `VIRT_WALK_SPEED`) with
@@ -246,8 +249,9 @@ started and your position dot, nothing else; a small "Paused"; the way back to y
 the card is Time and Distance, big, side by side, the average mile under them, Pause or Resume and Finish, which asks
 once; Light or Dark as the phone is, this screen only; the chevron minimizes, `walk.show` brings it back). `WalkRule`: a walk may start with a workout open, never while a countdown runs. The route is kept for
 the page's answer (`walk.keep`, `walk.discard`, `walk.delete`; 24 hours unanswered; Delete account) under the account's
-mark (`RouteOwner`: a salted hash of the Apple ID's user identifier kept on the session as `FriendSession.accountMark`,
-or the session's own line for one signed in earlier; never a token), and served as
+mark (`RouteOwner`: a salted hash of the server's own account id from sign-in, exchange or `me`, kept on the session as
+`FriendSession.accountMark`, a fixed mark for the owner; until the id is known the Apple ID's mark or the session's
+own line, and earlier marks' routes move under it, `marksBefore`, `RouteStore.adopt`; never a token), and served as
 `virt-app://route/<id>.png?theme=&w=` (the same plain map, one line, a small dot at each end; it holds up at w=320 for
 History's rows) by the bundle's scheme handler (its `train` host untouched); `walk.map` shows it full screen. An older page's walk (no `unit`) is exactly as before. The test build's `VIRT_WALK_THEME` (light or dark)
 stands in for the phone's setting; the status line says `units <n>`, `routes kept <n> finished <n>`, `pictures
