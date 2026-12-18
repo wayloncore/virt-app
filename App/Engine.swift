@@ -60,6 +60,8 @@ import WidgetKit
     var walkRouteKept: Bool?
     /// A walk found going at launch: the live map comes up once Training does.
     var walkMapAtLaunch = false
+    /// The map's Finish is showing the whole route for a moment (the shell lets go of it).
+    var mapHeld = false
     /// When the Live Activity was last given the walk (at most every 5 s from fixes).
     var walkActivityAt: Date?
     /// Looks again when the sound keeper's rule lapses by itself (SoundKeeper.nextCheck).
@@ -810,7 +812,7 @@ extension Engine {
 
     /// The live map's own Pause, Resume and Finish: exactly what the page's own buttons do, and the page hears the
     /// same `kinetic:walk` events (no `kinetic:command`: the page didn't press anything).
-    func walkFromMap(_ c: WalkCommand) {
+    func walkFromMap(_ c: WalkCommand, holdMap: Bool = false) {
         let now = Date()
         guard var w = walk, w.active else { return }
         switch c {
@@ -827,7 +829,9 @@ extension Engine {
             walk = w
             walkTracker.stop()
             finishRoute(w, now: now)
-            page?.hideWalkMap()
+            // the map shows the whole route for a moment first (the shell takes it away; 1:46 PM)
+            mapHeld = holdMap
+            if !holdMap { page?.hideWalkMap() }
             refresh()
             WalkLive.shared.update(board: w, route: walkRoute)
             // the page under the map hears `finished` now; if it couldn't (its page wasn't there), the finished board
@@ -958,7 +962,8 @@ extension Engine {
         walkFixesSinceSave = 0
         walkEventTimer?.invalidate()
         walkEventTimer = nil
-        WalkLive.shared.clear()
+        // a map held on the whole route keeps its line until the shell takes it away
+        if !mapHeld { WalkLive.shared.clear() }
         refresh()
     }
 

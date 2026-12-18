@@ -1124,6 +1124,42 @@ final class VirtUITests: XCTestCase {
         other.tap()
     }
 
+    /// The sheet's three heights (1:40 PM): screenshots of each, Close condensing, and the numbers' frames steady
+    /// across ticks in the slim row (tabular digits in fixed slots: a tick never moves them).
+    func sheetHeights(_ app: XCUIApplication, _ tone: String) {
+        let sheet = element(app, "walk-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        XCTAssertEqual(sheet.value as? String, "middle", "it opens at the middle")
+        sleep(1)
+        shot("sheet-middle-\(tone)")
+        element(app, "walk-sheet-close").tap()
+        XCTAssertTrue(waitValue(sheet, "small"), "Close condenses it")
+        sleep(1)
+        shot("sheet-small-\(tone)")
+        let time = element(app, "walk-time"), distance = element(app, "walk-distance")
+        var widths: Set<String> = []
+        for _ in 0..<4 {
+            widths.insert("\(Int(time.frame.width)) \(Int(distance.frame.width)) \(Int(time.frame.minX))")
+            sleep(1)
+        }
+        XCTAssertEqual(widths.count, 1, "the slim row's numbers never move as they tick: \(widths)")
+        sheet.tap()
+        XCTAssertTrue(waitValue(sheet, "middle"))
+        sheet.tap()
+        XCTAssertTrue(waitValue(sheet, "full"), "up to full: everything")
+        XCTAssertTrue(element(app, "walk-details").waitForExistence(timeout: 5))
+        sleep(1)
+        shot("sheet-full-\(tone)")
+        element(app, "walk-sheet-close").tap()
+        XCTAssertTrue(waitValue(sheet, "middle"))
+    }
+
+    func waitValue(_ e: XCUIElement, _ v: String, _ timeout: TimeInterval = 5) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end { if (e.value as? String) == v { return true }; usleep(200_000) }
+        return false
+    }
+
     /// The native map end to end in bundled mode with made-up fixes (`-uitest-walk` at 6.9 m/s, kilometers, so the
     /// first split comes in about two and a half minutes): a walk can't start during a countdown but can with a
     /// workout open; the map comes up on walk.start with nothing over it, the numbers move, the way back to you shows
@@ -1166,6 +1202,7 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(distance.label.contains("kilometers"), distance.label)
         XCTAssertTrue(element(app, "walk-pace").exists)
         shot("walk-or-run-live-dark")
+        sheetHeights(app, "dark")
 
         // moving the map brings the way back to you; it goes once you're followed again
         let map = app.maps.firstMatch
@@ -1253,6 +1290,7 @@ final class VirtUITests: XCTestCase {
         sleep(8)
         XCTAssertTrue(element(app, "walk-distance").label.contains("miles"), element(app, "walk-distance").label)
         shot("walk-or-run-live-light")
+        sheetHeights(app, "light")
         element(app, "walk-pause").tap()
         XCTAssertTrue(waitStatus(app, contains: "walk paused"), status(app))
         sleep(1)

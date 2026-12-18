@@ -1019,7 +1019,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                                    minimize: { [weak self] in self?.hideWalkMap() },
                                    pause: { Engine.shared.walkFromMap(.pause) },
                                    resume: { Engine.shared.walkFromMap(.resume) },
-                                   finish: { Engine.shared.walkFromMap(.stop) })
+                                   finish: { [weak self] in self?.finishFromMap() })
         let host = UIHostingController(rootView: screen)
         host.overrideUserInterfaceStyle = Self.walkTheme
         host.view.backgroundColor = .clear
@@ -1040,6 +1040,18 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         setNeedsStatusBarAppearanceUpdate()
         UIAccessibility.post(notification: .screenChanged, argument: host.view)
         updateStatusLine()
+    }
+
+    /// The map's Finish (Tyler, 1:46 PM): the walk ends now, the map zooms out to the whole route and holds it about a
+    /// second (just shows it with Reduce Motion), then the page's summary, which already has the numbers, shows through.
+    private func finishFromMap() {
+        WalkLive.shared.whole = true
+        Engine.shared.walkFromMap(.stop, holdMap: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (UIAccessibility.isReduceMotionEnabled ? 1.0 : 1.8)) { [weak self] in
+            Engine.shared.mapHeld = false
+            self?.hideWalkMap()
+            if Engine.shared.walk == nil { WalkLive.shared.clear() }
+        }
     }
 
     /// The chevron, a finish, or the walk ending: the page shows through (it keeps its own strip from `kinetic:walk`).

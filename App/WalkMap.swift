@@ -10,6 +10,8 @@ import VirtCore
 
     @Published private(set) var board: WalkBoard?
     @Published private(set) var points: [CLLocationCoordinate2D] = []
+    /// Finish: the whole route on screen for a moment before the summary.
+    @Published var whole = false
 
     private var walkID: String?
 
@@ -32,6 +34,7 @@ import VirtCore
         board = nil
         points = []
         walkID = nil
+        whole = false
     }
 }
 
@@ -52,12 +55,15 @@ struct WalkTheme {
     var divider: Color { dark ? .white.opacity(0.08) : .black.opacity(0.08) }
 }
 
-/// The live walk or run (Tyler, Dec 18, 2026, 12:40 PM: "just simple ... incredibly intuitive"): Apple's own map
-/// following you, with one route line, a small plain dot where you started and your position dot, nothing else; a
-/// small "Paused" while paused; the way back to you only after you've moved the map. The card is two big numbers, Time
-/// and Distance, the average mile under them, and Pause (Resume, gold, when paused) and Finish. The chevron minimizes
-/// it; the page's `walk.show` brings it back. It follows the phone's Light or Dark setting (this screen only). Shown
-/// over Training by ShellController.
+/// The live walk or run (Tyler, Dec 18, 2026: "the map as the screen", "just simple ... incredibly intuitive"): Apple's
+/// own map, zoomed in on a few hundred meters around you and following you, with one route line, a small plain dot
+/// where you started and your position dot, nothing else; a small "Paused" while paused; the way back to you only
+/// after you've moved the map. The numbers are a sheet over the map with three resting heights (1:40 and 1:46 PM):
+/// small (one slim row), middle (where it opens: Time and Distance, the average mile, Pause and Finish) and full
+/// (also the splits so far, steps and when it started; it covers the map, and everything keeps going). A swipe down or
+/// its Close condenses it. Ticking numbers never move: tabular digits in fixed-width slots, units as small fixed
+/// labels, no animation on a tick. On Finish the map zooms out to the whole route for a moment. Follows the phone's
+/// Light or Dark setting.
 struct WalkMapScreen: View {
     @ObservedObject var live: WalkLive
     let minimize: () -> Void
@@ -65,39 +71,51 @@ struct WalkMapScreen: View {
     let resume: () -> Void
     let finish: () -> Void
 
+    enum Height: Int, CaseIterable { case small, middle, full
+        var name: String { ["small", "middle", "full"][rawValue] }
+    }
+
+    /// A few blocks across: a small area around you, never the whole route, while it's live.
+    static let liveDistance: Double = 550
+
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position: MapCameraPosition = .userLocation(fallback: .automatic)
     @State private var following = true
     @State private var confirmFinish = false
+    @State private var height: Height = .middle
+    @State private var drag: CGFloat = 0
 
     private var dark: Bool { scheme == .dark }
     private var theme: WalkTheme { WalkTheme(dark: dark) }
     private var paused: Bool { live.board?.state == .paused }
     private var unit: WalkUnit { live.board?.unit ?? .mi }
+    private var settle: Animation? { reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86) }
 
     var body: some View {
-        ZStack(alignment: .top) {
+        ZStack(alignment: .bottom) {
             map.ignoresSafeArea()
             VStack(spacing: 10) {
-                topBar
+                if height != .full { topBar }
                 Spacer(minLength: 0)
-                if !following {
+                if !following && height != .full && !live.whole {
                     HStack {
                         Spacer()
                         recenter
                     }
                     .transition(.opacity)
                 }
-                card
+                sheet
+                    .offset(y: max(-40, drag))
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 6)
+            .padding(.horizontal, height == .full ? 0 : 10)
+            .padding(.bottom, height == .full ? 0 : 6)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: following)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .onChange(of: live.points.count) { _, _ in follow(animated: true) }
         .onChange(of: position) { _, p in if p.positionedByUser { following = false } }
+        .onChange(of: live.whole) { _, whole in if whole { showWhole() } }
         .onAppear { follow(animated: false) }
     }
 
@@ -114,8 +132,13 @@ struct WalkMapScreen: View {
                     .annotationTitles(.hidden)
             }
             if let you = live.points.last {
-                Annotation("You", coordinate: you, anchor: .center) { PositionDot(dark: dark, paused: paused) }
-                    .annotationTitles(.hidden)
+                if live.whole {
+                    Annotation("Finish", coordinate: you, anchor: .center) { EndDot(dark: dark) }
+                        .annotationTitles(.hidden)
+                } else {
+                    Annotation("You", coordinate: you, anchor: .center) { PositionDot(dark: dark, paused: paused) }
+                        .annotationTitles(.hidden)
+                }
             }
         }
         .mapStyle(.standard(pointsOfInterest: .excludingAll))
@@ -123,13 +146,22 @@ struct WalkMapScreen: View {
     }
 
     private func follow(animated: Bool) {
-        guard following, let last = live.points.last else { return }
-        let cam = MapCameraPosition.camera(MapCamera(centerCoordinate: last, distance: 900, heading: 0, pitch: 0))
+        guard following, !live.whole, let last = live.points.last else { return }
+        let cam = MapCameraPosition.camera(MapCamera(centerCoordinate: last, distance: Self.liveDistance, heading: 0, pitch: 0))
         if animated && !reduceMotion {
             withAnimation(.easeInOut(duration: 0.6)) { position = cam }
         } else {
             position = cam
         }
+    }
+
+    /// Finish: the whole route, zoomed out to smoothly (with Reduce Motion, just shown).
+    private func showWhole() {
+        let pts = live.points.map { [$0.latitude, $0.longitude] }
+        guard !pts.isEmpty else { return }
+        let rect = RoutePictures.frame(pts, size: CGSize(width: 390, height: 520))
+        withAnimation(settle) { height = .small }
+        if reduceMotion { position = .rect(rect) } else { withAnimation(.easeInOut(duration: 0.8)) { position = .rect(rect) } }
     }
 
     // MARK: - Top: minimize, and "Paused" while paused
@@ -176,68 +208,176 @@ struct WalkMapScreen: View {
         .padding(.bottom, 2)
     }
 
-    // MARK: - The card: two big numbers, the average mile, Pause and Finish
+    // MARK: - The sheet: three heights
 
-    private var card: some View {
+    private var sheet: some View {
         VStack(spacing: 0) {
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in numbers(at: ctx.date) }
-                .padding(.horizontal, 18)
-                .padding(.top, 20)
-            buttons
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-                .padding(.bottom, 16)
+            handle
+            if height == .full {
+                ScrollView { numbers }
+                Spacer(minLength: 0)
+            } else {
+                numbers
+            }
+            if height != .small {
+                buttons
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .transition(.opacity)
+            }
         }
-        .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(theme.cardEdge, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .padding(.bottom, height == .small ? 14 : 16)
+        .frame(maxHeight: height == .full ? .infinity : nil)
+        .background(RoundedRectangle(cornerRadius: height == .full ? 0 : 30, style: .continuous).fill(theme.card).ignoresSafeArea())
+        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(theme.cardEdge, lineWidth: height == .full ? 0 : 1))
         .shadow(color: .black.opacity(dark ? 0.5 : 0.12), radius: 16, y: 4)
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 12)
+            .onChanged { v in if abs(v.translation.height) > abs(v.translation.width) { drag = v.translation.height } }
+            .onEnded { v in
+                let moved = v.predictedEndTranslation.height
+                var next = height.rawValue
+                if moved < -60 { next += moved < -320 ? 2 : 1 }
+                if moved > 60 { next -= moved > 320 ? 2 : 1 }
+                to(Height(rawValue: min(2, max(0, next))) ?? height)
+            })
     }
 
-    private func numbers(at now: Date) -> some View {
+    private func to(_ h: Height) {
+        withAnimation(settle) {
+            height = h
+            drag = 0
+        }
+    }
+
+    private var numbers: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            content(at: ctx.date)
+                // a tick changes digits only: nothing animates on it (the sheet animates on its height alone)
+                .transaction { $0.animation = nil }
+        }
+        .padding(.horizontal, 18)
+    }
+
+    /// The grabber (drag it, or tap it to open further), and Close at the top right once it's open.
+    private var handle: some View {
+        ZStack(alignment: .trailing) {
+            Capsule().fill(theme.units.opacity(0.45)).frame(width: 38, height: 5)
+                .frame(maxWidth: .infinity, minHeight: 24)
+                .contentShape(Rectangle())
+                .onTapGesture { to(height == .small ? .middle : .full) }
+                .accessibilityElement()
+                .accessibilityLabel("Walk details")
+                .accessibilityValue(height.name)
+                .accessibilityAdjustableAction { dir in
+                    switch dir {
+                    case .increment: to(Height(rawValue: min(2, height.rawValue + 1)) ?? height)
+                    case .decrement: to(Height(rawValue: max(0, height.rawValue - 1)) ?? height)
+                    @unknown default: break
+                    }
+                }
+                .accessibilityIdentifier("walk-sheet")
+            if height != .small {
+                Button("Close") { to(height == .full ? .middle : .small) }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.goldWords)
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                    .accessibilityHint("Makes the numbers smaller")
+                    .accessibilityIdentifier("walk-sheet-close")
+            }
+        }
+        .padding(.top, height == .full ? 8 : 2)
+        .padding(.bottom, height == .small ? 2 : 6)
+    }
+
+    @ViewBuilder private func content(at now: Date) -> some View {
         let b = live.board
         let secs = Int((b?.moving(at: now) ?? 0).rounded())
         let meters = b?.meters ?? 0
-        let pace = b?.averagePace(now: now)
-        return VStack(spacing: 14) {
-            HStack(alignment: .top, spacing: 0) {
-                stat(label: "Time", spoken: WalkWords.spoken(secs), id: "walk-time") {
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        ForEach(Array(WalkWords.timeParts(secs).enumerated()), id: \.offset) { _, p in
-                            Text(p.value).font(.system(size: 52, weight: .semibold)).monospacedDigit().foregroundStyle(theme.numbers)
-                            Text(p.unit).font(.system(size: 15, weight: .medium)).foregroundStyle(theme.units).padding(.trailing, 4)
-                        }
+        let dist = WalkWords.distance(meters, unit: unit)
+        let spokenDistance = "\(dist) \(unit == .mi ? "miles" : "kilometers")"
+        switch height {
+        case .small:
+            HStack(spacing: 14) {
+                ClockReadout(seconds: secs, size: 30, theme: theme)
+                    .accessibilityElement(children: .ignore).accessibilityLabel("Time, \(WalkWords.spoken(secs))")
+                    .accessibilityIdentifier("walk-time")
+                Spacer(minLength: 4)
+                Readout(value: dist, widest: "00.00", unit: unit.short, size: 30, theme: theme)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Distance, \(spokenDistance)")
+                    .accessibilityIdentifier("walk-distance")
+                Button(action: paused ? resume : pause) {
+                    Image(systemName: paused ? "play.fill" : "pause.fill").font(.system(size: 17, weight: .semibold))
+                        .frame(width: 46, height: 46)
+                        .foregroundStyle(paused ? Color.virtOnGold : theme.goldWords)
+                        .background(Circle().fill(paused ? Color.virtGold : Color.clear))
+                        .overlay(Circle().stroke(theme.outline, lineWidth: paused ? 0 : 1.2))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(paused ? "Resume" : "Pause")
+                .accessibilityIdentifier(paused ? "walk-resume" : "walk-pause")
+            }
+        case .middle, .full:
+            VStack(spacing: 14) {
+                HStack(alignment: .top, spacing: 0) {
+                    stat("Time", spoken: WalkWords.spoken(secs), id: "walk-time") {
+                        ClockReadout(seconds: secs, size: 50, theme: theme)
+                    }
+                    Rectangle().fill(theme.divider).frame(width: 1, height: 84)
+                    stat("Distance", spoken: spokenDistance, id: "walk-distance") {
+                        Readout(value: dist, widest: "00.00", unit: unit.short, size: 50, theme: theme)
                     }
                 }
-                Rectangle().fill(theme.divider).frame(width: 1, height: 76).padding(.top, 4)
-                stat(label: "Distance", spoken: "\(WalkWords.distance(meters, unit: unit)) \(unit == .mi ? "miles" : "kilometers")", id: "walk-distance") {
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(WalkWords.distance(meters, unit: unit)).font(.system(size: 52, weight: .semibold)).monospacedDigit()
-                            .foregroundStyle(theme.numbers)
-                        Text(unit.short).font(.system(size: 15, weight: .medium)).foregroundStyle(theme.units)
-                    }
-                }
+                pace(b?.averagePace(now: now))
+                if height == .full, let b { details(b, now: now) }
             }
-            VStack(spacing: 2) {
-                Text(WalkWords.averageLabel(unit).uppercased()).font(.system(size: 12, weight: .semibold)).tracking(1.4)
-                    .foregroundStyle(theme.labels)
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(WalkWords.paceClock(pace)).font(.system(size: 30, weight: .semibold)).monospacedDigit().foregroundStyle(theme.numbers)
-                    Text("min/\(unit.short)").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.units)
-                }
-                .lineLimit(1).minimumScaleFactor(0.6)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(pace.map { "\(WalkWords.averageLabel(unit)), \(WalkWords.spoken($0)) per \(unit.name.lowercased())" }
-                                ?? "\(WalkWords.averageLabel(unit)), not yet")
-            .accessibilityIdentifier("walk-pace")
         }
     }
 
-    private func stat<V: View>(label: String, spoken: String, id: String, @ViewBuilder value: () -> V) -> some View {
+    private func pace(_ p: Int?) -> some View {
+        VStack(spacing: 2) {
+            Text(WalkWords.averageLabel(unit).uppercased()).font(.system(size: 12, weight: .semibold)).tracking(1.4)
+                .foregroundStyle(theme.labels)
+            Readout(value: WalkWords.paceClock(p), widest: "00:00", unit: "min/\(unit.short)", size: 30, theme: theme)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(p.map { "\(WalkWords.averageLabel(unit)), \(WalkWords.spoken($0)) per \(unit.name.lowercased())" }
+                            ?? "\(WalkWords.averageLabel(unit)), not yet")
+        .accessibilityIdentifier("walk-pace")
+    }
+
+    /// Full height: each full unit's time, this one's pace so far, steps, and when it started.
+    private func details(_ b: WalkBoard, now: Date) -> some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(theme.divider).frame(height: 1).padding(.bottom, 8)
+            ForEach(b.splits, id: \.n) { sp in
+                row("\(unit.name) \(sp.n)", WalkWords.duration(sp.seconds))
+            }
+            if let l = b.last(now: now) {
+                row("This \(unit.name.lowercased())", "\(WalkWords.paceClock(l.paceSecPerUnit)) min/\(unit.short)")
+            }
+            if let st = b.steps { row("Steps", st.formatted()) }
+            row("Started", b.startedAt.formatted(date: .omitted, time: .shortened))
+        }
+        .accessibilityIdentifier("walk-details")
+    }
+
+    private func row(_ name: String, _ value: String) -> some View {
+        HStack {
+            Text(name).foregroundStyle(theme.units)
+            Spacer()
+            Text(value).monospacedDigit().fontWeight(.semibold).foregroundStyle(theme.numbers)
+        }
+        .font(.system(size: 15))
+        .padding(.vertical, 5)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stat<V: View>(_ label: String, spoken: String, id: String, @ViewBuilder value: () -> V) -> some View {
         VStack(spacing: 4) {
             Text(label.uppercased()).font(.system(size: 12, weight: .semibold)).tracking(1.4).foregroundStyle(theme.labels)
-            value().lineLimit(1).minimumScaleFactor(0.45)
+            value().lineLimit(1).minimumScaleFactor(0.5)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
@@ -277,6 +417,60 @@ struct WalkMapScreen: View {
             }
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A number that never moves while it ticks (1:40 PM): tabular digits in a slot as wide as `widest`, right-aligned,
+/// with its unit as a small fixed label after the slot.
+struct Readout: View {
+    let value: String
+    let widest: String
+    let unit: String
+    let size: CGFloat
+    let theme: WalkTheme
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            ZStack(alignment: .trailing) {
+                Text(widest).hidden()
+                Text(value)
+            }
+            .font(.system(size: size, weight: .semibold).monospacedDigit())
+            .foregroundStyle(theme.numbers)
+            Text(unit).font(.system(size: size * 0.3, weight: .medium)).foregroundStyle(theme.units)
+                .accessibilityIdentifier("readout-unit-\(unit)")
+        }
+        .fixedSize()
+    }
+}
+
+/// Time as a steady clock, "24:18", each pair in its own fixed slot with its unit small underneath ("min", "sec"; "hr"
+/// from an hour on), so nothing shifts as it ticks (9:59 to 10:00 included).
+struct ClockReadout: View {
+    let seconds: Int
+    let size: CGFloat
+    let theme: WalkTheme
+
+    var body: some View {
+        let parts = WalkWords.timeParts(seconds)
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { i, p in
+                if i > 0 {
+                    Text(":").font(.system(size: size, weight: .semibold)).foregroundStyle(theme.units)
+                }
+                VStack(spacing: 0) {
+                    ZStack(alignment: i == 0 ? .trailing : .center) {
+                        Text("00").hidden()
+                        Text(p.value)
+                    }
+                    .font(.system(size: size, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(theme.numbers)
+                    Text(p.unit).font(.system(size: max(10, size * 0.22), weight: .medium)).foregroundStyle(theme.units)
+                        .accessibilityIdentifier("clock-unit-\(p.unit)")
+                }
+            }
+        }
+        .fixedSize()
     }
 }
 
