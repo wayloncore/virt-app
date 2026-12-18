@@ -84,13 +84,19 @@ public struct FriendSession: Codable, Equatable, Sendable {
     /// older build has written another person's there since (`AccountPlan.dropsVirt`). nil for a Virt session from a
     /// fresh sign-in, and never set on the old item's sessions. Added field (optional).
     public var from: String?
+    /// The account's mark for what Virt keeps on this phone per account (walk or run's kept routes, Dec 18, 2026):
+    /// a salted SHA-256 of the Apple ID's user identifier from the Sign in with Apple that made this session
+    /// (`RouteOwner.appleMark`), never a token. nil for a session signed in before this build (`RouteOwner.mark` then
+    /// works one out from the session). Added field (optional).
+    public var accountMark: String?
 
-    public init(token: String, name: String, expires: Double? = nil, owner: Bool? = nil, from: String? = nil) {
+    public init(token: String, name: String, expires: Double? = nil, owner: Bool? = nil, from: String? = nil, accountMark: String? = nil) {
         self.token = token
         self.name = name
         self.expires = expires
         self.owner = owner
         self.from = from
+        self.accountMark = accountMark
     }
 
     /// An owner session (Tyler's own Training).

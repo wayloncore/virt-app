@@ -253,15 +253,15 @@ final class WalkTests: XCTestCase {
         XCTAssertEqual(WalkFormat.pace(nil, miles: false), "-- /km")
     }
 
-    // MARK: - A walk and a workout never at once
+    // MARK: - A walk and a workout timer never at once (since Dec 18, a walk may start with a workout open)
 
     func testAWalkAndAWorkoutNeverAtOnce() {
         var b = TimerBoard()
-        XCTAssertTrue(WalkRule.canStartWalk(board: b, live: false, now: s(0)))
-        XCTAssertFalse(WalkRule.canStartWalk(board: b, live: true, now: s(0)), "the page says a workout is open")
+        XCTAssertTrue(WalkRule.canStartWalk(board: b, now: s(0)))
         b.apply(.workoutStart(title: "Legs A"), now: s(0))
-        XCTAssertFalse(WalkRule.canStartWalk(board: b, live: false, now: s(10)), "a workout going")
-        XCTAssertTrue(WalkRule.canStartWalk(board: b, live: false, now: s(TimerBoard.quietLimit + 1)), "long quiet: not going")
+        XCTAssertTrue(WalkRule.canStartWalk(board: b, now: s(10)), "a workout open, no countdown: a walk may be a part of it")
+        b.apply(.timerStart(TimerStart(id: "rest:0", kind: .rest, label: "Rest", endsAt: s(100), startedAt: s(10), next: "")), now: s(10))
+        XCTAssertFalse(WalkRule.canStartWalk(board: b, now: s(20)), "a countdown running")
         var w = WalkBoard(id: "w1", title: "Walk", now: s(0))
         let rest = BridgeMessage.timerStart(TimerStart(id: "rest:1", kind: .rest, label: "Rest", endsAt: s(90), startedAt: s(0), next: ""))
         XCTAssertFalse(WalkRule.acceptsTimer(rest, walk: w))

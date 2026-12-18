@@ -43,6 +43,28 @@ public enum Limits {
     /// The scheduled fasts after `next` (`later`, Dec 16): the first ones the page lists.
     public static let laterFasts = 14
 
+    // Walk or run (Dec 18, 2026; docs/walk-bridge.md): what `walk.start` adds.
+    /// The week's line under the numbers ("24 of 30 min toward your week"), in characters.
+    public static let weekLine = 60
+    /// A part of a workout: its title, in characters, and its place ("Part 6 of 6"), 1 to 30 either number.
+    public static let partTitle = 40
+    public static let parts: ClosedRange<Int> = 1...30
+    /// A route's id names its file on the phone (and its picture's address): 8 to 40 of A-Za-z0-9_-.
+    public static let routeIDLength: ClosedRange<Int> = 8...40
+
+    /// A route id as the page sent it, or nil (the message is ignored, and no route is kept under it) when it isn't
+    /// 8 to 40 letters, digits, "_" and "-".
+    public static func routeID(_ s: String?) -> String? {
+        guard let s, routeIDLength.contains(s.unicodeScalars.count) else { return nil }
+        let ok = s.unicodeScalars.allSatisfy { u in
+            switch u {
+            case "a"..."z", "A"..."Z", "0"..."9", "_", "-": return true
+            default: return false
+            }
+        }
+        return ok ? s : nil
+    }
+
     /// A number the page sent that isn't usable: the message it came in is ignored.
     public struct Bad: Error, Equatable {}
 
