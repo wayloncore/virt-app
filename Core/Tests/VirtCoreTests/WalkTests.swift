@@ -84,7 +84,7 @@ final class WalkTests: XCTestCase {
         XCTAssertFalse(w.add(fix(north: 84 + 400, at: 61), now: s(61)))
         XCTAssertEqual(w.meters, before)
         XCTAssertTrue(w.add(fix(north: 84 + 5.6, at: 64), now: s(64)))
-        XCTAssertEqual(before, 79.8, accuracy: 0.5, "the smoothed line trails the walk a little")
+        XCTAssertEqual(before, 83.4, accuracy: 0.5, "the smoothed line trails the walk a little")
         XCTAssertEqual(w.meters, 89.6, accuracy: 0.5, "and catches up: nothing lost to the jump")
     }
 
@@ -212,7 +212,7 @@ final class WalkTests: XCTestCase {
         let json = try XCTUnwrap(script.range(of: "detail: ").map { String(script[$0.upperBound...].dropLast(5)) })
         let o = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         XCTAssertEqual(Set(o.keys), ["id", "state", "startedAt", "movingSeconds", "meters", "paceSecPerKm", "steps", "accuracy"])
-        XCTAssertEqual((o["meters"] as? NSNumber)?.intValue, 416, "the smoothed line, a few meters behind the last fix")
+        XCTAssertEqual((o["meters"] as? NSNumber)?.intValue, 419, "the smoothed line, a few meters behind the last fix")
         XCTAssertEqual((o["steps"] as? NSNumber)?.intValue, 420)
         XCTAssertFalse(script.contains(String(lat0)), "never a place")
         XCTAssertFalse(script.contains("latitude"))
@@ -229,7 +229,7 @@ final class WalkTests: XCTestCase {
         let d = w.display(now: s(300))
         XCTAssertEqual(d.countsUpFrom, s(0), "the build before draws the moving time as a stopwatch")
         XCTAssertEqual(d.label, "Walk")
-        XCTAssertEqual(d.walk?.meters, 416)
+        XCTAssertEqual(d.walk?.meters, 419)
         XCTAssertNil(d.endsAt)
         XCTAssertEqual(d.current(at: s(400)), d, "nothing to roll on")
         let o = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(d)) as? [String: Any])

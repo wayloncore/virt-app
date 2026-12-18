@@ -81,9 +81,9 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     /// The most full units kept (200 km is 200 kilometers or 125 miles).
     public static let maxMarks = 250
     /// How fast the smoothed line follows the fixes (per second, at 5 m accuracy or better; a vaguer fix pulls less).
-    public static let smoothing: Double = 0.5
+    public static let smoothing: Double = 0.7
     /// A move counts once it's past this share of the fixes' accuracy (2 to 20 m).
-    public static let noiseShare: Double = 0.8
+    public static let noiseShare: Double = 1.0
 
     public struct PaceSample: Codable, Equatable, Sendable {
         public var meters: Double
@@ -120,6 +120,9 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public private(set) var part: WalkPart?
     /// The smoothed position (Dec 18): distance is measured along it. On the phone only. Added, optional.
     public private(set) var smooth: WalkFix?
+    /// The last fix taken as it came (Dec 18): a jump is judged against it, never against the smoothed line, which
+    /// trails a fast walker. On the phone only. Added, optional.
+    public private(set) var lastRaw: WalkFix?
 
     public init(id: String, title: String, now: Date, options: WalkStartOptions = WalkStartOptions()) {
         self.id = id
@@ -158,12 +161,14 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         guard let a = anchor else {
             anchor = fix
             smooth = fix
+            lastRaw = fix
             sample(at: fix.at)
             return true
         }
-        let dt = fix.at.timeIntervalSince(a.at)
+        let r = lastRaw ?? a
+        let dt = fix.at.timeIntervalSince(r.at)
         guard dt > 0 else { return false }
-        let d = Haversine.meters(a, fix)
+        let d = Haversine.meters(r, fix)
         guard d.isFinite else { return false }
         if d / dt > Self.maxSpeed {
             jumps += 1
@@ -171,12 +176,14 @@ public struct WalkBoard: Codable, Equatable, Sendable {
             if dt >= Self.gapRestart || jumps >= Self.stuckLimit {
                 anchor = fix
                 smooth = fix
+                lastRaw = fix
                 jumps = 0
                 return true
             }
             return false
         }
         jumps = 0
+        lastRaw = fix
         // the fixes are smoothed before anything is measured (Dec 18, accuracy first: GPS noise averages out, so
         // standing still adds nothing and laps on a track add up), each fix pulled in by how much it can be trusted
         let s = smooth ?? a
@@ -213,6 +220,7 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         }
         anchor = nil
         smooth = nil
+        lastRaw = nil
     }
 
     /// The moving time at each full unit between `m0` and `m1` meters, in a straight line between the two fixes.
@@ -271,6 +279,7 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         endReason = reason
         anchor = nil
         smooth = nil
+        lastRaw = nil
     }
 
     /// A page message about this walk is a sign of it too.
@@ -368,6 +377,7 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         if let a = lastAccuracy, !a.isFinite { return false }
         if let a = anchor, !a.plausible { return false }
         if let m = smooth, !m.plausible { return false }
+        if let m = lastRaw, !m.plausible { return false }
         guard pace.count <= 2_000 else { return false }
         if let m = marks {
             guard m.count <= Self.maxMarks, m.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= Self.maxLength }),
