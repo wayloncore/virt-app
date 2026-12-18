@@ -57,6 +57,8 @@ import WidgetKit
     var walkFixesSinceSave = 0
     /// When the walk file was last written: at least every 5 s while fixes come in (a kill loses at most that much).
     var walkSavedAt: Date?
+    /// Precise Location is off for Virt (`walkPrecise`).
+    var walkRough = false
     var walkEventTimer: Timer?
     /// Whether the finished walk's route was kept on the phone for the page's answer (nil: not finished yet).
     var walkRouteKept: Bool?
@@ -952,11 +954,9 @@ extension Engine {
         page?.send(page: .walk(e))
     }
 
-    /// Precise Location off for Virt: iOS sends only a rough area, which the board drops (rule 1), so the distance
-    /// waits. The walk never stops for it: the time runs, the map says so plainly with the way to Settings, and the
-    /// distance reads "--" rather than a 0.00 that looks measured. Turned back on, distance counts from there.
-    var walkRough = false
-
+    /// Precise Location off for Virt (`walkRough`): iOS sends only a rough area, which the board drops (rule 1), so
+    /// the distance waits. The walk never stops for it: the time runs, the map says so plainly with the way to
+    /// Settings, and the distance reads "--" rather than a 0.00 that looks measured. Turned back on, it counts on.
     func walkPrecise(_ precise: Bool) {
         guard walkRough == precise else { return }
         walkRough = !precise
