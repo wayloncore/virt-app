@@ -4,8 +4,9 @@ never prints a key.
 
   asc.py ready               checks the key works, registers the two App IDs if they're missing (the app and its
                              timer extension), turns on Sign in with Apple for the app's App ID if it's off (#578,
-                             Training for friends) and Associated Domains (Dec 17, 2026: a friend's link opens Virt),
-                             and checks the App Store Connect app exists
+                             Training for friends), Associated Domains (Dec 17, 2026: a friend's link opens Virt) and
+                             Push Notifications (Dec 18, 2026: Friends' invites arrive with Virt closed), and checks the
+                             App Store Connect app exists
   asc.py signin              only the Sign in with Apple step
   asc.py signing OUTDIR      the App Store signing pieces: the distribution certificate and an App Store profile for
                              each bundle id
@@ -38,8 +39,10 @@ BUNDLE_ID = "com.tyleralocke.virt"
 # every bundle id the build signs, with the name its App ID gets if it has to be registered
 BUNDLES = {"com.tyleralocke.virt": "Virt", "com.tyleralocke.virt.timer": "Virt Timer"}
 # entitlements a bundle's profile must carry; a profile without them (made before the capability) is replaced.
-# Associated Domains (Dec 17, 2026): the app only, never the timer extension (project.yml)
-NEEDS = {"com.tyleralocke.virt": [b"com.apple.developer.applesignin", b"com.apple.developer.associated-domains"]}
+# Associated Domains (Dec 17, 2026) and push's aps-environment (Dec 18, 2026): the app only, never the timer extension
+# (project.yml)
+NEEDS = {"com.tyleralocke.virt": [b"com.apple.developer.applesignin", b"com.apple.developer.associated-domains",
+                                  b"aps-environment"]}
 # the env names the workflow reads each profile's name from
 PROFILE_ENV = {"com.tyleralocke.virt": "VIRT_PROFILE_NAME", "com.tyleralocke.virt.timer": "VIRT_TIMER_PROFILE_NAME"}
 VERSION = "1.0"
@@ -254,6 +257,23 @@ def associated_domains():
     print("Associated Domains: turned on for the App ID")
 
 
+def push_notifications():
+    """Friends' invites arrive with Virt closed (Dec 18, 2026; docs/push-2026-12.md): Push Notifications on the app's
+    App ID, for project.yml's aps-environment (production in the signed Release build). The app's App ID only, never the
+    timer extension's. Like the others, turning it on makes the App ID's old profiles invalid; the next signing run makes
+    fresh ones that carry it (NEEDS). The APNs key the server sends with is Tyler's to make, and lives only in the
+    website's secrets: nothing here makes or reads one."""
+    bundle = bundle_id(BUNDLE_ID)
+    caps = [c["attributes"]["capabilityType"] for c in call("GET", f"/v1/bundleIds/{bundle}/bundleIdCapabilities")["data"]]
+    if "PUSH_NOTIFICATIONS" in caps:
+        print("Push Notifications: already on the App ID")
+        return
+    call("POST", "/v1/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities", "attributes": {
+        "capabilityType": "PUSH_NOTIFICATIONS"},
+        "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle}}}}})
+    print("Push Notifications: turned on for the App ID")
+
+
 def probe():
     """One read from each part of the API, with Apple's answer, so a failing check shows whether it's everything
     (Apple, or the key) or one endpoint."""
@@ -276,6 +296,7 @@ def ready():
         bundle_id(b)
     sign_in_with_apple()
     associated_domains()
+    push_notifications()
     app = the_app()
     print(f"App Store Connect app: {app['attributes']['name']} ({app['id']}), bundle id {app['attributes']['bundleId']}")
     print("READY")

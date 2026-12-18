@@ -13,7 +13,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if ProcessInfo.processInfo.arguments.contains("-uitest-reset") {
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
             for k in [Reminders.Key.enabled, Reminders.Key.movedTo, SoundBoard.Key.enabled, SoundBoard.Key.style, SharedStore.localKey,
-                      SharedStore.localFastingKey, TimerBoard.Snapshot.key, LiveWorkout.Memory.key, PendingLogs.key, PendingLink.key] {
+                      SharedStore.localFastingKey, TimerBoard.Snapshot.key, LiveWorkout.Memory.key, PendingLogs.key, PendingLink.key,
+                      PushPlan.sentKey] {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             DoorStore.forget()
@@ -52,7 +53,33 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // what a lock-screen press reads stays readable with the phone locked (moved now if an older copy wasn't)
         LockedRead.moveIfNeeded()
         Engine.shared.launched()
+        #if DEBUG
+        // the test build: VIRT_TEST_PUSH_TAP (a push's payload, JSON) stands in for a tapped Friends push, through the
+        // same code as a real tap: at once (a cold launch, before the shell is up), or after VIRT_TEST_PUSH_AFTER seconds
+        // (Virt running, the page up). The simulator's unsigned build gets no real push.
+        let env = ProcessInfo.processInfo.environment
+        if ProcessInfo.processInfo.arguments.contains("-uitest"), let json = env["VIRT_TEST_PUSH_TAP"],
+           let info = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] {
+            let aps = info["aps"] as? [String: Any]
+            let tap = { AlertPresenter.shared.tapped(userInfo: info, thread: aps?["thread-id"] as? String ?? "", remote: true) }
+            if let s = env["VIRT_TEST_PUSH_AFTER"].flatMap(Double.init), s > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + s) { tap() }
+            } else {
+                tap()
+            }
+        }
+        #endif
         return true
+    }
+
+    /// Friends' push (docs/push-2026-12.md): iOS gave the device token; PushHub sends it with the page's session.
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PushHub.shared.tokenArrived(deviceToken)
+    }
+
+    /// iOS couldn't register (an unsigned build has no aps-environment, say): the page hears `pushAllowed: false`.
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        PushHub.shared.registrationFailed()
     }
 
     /// The phone was unlocked: anything Virt couldn't read while it was locked (iOS started Virt for a press before

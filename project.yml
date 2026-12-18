@@ -55,6 +55,11 @@ targets:
         com.apple.developer.associated-domains:
           - applinks:app.virtstrength.com
           - applinks:virtstrength.com
+        # Friends' invites arrive with Virt closed (Dec 18, 2026; docs/push-2026-12.md): push notifications, the app only,
+        # never the timer extension. development in Debug, production in Release (TestFlight and the App Store), from
+        # VIRT_APS_ENVIRONMENT below. scripts/asc.py's `ready` turns the App ID's capability on. No remote-notification
+        # background mode: no silent pushes.
+        aps-environment: $(VIRT_APS_ENVIRONMENT)
     info:
       path: App/Info.plist
       properties:
@@ -63,6 +68,9 @@ targets:
         # the home screen name (the build setting below says the same; "Virt timer" is the widget extension's own name)
         CFBundleDisplayName: Virt
         ITSAppUsesNonExemptEncryption: false
+        # the build's aps-environment, which the push token's `env` says (VirtCore's PushPlan.env: production, or sandbox
+        # for development)
+        VirtPushEnvironment: $(VIRT_APS_ENVIRONMENT)
         # the Live Activity (the timer on the lock screen and in the Dynamic Island)
         NSSupportsLiveActivities: true
         # the workout timer's zero sound with the phone locked (App/BackgroundSound.swift): during a workout only, Virt
@@ -126,11 +134,14 @@ targets:
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # push's aps-environment (the entitlement and the Info.plist key): development everywhere but Release
+        VIRT_APS_ENVIRONMENT: development
       # Release is the signed App Store build (.github/workflows/testflight.yml). It signs by hand with the
       # distribution certificate and the two App Store profiles the workflow fetches (scripts/asc.py); VIRT_PROFILE is
       # the app's profile name, passed on the xcodebuild line. The simulator runs use Debug, unsigned.
       configs:
         Release:
+          VIRT_APS_ENVIRONMENT: production
           CODE_SIGNING_ALLOWED: YES
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
