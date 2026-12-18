@@ -9,10 +9,11 @@ final class WalkTests: XCTestCase {
 
     /// Meters north of a fixed start, as a fix (one degree of latitude is about 111,195 m on this Earth).
     let lat0 = 37.3349, lon0 = -122.0090
-    func fix(north m: Double, east e: Double = 0, at n: TimeInterval, accuracy: Double = 5) -> WalkFix {
+    /// A fix as iOS gives it outdoors while walking: with its speed (`speed: nil` for one with none, as indoors).
+    func fix(north m: Double, east e: Double = 0, at n: TimeInterval, accuracy: Double = 5, speed: Double? = 1.4) -> WalkFix {
         let dLat = m / 111_195.08
         let dLon = e / (111_195.08 * cos(lat0 * .pi / 180))
-        return WalkFix(latitude: lat0 + dLat, longitude: lon0 + dLon, accuracy: accuracy, at: s(n))
+        return WalkFix(latitude: lat0 + dLat, longitude: lon0 + dLon, accuracy: accuracy, at: s(n), speed: speed, speedAccuracy: speed == nil ? nil : 0.5)
     }
 
     func walking(_ seconds: Int, speed: Double = 1.4, from start: TimeInterval = 0, board: inout WalkBoard) {
@@ -56,7 +57,7 @@ final class WalkTests: XCTestCase {
         var w = WalkBoard(id: "walk:1", title: "Walk", now: s(0))
         for i in 0...300 {
             let j = Double((i * 37) % 7) - 3  // -3 ... 3 m
-            w.add(fix(north: j, east: -j / 2, at: Double(i), accuracy: 12), now: s(Double(i)))
+            w.add(fix(north: j, east: -j / 2, at: Double(i), accuracy: 12, speed: nil), now: s(Double(i)))
         }
         XCTAssertLessThan(w.meters, 15, "noise isn't a walk: \(w.meters)")
     }

@@ -39,14 +39,16 @@ final class WalkAccuracyTests: XCTestCase {
         }
     }
 
-    /// A walk along `path` (t → north, east, speed) for `seconds`, with an optional gap with no fixes. `afterFix` sees
-    /// the board after each fix.
+    /// A walk along `path` (t → north, east, speed) for `seconds`, with an optional gap with no fixes. As a real
+    /// phone gives it: iOS's speed and course only while moving outdoors (none when still, none at all with `speeds`
+    /// false, as often indoors), and the pedometer speaking only when it has new steps (about every 2.5 s), silent
+    /// otherwise. `afterFix` sees the board after each fix.
     func walk(_ path: (Double) -> (Double, Double, Double), seconds: Double, accuracy: Double, seed: Int,
-              gap: ClosedRange<Double>? = nil, cadence: Double = 1.8,
+              gap: ClosedRange<Double>? = nil, cadence: Double = 1.8, speeds: Bool = true,
               afterFix: ((Double, WalkBoard) -> Void)? = nil) -> WalkBoard {
         var w = WalkBoard(id: "walk_fixture", title: "Walk", now: t0, options: WalkStartOptions(unit: .km))
         var nz = Noise(accuracy: accuracy, seed: seed)
-        var t = 0.0, stepCount = 0.0, lastStep = -9.0, last = 0.0
+        var t = 0.0, stepCount = 0.0, lastStep = -9.0, last = 0.0, sent = 0
         while t <= seconds {
             let (n, e, v) = path(t)
             let dt = t - last
@@ -56,14 +58,17 @@ final class WalkAccuracyTests: XCTestCase {
             let (n2, e2, _) = path(t + 0.5)
             let heading = (atan2(e2 - e, n2 - n) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
             let sacc = 0.4 + 0.6 * nz.u()
-            let speed = v > 0 ? max(0, v + 0.25 * nz.g()) : abs(0.15 * nz.g())
-            var course: Double?
-            if v > 0.3 { course = ((heading + 8 * nz.g()).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) }
+            let g = nz.g(), h = nz.g()
+            var speed: Double?, course: Double?
+            if speeds, v > 0 {
+                speed = max(0, v + 0.25 * g)
+                if v > 0.3 { course = ((heading + 8 * h).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) }
+            }
             let at = t0.addingTimeInterval(t)
             w.add(WalkFix(latitude: lat0 + (n + a) / mpd, longitude: lon0 + (e + c) / mpdLon, accuracy: accuracy * (0.8 + 0.4 * nz.u()),
-                          at: at, speed: speed, speedAccuracy: sacc, course: course), now: at)
+                          at: at, speed: speed, speedAccuracy: speed == nil ? nil : sacc, course: course), now: at)
             stepCount += cadence * dt * (v > 0.3 ? 1 : 0)
-            if t - lastStep >= 2.5 { w.setSteps(Int(stepCount), at: at); lastStep = t }
+            if t - lastStep >= 2.5, Int(stepCount) > sent { sent = Int(stepCount); w.setSteps(sent, at: at); lastStep = t }
             afterFix?(t, w)
             t += 0.5 + 1.5 * nz.u()
         }
@@ -196,6 +201,35 @@ final class WalkAccuracyTests: XCTestCase {
         }
     }
 
+    /// A phone on a table indoors for 20 minutes: no speed from iOS, a silent pedometer, noise as iOS says. Under 15 m.
+    func testAPhoneOnATableIndoors() {
+        for acc in [10.0, 20.0] {
+            for seed in 1...5 {
+                let w = walk({ _ in (0, 0, 0) }, seconds: 1_200, accuracy: acc, seed: seed, speeds: false)
+                XCTAssertLessThan(w.meters, 15, "\(acc) m, seed \(seed)")
+            }
+        }
+    }
+
+    /// Pushing a stroller: iOS's speed says walking while the pedometer counts a step every 8 seconds. The speed
+    /// decides: within 5%.
+    func testPushingAStroller() {
+        for acc in [5.0, 10.0] {
+            for seed in 1...5 {
+                let w = walk({ (1.3 * $0, 0, 1.3) }, seconds: 900, accuracy: acc, seed: seed, cadence: 0.125)
+                XCTAssertEqual(percent(w, 1_170), 0, accuracy: 5, "\(acc) m, seed \(seed): \(w.meters)")
+            }
+        }
+    }
+
+    /// Walking indoors (no speed from iOS): the steps say moving. Within 10% at 5 m accuracy.
+    func testWalkingWithNoSpeedCountsOnSteps() {
+        for seed in 1...3 {
+            let w = walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: 5, seed: seed, speeds: false)
+            XCTAssertEqual(percent(w, 800), 0, accuracy: 10, "seed \(seed): \(w.meters)")
+        }
+    }
+
     // MARK: - Hiccups: time and distance never break
 
     /// GPS lost for 30 s (a tunnel): the clock runs on, the distance waits, and the gap adds at most the straight line
@@ -240,31 +274,38 @@ final class WalkAccuracyTests: XCTestCase {
         XCTAssertNil(WalkBoard.restored(WalkBoard.decode(Data([0xFF, 0x00, 0x7B])), now: at))
     }
 
-    /// The numbers themselves, printed for the record (no checks here): percent off per scenario, accuracy and seed.
+    /// The numbers themselves, printed for the record (no checks here): over 40 seeds, the lowest and highest percent
+    /// off for each scenario (negative is short, positive is over), and meters added for the still ones.
     func testPrintsTheNumbers() {
         let pondTruth = 4 * Double.pi * 30
+        typealias Run = (Int, Double) -> Double
+        let yard: (Double) -> (Double, Double, Double) = { t in
+            let s = (0.5 * t).truncatingRemainder(dividingBy: 60), r = s.truncatingRemainder(dividingBy: 15)
+            let (x, y) = [(r, 0.0), (15, r), (15 - r, 15), (0, 15 - r)][min(3, Int(s / 15))]
+            return (y, x, 0.5)
+        }
+        let scenarios: [(String, Run)] = [
+            ("laps", { s, a in self.percent(self.walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 1_600 / 1.4, accuracy: a, seed: s), 1_600) }),
+            ("run", { s, a in self.percent(self.walk({ (self.track(3.5 * $0).0, self.track(3.5 * $0).1, 3.5) }, seconds: 4_000 / 3.5, accuracy: a, seed: s, cadence: 2.8), 4_000) }),
+            ("block", { s, a in self.percent(self.walk({ (self.block(1.4 * $0).0, self.block(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: a, seed: s), 800) }),
+            ("pond", { s, a in self.percent(self.walk({ (self.pond(1.4 * $0).0, self.pond(1.4 * $0).1, 1.4) }, seconds: pondTruth / 1.4, accuracy: a, seed: s), pondTruth) }),
+            ("outback", { s, a in self.percent(self.walk({ ($0 < 715 ? 1.4 * $0 : 1.4 * (1_430 - $0), 0, 1.4) }, seconds: 1_430, accuracy: a, seed: s), 2_002) }),
+            ("stopgo", { s, a in self.percent(self.walk({ t in
+                let c = t.truncatingRemainder(dividingBy: 90), k = (t / 90).rounded(.down)
+                return (k * 84 + 1.4 * min(c, 60), 0, c < 60 ? 1.4 : 0)
+            }, seconds: 899, accuracy: a, seed: s), 840) }),
+            ("yard", { s, a in self.percent(self.walk(yard, seconds: 1_200, accuracy: a, seed: s, cadence: 1.2), 600) }),
+            ("stroller", { s, a in self.percent(self.walk({ (1.3 * $0, 0, 1.3) }, seconds: 900, accuracy: a, seed: s, cadence: 0.125), 1_170) }),
+            ("indoorwalk", { s, a in self.percent(self.walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: a, seed: s, speeds: false), 800) }),
+            ("stand5m(m)", { s, a in self.walk({ _ in (0, 0, 0) }, seconds: 300, accuracy: a, seed: s).meters }),
+            ("table20m(m)", { s, a in self.walk({ _ in (0, 0, 0) }, seconds: 1_200, accuracy: a, seed: s, speeds: false).meters }),
+            ("gap30s(m over)", { s, a in self.walk({ (1.4 * $0, 0, 1.4) }, seconds: 300, accuracy: a, seed: s, gap: 100...130).meters - 420 }),
+        ]
         for acc in [5.0, 10.0, 20.0] {
-            var line = "ACCURACY \(Int(acc)) m:"
-            for seed in 1...3 {
-                let laps = percent(walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 1_600 / 1.4, accuracy: acc, seed: seed), 1_600)
-                let run = percent(walk({ (self.track(3.5 * $0).0, self.track(3.5 * $0).1, 3.5) }, seconds: 4_000 / 3.5, accuracy: acc, seed: seed, cadence: 2.8), 4_000)
-                let blk = percent(walk({ (self.block(1.4 * $0).0, self.block(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: acc, seed: seed), 800)
-                let pnd = percent(walk({ (self.pond(1.4 * $0).0, self.pond(1.4 * $0).1, 1.4) }, seconds: pondTruth / 1.4, accuracy: acc, seed: seed), pondTruth)
-                let oab = percent(walk({ ($0 < 715 ? 1.4 * $0 : 1.4 * (1_430 - $0), 0, 1.4) }, seconds: 1_430, accuracy: acc, seed: seed), 2_002)
-                let sg = percent(walk({ t in
-                    let c = t.truncatingRemainder(dividingBy: 90), k = (t / 90).rounded(.down)
-                    return (k * 84 + 1.4 * min(c, 60), 0, c < 60 ? 1.4 : 0)
-                }, seconds: 899, accuracy: acc, seed: seed), 840)
-                let yard = percent(walk({ t in
-                    let s = (0.5 * t).truncatingRemainder(dividingBy: 60), r = s.truncatingRemainder(dividingBy: 15)
-                    let (x, y) = [(r, 0.0), (15, r), (15 - r, 15), (0, 15 - r)][min(3, Int(s / 15))]
-                    return (y, x, 0.5)
-                }, seconds: 1_200, accuracy: acc, seed: seed, cadence: 1.2), 600)
-                let stand = walk({ _ in (0, 0, 0) }, seconds: 300, accuracy: acc, seed: seed).meters
-                let table = walk({ _ in (0, 0, 0) }, seconds: 1_200, accuracy: acc, seed: seed).meters
-                let gap = walk({ (1.4 * $0, 0, 1.4) }, seconds: 300, accuracy: acc, seed: seed, gap: 100...130).meters - 420
-                line += String(format: " | s%d laps %+.1f run %+.1f block %+.1f pond %+.1f outback %+.1f stopgo %+.1f yard %+.1f stand %.0fm table %.0fm gap %+.0fm",
-                               seed, laps, run, blk, pnd, oab, sg, yard, stand, table, gap)
+            var line = "ACCURACY \(Int(acc)) m (40 seeds, low..high):"
+            for (name, run) in scenarios {
+                let vals = (1...40).map { run($0, acc) }
+                line += String(format: " | %@ %+.1f..%+.1f", name, vals.min() ?? 0, vals.max() ?? 0)
             }
             print(line)
         }

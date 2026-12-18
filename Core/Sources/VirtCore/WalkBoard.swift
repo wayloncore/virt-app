@@ -196,10 +196,14 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         k.update(fix)
         filter = k
         let here = k.position
-        // rule 4: moving or not. Stopped when the Doppler speed reads under 0.35 m/s three times in a row, or when the
-        // pedometer is counting and counted fewer than 2 steps in the last 6 s; nothing counts while stopped
-        lows = (fix.speed.map { $0 < Self.stillSpeed } ?? false) ? (lows ?? 0) + 1 : 0
-        if (lows ?? 0) >= 3 || stepsSayStill(at: fix.at) == true {
+        // rule 4: moving or not. With iOS's speed, the speed alone decides: stopped once it reads under 0.35 m/s three
+        // times in a row. With no speed (often indoors), moving only with steps in the last 10 s. Stopped, nothing counts
+        if let v = fix.speed {
+            lows = v < Self.stillSpeed ? (lows ?? 0) + 1 : 0
+        } else {
+            lows = recentSteps(at: fix.at) ? 0 : 3
+        }
+        if (lows ?? 0) >= 3 {
             k.stop()
             filter = k
             anchor = here
@@ -223,12 +227,19 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         lows = 0
     }
 
-    /// The pedometer's word: true when it's counting (an update in the last 10 s) and counted fewer than 2 steps in the
-    /// 6 s before its latest; nil with no pedometer, or none lately.
-    func stepsSayStill(at now: Date) -> Bool? {
-        guard let log = stepLog, let last = log.last, now.timeIntervalSince(last.at) <= 10,
-              let old = log.last(where: { last.at.timeIntervalSince($0.at) >= 6 }) else { return nil }
-        return last.count - old.count < 2
+    /// Steps counted in the 10 s before `now` (the pedometer only speaks when there are new steps, so silence is
+    /// standing still, or no pedometer).
+    func recentSteps(at now: Date) -> Bool {
+        guard let log = stepLog else { return false }
+        for (i, m) in log.enumerated().reversed() {
+            let age = now.timeIntervalSince(m.at)
+            if age > 10 { return false }
+            if age < -Self.clockSlack { continue }
+            // the oldest kept mark has no mark before it once the log is full: it says nothing
+            guard i > 0 || log.count < 30 else { return false }
+            if m.count > (i > 0 ? log[i - 1].count : 0) { return true }
+        }
+        return false
     }
 
     /// Adds a move to the distance, with each full unit it passes, and moves the anchor there.

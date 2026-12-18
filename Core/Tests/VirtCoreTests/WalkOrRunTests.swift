@@ -9,8 +9,10 @@ final class WalkOrRunTests: XCTestCase {
     func s(_ n: TimeInterval) -> Date { t0.addingTimeInterval(n) }
 
     let lat0 = 37.3349, lon0 = -122.0090
-    func fix(north m: Double, east e: Double = 0, at n: TimeInterval, accuracy: Double = 5) -> WalkFix {
-        WalkFix(latitude: lat0 + m / 111_195.08, longitude: lon0 + e / (111_195.08 * cos(lat0 * .pi / 180)), accuracy: accuracy, at: s(n))
+    /// A fix as iOS gives it outdoors while walking: with its speed (`speed: nil` for one with none, as indoors).
+    func fix(north m: Double, east e: Double = 0, at n: TimeInterval, accuracy: Double = 5, speed: Double? = 1.4) -> WalkFix {
+        WalkFix(latitude: lat0 + m / 111_195.08, longitude: lon0 + e / (111_195.08 * cos(lat0 * .pi / 180)), accuracy: accuracy, at: s(n),
+                speed: speed, speedAccuracy: speed == nil ? nil : 0.5)
     }
 
     /// Takes a fix the way the Engine does, keeping the route as it does: [lat, lon, t, meters] each time the fix
