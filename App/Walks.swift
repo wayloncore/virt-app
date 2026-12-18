@@ -60,7 +60,8 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
     func start(since: Date) {
         stop()
         if testing {
-            fixtureStart = Date()
+            // from the walk's own start, so a relaunch mid-walk carries on from where it was
+            fixtureStart = since
             fixture = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.fixtureTick() }
             return
         }
@@ -93,7 +94,10 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
 
     private func fixtureTick() {
         let t = Date().timeIntervalSince(fixtureStart)
-        let fix = WalkFix(latitude: 37.3349 + speed * t / 111_195.08, longitude: -122.0090, accuracy: 5, at: Date(), speed: speed, speedAccuracy: 0.5, course: 0)
+        // -uitest-walk-rough stands in for Precise Location off: iOS's rough area only
+        let rough = !precise
+        let fix = WalkFix(latitude: 37.3349 + speed * t / 111_195.08, longitude: -122.0090, accuracy: rough ? 1_500 : 5, at: Date(),
+                          speed: speed, speedAccuracy: 0.5, course: 0)
         let steps = Int(t * 2)
         Task { @MainActor in
             Engine.shared.walkFixes([fix])
@@ -158,9 +162,12 @@ enum WalkStore {
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
+    /// The kept walk, if the file holds one. A damaged or half-written file (a dead battery mid-write can't make one:
+    /// writes are atomic, but just in case) is deleted, never a crash.
     static func load() -> File? {
         guard let url, let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(File.self, from: data)
+        guard let f = try? JSONDecoder().decode(File.self, from: data) else { delete(); return nil }
+        return f
     }
 
     static func delete() {

@@ -1397,6 +1397,67 @@ final class VirtUITests: XCTestCase {
         done.tap()
     }
 
+    /// The meters in the status line's "walk running 123 m".
+    func walkMeters(_ app: XCUIApplication) -> Int? {
+        let s = status(app)
+        guard let r = s.range(of: #"walk (running|paused) (\d+) m"#, options: .regularExpression) else { return nil }
+        return Int(s[r].split(separator: " ")[2])
+    }
+
+    /// Virt killed mid-walk (iOS, the person swiping it away, a restart, a dead battery): opened again, the walk is
+    /// there from its file (written at least every 5 s), still running, its distance kept and its time counted from
+    /// the start, the map back over Training, and it carries on to Finish.
+    func testAWalkComesBackAfterVirtIsKilled() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "dark")
+        let env = ["VIRT_TEST_HTML": page, "VIRT_WALK_SPEED": "3", "VIRT_WALK_THEME": "dark"]
+        let app = launch(env: env, args: ["-uitest-walk"])
+        XCTAssertTrue(pageUp(app), status(app))
+        let started = Date()
+        app.webViews["studio"].buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        sleep(14)
+        let before = walkMeters(app) ?? 0
+        XCTAssertGreaterThan(before, 20, status(app))
+        app.terminate()
+        sleep(3)
+        let again = launch(env: env, args: ["-uitest-walk"], reset: false)
+        XCTAssertTrue(waitStatus(again, contains: "walk running", 20), "the walk came back: \(status(again))")
+        XCTAssertGreaterThanOrEqual(walkMeters(again) ?? 0, before - 40, "its distance kept (up to 5 s of it may be lost): \(status(again))")
+        XCTAssertTrue(waitStatus(again, contains: "walkmap up", 20), "the map comes back: \(status(again))")
+        let time = element(again, "walk-time")
+        XCTAssertTrue(time.waitForExistence(timeout: 10))
+        // "Time, 1 minute 4 seconds": counted from the walk's start, the time Virt was gone included
+        let words = time.label.split(separator: " ")
+        var shown = 0
+        for (i, w) in words.enumerated() where i > 0 {
+            if w.hasPrefix("minute"), let n = Int(words[i - 1]) { shown += 60 * n }
+            if w.hasPrefix("second"), let n = Int(words[i - 1]) { shown += n }
+        }
+        XCTAssertGreaterThanOrEqual(shown, Int(Date().timeIntervalSince(started)) - 4, "time from the start: \(time.label)")
+        sleep(3)
+        XCTAssertGreaterThan(walkMeters(again) ?? 0, before, "and it carries on: \(status(again))")
+        shot("walk-back-after-a-kill")
+        finishOnTheMap(again)
+        XCTAssertTrue(again.webViews["studio"].staticTexts["walk: finished"].waitForExistence(timeout: 10), status(again))
+    }
+
+    /// Precise Location off: the walk goes on (the time counts), the map says so plainly with the way to Settings,
+    /// and the distance reads "--", never a 0.00 that looks measured.
+    func testPreciseLocationOffIsSaidPlainly() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "light")
+        let app = launch(env: ["VIRT_TEST_HTML": page, "VIRT_WALK_THEME": "light"], args: ["-uitest-walk", "-uitest-walk-rough"])
+        XCTAssertTrue(pageUp(app), status(app))
+        app.webViews["studio"].buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        XCTAssertTrue(element(app, "walk-rough").waitForExistence(timeout: 10), "said plainly: \(status(app))")
+        XCTAssertTrue(element(app, "walk-precise-settings").exists, "with the way to Settings")
+        sleep(5)
+        XCTAssertTrue(waitStatus(app, contains: "walk running 0 m"), status(app))
+        XCTAssertTrue(element(app, "walk-distance").label.contains("not measured"), element(app, "walk-distance").label)
+        shot("walk-precise-off-light")
+        finishOnTheMap(app)
+    }
+
     // MARK: - Fasting (Dec 15, 2026; docs/fasting-2026-12.md)
 
     /// The page's fasting message: posting it never asks iOS, and nothing is scheduled until iOS allows it. The page's
