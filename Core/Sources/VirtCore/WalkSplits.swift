@@ -99,7 +99,7 @@ public struct WalkLast: Codable, Equatable, Sendable {
 }
 
 extension WalkBoard {
-    /// Full units so far (the numbered markers).
+    /// Full units so far.
     public var fullUnits: Int { marks?.count ?? 0 }
 
     /// Each full unit's moving time. Each is the difference of the whole seconds at its two ends, so the splits and the
@@ -153,16 +153,9 @@ extension WalkBoard {
     }
 }
 
-/// The live screen's words (App/WalkMap.swift), here so they're tested.
+/// The live screen's words (App/WalkMap.swift), here so they're tested. (Tyler, Dec 18, 12:40 PM: simple; no pill but
+/// a small "Paused", no banners.)
 public enum WalkWords {
-    /// The pill at the top of the live map: "Paused" while paused, "Part 6 of 6" for a part of a workout, otherwise
-    /// "Walk or run" (one activity: Tyler, Dec 18).
-    public static func pill(paused: Bool, part: WalkPart?) -> String {
-        if paused { return "Paused" }
-        if let p = part { return "Part \(p.index) of \(p.of)" }
-        return "Walk or run"
-    }
-
     /// "Average mile", "Average kilometer".
     public static func averageLabel(_ u: WalkUnit) -> String { "Average \(u.name.lowercased())" }
 
@@ -206,16 +199,5 @@ public enum WalkWords {
         let ss = s < 10 ? "0\(s)" : "\(s)"
         if h > 0 { return "\(h):" + (m < 10 ? "0\(m)" : "\(m)") + ":" + ss }
         return "\(m):" + ss
-    }
-
-    /// The banner each time a full unit is passed: "Mile 2 · 9 min 28 sec", and how it compares with the one before
-    /// ("4 sec faster than mile 1", "12 sec slower than mile 1", "Same time as mile 1"); the first has none.
-    public static func banner(_ split: WalkSplit, previous: WalkSplit?, unit: WalkUnit) -> (title: String, detail: String?) {
-        let title = "\(unit.name) \(split.n) · \(duration(split.seconds))"
-        guard let p = previous else { return (title, nil) }
-        let d = split.seconds - p.seconds
-        let other = "\(unit.name.lowercased()) \(p.n)"
-        if d == 0 { return (title, "Same time as \(other)") }
-        return (title, "\(duration(abs(d))) \(d < 0 ? "faster" : "slower") than \(other)")
     }
 }

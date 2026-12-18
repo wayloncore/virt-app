@@ -303,7 +303,6 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         e.seconds = e.movingSeconds
         e.paceSecPerUnit = averagePace(now: now)
         e.splits = splits
-        e.markers = fullUnits
         if state == .stopped {
             e.state = "finished"
             e.endedAt = endedAt.map { ($0.timeIntervalSince1970 * 1000).rounded() }
@@ -383,8 +382,6 @@ public struct WalkEvent: Codable, Equatable, Sendable {
     public var paceSecPerUnit: Int?
     /// Each full unit and its moving time, in order.
     public var splits: [WalkSplit]?
-    /// How many full units there are (the numbered markers on the map).
-    public var markers: Int?
     /// Once it's over (`finished`): when it ended (epoch ms), the leftover part, the fastest full unit (with two or
     /// more), and whether Virt kept a route it can draw for the picture.
     public var endedAt: Double?

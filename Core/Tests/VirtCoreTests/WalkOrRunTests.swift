@@ -40,12 +40,9 @@ final class WalkOrRunTests: XCTestCase {
         // the splits and the last part add up to the time shown
         let e = w.event(now: s(2_500))
         XCTAssertEqual(w.splits.map(\.seconds).reduce(0, +) + (w.last(now: s(2_500))?.seconds ?? 0), e.movingSeconds)
-        // each marker sits where its mile was passed
-        let marks = RouteGeometry.markers(route, unit: .mi, count: w.fullUnits)
-        XCTAssertEqual(marks.count, 2)
-        XCTAssertEqual((marks[0][0] - lat0) * 111_195.08, 1_609.344, accuracy: 0.5)
-        XCTAssertEqual((marks[1][0] - lat0) * 111_195.08, 3_218.688, accuracy: 0.5)
-        XCTAssertEqual(RouteGeometry.markers(route, unit: .mi, count: 1).count, 1, "never more than the splits")
+        // the route on the phone: each fix the distance was measured from, with the meters there
+        XCTAssertEqual(route.last?[3] ?? 0, w.meters, accuracy: 0.001)
+        XCTAssertEqual(route.count, 2_500 / 4 + 1, "1.4 m/s, 5 m fixes: every fourth one moves the line")
     }
 
     /// Kilometers, with a minute's pause in the middle: the pause counts in no split.
@@ -174,9 +171,9 @@ final class WalkOrRunTests: XCTestCase {
         w.setSteps(3_000)
         let running = try keys(w.event(now: s(2_500)))
         XCTAssertEqual(Set(running.keys), ["id", "state", "startedAt", "movingSeconds", "meters", "paceSecPerKm", "steps", "accuracy",
-                                           "unit", "seconds", "paceSecPerUnit", "splits", "markers"])
+                                           "unit", "seconds", "paceSecPerUnit", "splits"])
         XCTAssertEqual(running["state"] as? String, "running")
-        XCTAssertEqual((running["markers"] as? NSNumber)?.intValue, 2)
+        XCTAssertNil(running["markers"], "no markers (Tyler, Dec 18: a simple map)")
         XCTAssertEqual((running["paceSecPerUnit"] as? NSNumber)?.intValue, 1_150)
         w.stop(now: s(2_500))
         var done = w.event(now: s(2_600))
@@ -262,10 +259,6 @@ final class WalkOrRunTests: XCTestCase {
     // MARK: - Words
 
     func testWords() {
-        XCTAssertEqual(WalkWords.pill(paused: false, part: nil), "Walk or run")
-        XCTAssertEqual(WalkWords.pill(paused: true, part: nil), "Paused")
-        XCTAssertEqual(WalkWords.pill(paused: false, part: WalkPart(title: "Run", index: 6, of: 6)), "Part 6 of 6")
-        XCTAssertEqual(WalkWords.pill(paused: true, part: WalkPart(title: "Run", index: 6, of: 6)), "Paused")
         XCTAssertEqual(WalkWords.duration(568), "9 min 28 sec")
         XCTAssertEqual(WalkWords.duration(45), "45 sec")
         XCTAssertEqual(WalkWords.duration(3_912), "1 hr 5 min 12 sec")
@@ -287,12 +280,6 @@ final class WalkOrRunTests: XCTestCase {
         XCTAssertEqual(WalkWords.paceClock(nil), "--:--")
         XCTAssertEqual(WalkWords.averageLabel(.mi), "Average mile")
         XCTAssertEqual(WalkWords.averageLabel(.km), "Average kilometer")
-        let b = WalkWords.banner(WalkSplit(n: 2, seconds: 568), previous: WalkSplit(n: 1, seconds: 572), unit: .mi)
-        XCTAssertEqual(b.title, "Mile 2 · 9 min 28 sec")
-        XCTAssertEqual(b.detail, "4 sec faster than mile 1")
-        XCTAssertEqual(WalkWords.banner(WalkSplit(n: 2, seconds: 600), previous: WalkSplit(n: 1, seconds: 572), unit: .km).detail,
-                       "28 sec slower than kilometer 1")
-        XCTAssertNil(WalkWords.banner(WalkSplit(n: 1, seconds: 600), previous: nil, unit: .mi).detail)
     }
 
     // MARK: - Kept routes
@@ -344,7 +331,6 @@ final class WalkOrRunTests: XCTestCase {
         XCTAssertEqual(r.points.count, route.count)
         XCTAssertEqual(r.points.first, [26.5, -80.07])
         XCTAssertTrue(r.points.allSatisfy { $0.count == 2 }, "no times kept, only the line")
-        XCTAssertEqual(r.markers?.count, 2)
         XCTAssertEqual(r.unit, "mi")
         XCTAssertEqual(r.seconds, 2_500)
         XCTAssertTrue(r.drawable)

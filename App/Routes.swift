@@ -144,9 +144,10 @@ import VirtCore
     }
 }
 
-/// The route's picture for the page (VirtCore's `RoutePicture`): Apple's map (MKMapSnapshotter, in the theme asked
-/// for) with the route, the start marker, the numbered markers and the checkered flag drawn on top, made on the phone.
-/// Cached beside the route and deleted with it. Offline (no map tiles), the route alone on the theme's plain
+/// The route's picture for the page (VirtCore's `RoutePicture`): Apple's own map (MKMapSnapshotter, in the theme asked
+/// for) with the route's one line and a small plain dot at each end, nothing else (Tyler, Dec 18, 12:40 PM: "just
+/// simple"), made on the phone; the line thins for a small picture (History's rows ask for 320 pixels). Cached beside
+/// the route and deleted with it. Offline (no map tiles), the route alone on the theme's plain
 /// background, never cached, so the next ask with a signal gets the map.
 @MainActor final class RoutePictures {
     static let shared = RoutePictures()
@@ -181,7 +182,7 @@ import VirtCore
         let options = MKMapSnapshotter.Options()
         options.mapRect = Self.frame(route.points, size: size)
         options.size = size
-        options.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+        options.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .default)
         options.pointOfInterestFilter = .excludingAll
         options.traitCollection = UITraitCollection { t in
             t.userInterfaceStyle = dark ? .dark : .light
@@ -218,23 +219,14 @@ import VirtCore
         return MKMapRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h)
     }
 
-    /// The route and its markers over the map (or the theme's plain background).
+    /// The route's one line and a small dot at each end, over the map (or the theme's plain background).
     static func draw(_ route: KeptRoute, size: CGSize, scale: CGFloat, dark: Bool, base: UIImage?,
                      point: @escaping (CLLocationCoordinate2D) -> CGPoint) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
         let coords = route.points.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
-        let markers = (route.markers ?? []).map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
-        let stamp: (AnyView) -> UIImage? = { view in
-            let r = ImageRenderer(content: view.environment(\.colorScheme, dark ? .dark : .light))
-            r.scale = scale
-            return r.uiImage
-        }
-        // the markers are SwiftUI's (RouteStyle.swift), drawn once each before the picture
-        let start = stamp(AnyView(StartMarker(dark: dark)))
-        let flag = stamp(AnyView(FinishFlag(dark: dark)))
-        let numbered = markers.indices.map { stamp(AnyView(UnitMarker(n: $0 + 1, dark: dark))) }
+        let width = RouteStyle.lineWidth(forPictureWidth: size.width)
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             if let base {
                 base.draw(in: CGRect(origin: .zero, size: size))
@@ -249,21 +241,20 @@ import VirtCore
             }
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
-            RouteStyle.edgeColor(dark: dark).setStroke()
-            path.lineWidth = RouteStyle.edgeWidth
-            path.stroke()
+            path.lineWidth = width
             RouteStyle.lineColor(unit: 1, dark: dark).setStroke()
-            path.lineWidth = RouteStyle.lineWidth
             path.stroke()
-            func put(_ img: UIImage?, at c: CLLocationCoordinate2D, anchor: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
-                guard let img else { return }
+            // a small plain dot at each end, sized to the line
+            let d = width * 2.4
+            for c in [coords.first, coords.last].compactMap({ $0 }) {
                 let p = point(c)
-                img.draw(at: CGPoint(x: p.x - img.size.width * anchor.x, y: p.y - img.size.height * anchor.y))
+                let dot = UIBezierPath(ovalIn: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d))
+                RouteStyle.lineColor(unit: 1, dark: dark).setFill()
+                dot.fill()
+                RouteStyle.ring(dark: dark).setStroke()
+                dot.lineWidth = max(1, d / 5)
+                dot.stroke()
             }
-            if let s = coords.first { put(start, at: s) }
-            for (i, c) in markers.enumerated() { put(numbered[i], at: c) }
-            // the flag's pole stands on the last point
-            if let e = coords.last { put(flag, at: e, anchor: CGPoint(x: 0.04, y: 1)) }
         }
     }
 }

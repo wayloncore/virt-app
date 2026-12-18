@@ -1117,7 +1117,7 @@ final class VirtUITests: XCTestCase {
     /// iOS), whichever way the system shows it.
     func finishOnTheMap(_ app: XCUIApplication) {
         element(app, "walk-finish").tap()
-        let confirm = app.buttons["walk-finish-confirm"]
+        let confirm = app.buttons.matching(identifier: "walk-finish-confirm").firstMatch
         if confirm.waitForExistence(timeout: 5) { return confirm.tap() }
         let other = app.buttons.matching(NSPredicate(format: "label == 'Finish' AND identifier != 'walk-finish'")).firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 5), "the Finish question")
@@ -1126,13 +1126,14 @@ final class VirtUITests: XCTestCase {
 
     /// The native map end to end in bundled mode with made-up fixes (`-uitest-walk` at 6.9 m/s, kilometers, so the
     /// first split comes in about two and a half minutes): a walk can't start during a countdown but can with a
-    /// workout open; the map comes up on walk.start, the numbers move, Pause reaches the page, the chevron minimizes
-    /// and walk.show brings it back, a full kilometer brings its banner and marker, Finish sends `finished` with the
+    /// workout open; the map comes up on walk.start with nothing over it, the numbers move, the way back to you shows
+    /// only after the map is moved, Pause shows a small "Paused" and reaches the page, the chevron minimizes and
+    /// walk.show brings it back, a full kilometer reaches the page as a split, Finish sends `finished` with the
     /// splits and the route, Save walk keeps the route and its picture loads (and can't be read by the page's
     /// scripts), walk.map shows it full screen, Discard removes a second walk's file, and History's delete the first.
     func testWalkOrRunOnTheNativeMap() {
         let token = "uitestfriendsession0123456789"
-        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "km")
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "km").replacingOccurrences(of: "__THEME__", with: "dark")
         let app = launch(env: ["VIRT_TEST_HTML": page, "VIRT_FRIEND_TOKEN": token, "VIRT_WALK_SPEED": "6.9", "VIRT_WALK_THEME": "dark"],
                          args: ["-uitest-door-friend", "-uitest-bundle", "-uitest-walk"])
         let web = app.webViews["studio"]
@@ -1154,11 +1155,10 @@ final class VirtUITests: XCTestCase {
         web.buttons["Start walk or run"].tap()
         XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
         XCTAssertTrue(waitStatus(app, contains: "walk running"), status(app))
-        let pill = element(app, "walk-pill")
-        XCTAssertTrue(pill.waitForExistence(timeout: 10), status(app))
-        XCTAssertEqual(pill.label, "Part 2 of 2")
         let time = element(app, "walk-time"), distance = element(app, "walk-distance")
-        XCTAssertTrue(time.waitForExistence(timeout: 5))
+        XCTAssertTrue(time.waitForExistence(timeout: 10), status(app))
+        XCTAssertFalse(element(app, "walk-paused").exists, "nothing over the map while it runs")
+        XCTAssertFalse(element(app, "walk-recenter").exists, "the way back to you only after you've moved the map")
         let t1 = time.label, d1 = distance.label
         sleep(3)
         XCTAssertNotEqual(time.label, t1, "the time moves")
@@ -1167,10 +1167,20 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(element(app, "walk-pace").exists)
         shot("walk-or-run-live-dark")
 
+        // moving the map brings the way back to you; it goes once you're followed again
+        let map = app.maps.firstMatch
+        if map.waitForExistence(timeout: 5) {
+            map.swipeLeft()
+            let back = element(app, "walk-recenter")
+            XCTAssertTrue(back.waitForExistence(timeout: 5), "moved the map: the way back")
+            back.tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+        }
+
         // Pause reaches the page; the chevron minimizes; walk.show brings the map back
         element(app, "walk-pause").tap()
         XCTAssertTrue(waitStatus(app, contains: "walk paused"), status(app))
-        XCTAssertEqual(pill.label, "Paused")
+        XCTAssertTrue(element(app, "walk-paused").waitForExistence(timeout: 5), "a small Paused")
         sleep(1)
         shot("walk-or-run-paused-dark")
         element(app, "walk-minimize").tap()
@@ -1181,9 +1191,9 @@ final class VirtUITests: XCTestCase {
         element(app, "walk-resume").tap()
         XCTAssertTrue(waitStatus(app, contains: "walk running"), status(app))
 
-        // a full kilometer: its banner and its marker
+        // a full kilometer (a split for the page; nothing new on the map)
         XCTAssertTrue(waitStatus(app, contains: "units 1", 240), status(app))
-        XCTAssertTrue(element(app, "walk-banner").waitForExistence(timeout: 5), "the kilometer's banner")
+        XCTAssertFalse(element(app, "walk-paused").exists)
         shot("walk-or-run-first-km-dark")
         sleep(3)  // past the kilometer, so the last part is more than a hundredth of one
 
@@ -1232,16 +1242,14 @@ final class VirtUITests: XCTestCase {
     /// the website instead of the bundle (WebKit may refuse another scheme on an https page; the page then shows its
     /// "No map on this phone" card). The answer is in the last screenshot's name.
     func testWalkOrRunInLightOnTheWebsitePath() {
-        let app = launch(env: ["VIRT_TEST_HTML": Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi"),
+        let app = launch(env: ["VIRT_TEST_HTML": Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "light"),
                                "VIRT_WALK_THEME": "light"],
                          args: ["-uitest-walk"])
         let web = app.webViews["studio"]
         XCTAssertTrue(pageUp(app), status(app))
         web.buttons["Start walk or run"].tap()
         XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
-        let pill = element(app, "walk-pill")
-        XCTAssertTrue(pill.waitForExistence(timeout: 10))
-        XCTAssertEqual(pill.label, "Walk or run")
+        XCTAssertTrue(element(app, "walk-time").waitForExistence(timeout: 10))
         sleep(8)
         XCTAssertTrue(element(app, "walk-distance").label.contains("miles"), element(app, "walk-distance").label)
         shot("walk-or-run-live-light")
@@ -1446,13 +1454,15 @@ final class VirtUITests: XCTestCase {
     <p id="px">pixels: none</p>
     <p id="other">other: none</p>
     <img id="img" alt="" style="width: 100%; border-radius: 12px">
+    <p style="display: flex; gap: 10px; align-items: center"><img id="thumb" alt="" style="width: 72px; height: 72px; object-fit: cover; border-radius: 10px">
+    <span id="row">History row</span></p>
     <script>
     const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
     document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
     document.getElementById('map').textContent = (window.kineticApp || {}).walkMap === true ? 'map: yes' : 'map: no';
     const post = (m) => h && h.postMessage(m);
     const text = (id, t) => { document.getElementById(id).textContent = t; };
-    const unit = '__UNIT__';
+    const unit = '__UNIT__', theme = '__THEME__';
     // as Training does: its first word, then a real message (the bundle's start and health watches)
     post({ type: 'ready' });
     post({ type: 'set.next', next: null });
@@ -1482,7 +1492,10 @@ final class VirtUITests: XCTestCase {
           x.drawImage(img, 0, 0); x.getImageData(0, 0, 1, 1); text('px', 'pixels: readable'); } catch (e) { text('px', 'pixels: blocked'); }
       };
       img.onerror = () => text('pic', 'picture: error');
-      img.src = 'virt-app://route/' + walkId + '.png?theme=' + (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') + '&w=780';
+      img.src = 'virt-app://route/' + walkId + '.png?theme=' + theme + '&w=780';
+      const t = document.getElementById('thumb');
+      t.onload = () => text('row', 'Evening walk · thumbnail ' + t.naturalWidth + 'x' + t.naturalHeight);
+      t.src = 'virt-app://route/' + walkId + '.png?theme=' + theme + '&w=320&h=320';
       const o = new Image();
       o.onload = () => text('other', 'other: loaded');
       o.onerror = () => text('other', 'other: error');

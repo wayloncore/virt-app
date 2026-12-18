@@ -48,8 +48,8 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   the App ID's capability on, and only a signed build carries it. See "Friends" in the bridge section.
 - Walk or run (Tyler, Dec 18, 2026; `docs/walk-bridge.md`, "Walk or run"; VirtCore's `WalkSplits.swift` and
   `KeptRoutes.swift`, `WalkOrRunTests`): `App/WalkMap.swift` (`WalkLive`, the live map `WalkMapScreen` over Training,
-  and `RouteMapScreen`, the read-only full-screen map), `App/RouteStyle.swift` (how a route is drawn: one color, the
-  start marker, numbered markers, the checkered flag, you; the one place to change how miles are told apart) and
+  and `RouteMapScreen`, the read-only full-screen map), `App/RouteStyle.swift` (how a route is drawn: one line, a small
+  plain dot at each end, the position dot; Tyler, Dec 18, 12:40 PM: "just simple"; the one place to change it) and
   `App/Routes.swift` (`RouteStore`: kept routes per account; `RoutePictures`: the route's picture).
 - `Privacy/App/PrivacyInfo.xcprivacy` and `Privacy/Widget/PrivacyInfo.xcprivacy`: the privacy manifests, resources
   in project.yml. No tracking, no tracking domains; UserDefaults CA92.1 only (no file timestamp API is used). The
@@ -230,16 +230,17 @@ no permission ask.
 Walk or run (Tyler, Dec 18, 2026; one activity, no run mode, no auto-pause; the contract is `docs/walk-bridge.md`,
 "Walk or run"): Virt sets `kineticApp.walkMap = true`. A `walk.start` with `unit` ('mi' or 'km'; added optional
 `weekLine`, `weekFraction`, `part`, checked by `Limits`) is a walk or run: the board keeps the moving time at each full
-unit (`WalkBoard.marks`), the page hears `splits`, `markers`, `paceSecPerUnit` and, once it's over, `finished` with
-`last`, `fastest` and `route`; Virt's own map comes up over the page (`WalkMapScreen`: Apple's map following you, the
-route, Time and Distance side by side, the average mile under them, steps, the page's week line, Pause or Resume and
-Finish, a banner at each full unit; Light or Dark as the phone is, this screen only; the chevron minimizes, `walk.show`
-brings it back). `WalkRule`: a walk may start with a workout open, never while a countdown runs. The route is kept for
+unit (`WalkBoard.marks`), the page hears `splits`, `paceSecPerUnit` and, once it's over, `finished` with `last`,
+`fastest` and `route`; Virt's own map comes up over the page (`WalkMapScreen`, Tyler, Dec 18, 12:40 PM: "a simple map
+no extr bubbles ... incredibly intuitive": Apple's own map following you with one route line, a small dot where you
+started and your position dot, nothing else; a small "Paused"; the way back to you only after you've moved the map;
+the card is Time and Distance, big, side by side, the average mile under them, Pause or Resume and Finish, which asks
+once; Light or Dark as the phone is, this screen only; the chevron minimizes, `walk.show` brings it back). `WalkRule`: a walk may start with a workout open, never while a countdown runs. The route is kept for
 the page's answer (`walk.keep`, `walk.discard`, `walk.delete`; 24 hours unanswered; Delete account) under the account's
 mark (`RouteOwner`: a salted hash of the Apple ID's user identifier kept on the session as `FriendSession.accountMark`,
 or the session's own line for one signed in earlier; never a token), and served as
-`virt-app://route/<id>.png?theme=&w=` by the bundle's scheme handler (its `train` host untouched); `walk.map` shows it
-full screen. An older page's walk (no `unit`) is exactly as before. The test build's `VIRT_WALK_THEME` (light or dark)
+`virt-app://route/<id>.png?theme=&w=` (the same plain map, one line, a small dot at each end; it holds up at w=320 for
+History's rows) by the bundle's scheme handler (its `train` host untouched); `walk.map` shows it full screen. An older page's walk (no `unit`) is exactly as before. The test build's `VIRT_WALK_THEME` (light or dark)
 stands in for the phone's setting; the status line says `units <n>`, `routes kept <n> finished <n>`, `pictures
 <served>/<refused>` and `walkmap up|down`, and goes see-through over the map (still readable by the UI tests).
 Fasting (Tyler, Dec 15, 2026; `docs/fasting-2026-12.md`; VirtCore's `Fasting.swift`, `FastingTests`; the app's

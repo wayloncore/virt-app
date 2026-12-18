@@ -56,9 +56,6 @@ import WidgetKit
     let walkTracker = WalkTracker()
     var walkFixesSinceSave = 0
     var walkEventTimer: Timer?
-    /// Which way the walk is going (Core Location's course, degrees from north), for the live map's dot only. Never
-    /// kept, never sent.
-    var walkHeading: Double?
     /// Whether the finished walk's route was kept on the phone for the page's answer (nil: not finished yet).
     var walkRouteKept: Bool?
     /// A walk found going at launch: the live map comes up once Training does.
@@ -738,7 +735,6 @@ extension Engine {
             if walk != nil { endWalk() }
             walk = WalkBoard(id: id, title: title ?? "Walk", now: now, options: options)
             walkRoute = []
-            walkHeading = nil
             walkRouteKept = nil
             walkTracker.start(since: now)
             walkChanged(now: now, save: true)
@@ -773,6 +769,7 @@ extension Engine {
             walkAnswered(id)
         case .delete(let id):
             RouteStore.shared.remove(id: id)
+            walkAnswered(id)
         case .map(let id):
             page?.showRouteMap(id: id)
         case .show:
@@ -781,7 +778,7 @@ extension Engine {
         onChange?()
     }
 
-    /// The page answered a finished walk (Save walk or Discard): the board waiting for it goes.
+    /// The page answered a finished walk (Save walk, Discard, or deleted it): the board waiting for it goes.
     private func walkAnswered(_ id: String) {
         guard let w = walk, w.id == id, w.state == .stopped else { return }
         endWalk()
@@ -832,7 +829,7 @@ extension Engine {
             finishRoute(w, now: now)
             page?.hideWalkMap()
             refresh()
-            WalkLive.shared.update(board: w, route: walkRoute, heading: nil)
+            WalkLive.shared.update(board: w, route: walkRoute)
             // the page under the map hears `finished` now; if it couldn't (its page wasn't there), the finished board
             // waits on the phone and goes to the page when it's up, as after a lock-screen Finish
             var e = w.event(now: now)
@@ -844,7 +841,7 @@ extension Engine {
         }
     }
 
-    func walkFixes(_ fixes: [WalkFix], course: Double? = nil) {
+    func walkFixes(_ fixes: [WalkFix]) {
         guard var w = walk, w.active else { return }
         let now = Date()
         let units = w.fullUnits
@@ -858,12 +855,11 @@ extension Engine {
             }
         }
         walk = w
-        if let c = course, c.isFinite, c >= 0, c < 360 { walkHeading = c }
         walkFixesSinceSave += kept
         // a full mile or kilometer passed: kept on the phone and told to the page now
         let save = walkFixesSinceSave >= 10 || w.fullUnits != units
         if save { walkFixesSinceSave = 0 }
-        if kept > 0 { WalkLive.shared.update(board: w, route: walkRoute, heading: walkHeading) }
+        if kept > 0 { WalkLive.shared.update(board: w, route: walkRoute) }
         // the activity at most every 5 s (iOS budgets its updates), the page every second while Virt is open
         let due = walkActivityAt.map { now.timeIntervalSince($0) >= 5 } ?? true
         if due || save { walkChanged(now: now, save: save) }
@@ -944,7 +940,7 @@ extension Engine {
     func walkChanged(now: Date, save: Bool) {
         if save, let w = walk { WalkStore.save(WalkStore.File(board: w, route: walkRoute)) }
         refresh()
-        WalkLive.shared.update(board: walk, route: walkRoute, heading: walkHeading)
+        WalkLive.shared.update(board: walk, route: walkRoute)
         sendWalkEvent()
         armWalkEvents()
     }
@@ -956,7 +952,6 @@ extension Engine {
         WalkStore.delete()
         walk = nil
         walkRoute = []
-        walkHeading = nil
         walkRouteKept = nil
         walkMapAtLaunch = false
         walkFixesSinceSave = 0
@@ -988,7 +983,7 @@ extension Engine {
         walk = w
         walkRoute = f.route
         walkMapAtLaunch = w.walkOrRun
-        WalkLive.shared.update(board: w, route: walkRoute, heading: nil)
+        WalkLive.shared.update(board: w, route: walkRoute)
         walkTracker.start(since: w.startedAt)
         armWalkEvents()
     }

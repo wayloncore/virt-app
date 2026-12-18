@@ -10,7 +10,8 @@ import Foundation
 //   (`walk.discard`), or 24 hours pass with neither.
 // - kept/<account mark>/<id>.json: kept, until the person deletes the walk in History (`walk.delete`) or deletes
 //   their account.
-// - beside each, its pictures (<id>.<theme>.<w>x<h>.png), made on the phone and deleted with it.
+// - beside each, its pictures (<id>.<theme>.<w>x<h>.png), made on the phone and deleted with it: Apple's map with one
+//   line and a small plain dot at each end, nothing else (Tyler, Dec 18, 12:40 PM: "just simple").
 // Every file is written "until first unlock" (completeUntilFirstUserAuthentication). Device backups may carry them.
 // Never logged, never sent, never in UserDefaults.
 
@@ -74,18 +75,16 @@ public struct KeptRoute: Codable, Equatable, Sendable {
     public var finishedAt: Double
     /// [latitude, longitude] in order, rounded to 6 places (about 10 cm).
     public var points: [[Double]]
-    /// Each full unit's place, in order (the numbered markers).
-    public var markers: [[Double]]?
     public var unit: String?
     public var startedAt: Double?
     public var endedAt: Double?
     public var meters: Double?
     public var seconds: Int?
 
-    public init(id: String, finishedAt: Double, points: [[Double]], markers: [[Double]]? = nil, unit: String? = nil,
+    public init(id: String, finishedAt: Double, points: [[Double]], unit: String? = nil,
                 startedAt: Double? = nil, endedAt: Double? = nil, meters: Double? = nil, seconds: Int? = nil) {
         v = Self.version
-        self.id = id; self.finishedAt = finishedAt; self.points = points; self.markers = markers; self.unit = unit
+        self.id = id; self.finishedAt = finishedAt; self.points = points; self.unit = unit
         self.startedAt = startedAt; self.endedAt = endedAt; self.meters = meters; self.seconds = seconds
     }
 
@@ -98,11 +97,8 @@ public struct KeptRoute: Codable, Equatable, Sendable {
             return [RouteGeometry.round6(e[0]), RouteGeometry.round6(e[1])]
         }
         points = RouteGeometry.thinned(points, to: maxPoints)
-        let markers = board.unit.map { RouteGeometry.markers(route, unit: $0, count: board.fullUnits) }
         let ms: (Date?) -> Double? = { $0.map { ($0.timeIntervalSince1970 * 1000).rounded() } }
-        return KeptRoute(id: id, finishedAt: ms(now) ?? 0, points: points,
-                         markers: markers?.map { [RouteGeometry.round6($0[0]), RouteGeometry.round6($0[1])] },
-                         unit: board.unit?.rawValue, startedAt: ms(board.startedAt), endedAt: ms(board.endedAt ?? now),
+        return KeptRoute(id: id, finishedAt: ms(now) ?? 0, points: points, unit: board.unit?.rawValue, startedAt: ms(board.startedAt), endedAt: ms(board.endedAt ?? now),
                          meters: board.meters.rounded(), seconds: Int(board.moving(at: board.endedAt ?? now).rounded()))
     }
 
@@ -115,9 +111,8 @@ public struct KeptRoute: Codable, Equatable, Sendable {
     /// Every number usable and every list inside its cap; anything else is a damaged file (deleted at launch).
     public var sane: Bool {
         guard v >= 1, Limits.routeID(id) != nil, finishedAt.isFinite, finishedAt >= 0, finishedAt <= Limits.latestMs,
-              points.count <= Self.maxPoints, (markers?.count ?? 0) <= WalkBoard.maxMarks else { return false }
-        let ok: ([Double]) -> Bool = { $0.count >= 2 && RouteGeometry.plausible($0[0], $0[1]) }
-        return points.allSatisfy(ok) && (markers ?? []).allSatisfy(ok)
+              points.count <= Self.maxPoints else { return false }
+        return points.allSatisfy { $0.count >= 2 && RouteGeometry.plausible($0[0], $0[1]) }
     }
 
     public func encoded() -> Data? { try? JSONEncoder().encode(self) }
@@ -129,7 +124,7 @@ public struct KeptRoute: Codable, Equatable, Sendable {
     }
 }
 
-/// Points, distances and markers on the route.
+/// Points and distances on the route.
 public enum RouteGeometry {
     public static func plausible(_ lat: Double, _ lon: Double) -> Bool {
         lat.isFinite && lon.isFinite && abs(lat) <= 90 && abs(lon) <= 180
@@ -149,26 +144,6 @@ public enum RouteGeometry {
         guard p.count > n, n >= 2 else { return p }
         let step = Double(p.count - 1) / Double(n - 1)
         return (0..<n).map { p[min(p.count - 1, Int((Double($0) * step).rounded()))] }
-    }
-
-    /// Where each full unit was passed, from the fixes on the phone ([lat, lon, t, meters], the meters the board had
-    /// after each): the place a fraction of the way between the two fixes on either side, as the board timed it.
-    /// At most `count` (the board's full units), so the map's numbers match the splits.
-    public static func markers(_ route: [[Double]], unit: WalkUnit, count: Int) -> [[Double]] {
-        let u = unit.meters
-        var out: [[Double]] = []
-        var prev: [Double]?
-        for e in route where e.count >= 4 && plausible(e[0], e[1]) && e[3].isFinite {
-            defer { prev = e }
-            guard let p = prev, e[3] > p[3] else { continue }
-            while out.count < count {
-                let b = Double(out.count + 1) * u
-                guard b <= e[3] else { break }
-                let f = max(0, min(1, (b - p[3]) / (e[3] - p[3])))
-                out.append([p[0] + f * (e[0] - p[0]), p[1] + f * (e[1] - p[1])])
-            }
-        }
-        return out
     }
 
     /// The box around the points: south, north, west, east. nil with none.
@@ -245,8 +220,8 @@ public enum RoutePlan {
 }
 
 /// The route's picture: `virt-app://route/<id>.png?theme=dark|light&w=<px>` (and an optional `h`), served by the
-/// app's scheme handler from the signed-in account's routes only, made on the phone (Apple's map with the route, the
-/// start marker, the numbered markers and the checkered flag). Anything else is a 404. No CORS headers: the page can
+/// app's scheme handler from the signed-in account's routes only, made on the phone (Apple's map with the route's one
+/// line and a small dot at each end; small enough for History's rows at w=320). Anything else is a 404. No CORS headers: the page can
 /// show it in an <img>, but its scripts can't read its pixels.
 public enum RoutePicture {
     public static let host = "route"

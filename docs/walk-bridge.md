@@ -137,8 +137,9 @@ a page that doesn't send `unit` gets exactly what's above, and nothing here chan
 
 ### While it runs
 `kinetic:walk` as above, plus (only for a walk started with `unit`): `unit`, `seconds` (the same number as
-`movingSeconds`), `paceSecPerUnit` (average, from 200 m on), `splits: [{ n, seconds }]` (each full unit's moving
-time) and `markers` (how many full units). Never a coordinate, a heading or anything a place could be worked out from.
+`movingSeconds`), `paceSecPerUnit` (average, from 200 m on) and `splits: [{ n, seconds }]` (each full unit's moving
+time). No `markers` (Tyler, Dec 18, 12:40 PM: a simple map). Never a coordinate, a heading or anything a place could be
+worked out from.
 The map's Pause, Resume and Finish do exactly what the page's `walk.pause/resume/stop` do; the page hears the same
 `kinetic:walk` events (no `kinetic:command`: the page didn't press anything).
 
@@ -165,14 +166,15 @@ there's nothing to draw, a guest, or the id can't name a file). The splits and t
   this build has none, and its mark comes from the session's own line instead (unchanged by the old-to-Virt
   exchange). The one limit: such a person's routes stay under that mark, so after they sign out and in again those
   older maps no longer show (their numbers do). Walks were off until this build, so no route is kept before it.
-- The file: `{ v: 1, id, finishedAt, points: [[lat, lon]], markers?, unit?, startedAt?, endedAt?, meters?, seconds? }`,
+- The file: `{ v: 1, id, finishedAt, points: [[lat, lon]], unit?, startedAt?, endedAt?, meters?, seconds? }`,
   fields only ever added. Never logged, never sent, never in UserDefaults or the page's storage.
 
 ### The picture
 `<img src="virt-app://route/<id>.png?theme=dark|light&w=<px>">`, `w` 320 to 1290 (780 when left out), and an
-optional `h` (160 to 1290, at most twice `w`; two thirds of `w` when left out). Apple's map with the route, the start
-marker, the numbered markers and the checkered flag, made on the phone (offline: the route on the theme's plain
-background), cached beside the route and deleted with it. Only for the signed-in account's routes (kept, or finished
+optional `h` (160 to 1290, at most twice `w`; two thirds of `w` when left out). Apple's own map with the route's one
+line and a small plain dot at each end, nothing else (Tyler, Dec 18, 12:40 PM: "just simple"); the line thins for a
+small picture, so History's rows can ask for `w=320` (and `h=320` for a square) and crop it with CSS. Made on the
+phone (offline: the line on the theme's plain background), cached beside the route and deleted with it. Only for the signed-in account's routes (kept, or finished
 and waiting), only to Training's own page; anything else is a 404. `Cache-Control: no-store` and no CORS headers: an
 <img> shows it; a script can't read its pixels (a canvas it's drawn on is tainted).
 - **Bundled** (virt-app://train/): it loads (the UI tests check it, and that a canvas can't read it).
@@ -181,7 +183,15 @@ and waiting), only to Training's own page; anything else is a 404. `Cache-Contro
   "No map on this phone" card, and every number still shows.
 
 ### The full-screen map
-`{ type: 'walk.map', id }`: the route on Apple's map, read-only, with Done. Nothing if the route isn't there.
+`{ type: 'walk.map', id }`: the route on Apple's map (one line, a small dot at each end), read-only, with Done.
+Nothing if the route isn't there.
+
+### The live map (Tyler, Dec 18, 12:40 PM: "a simple map no extr bubbles ... incredibly intuitive")
+Apple's own standard map following you: one route line, a small plain dot where you started, and your position dot;
+nothing else on it (no markers, flag, start icon, heading cone, banners or pill). A small "Paused" while paused. The
+way back to you shows only after you've moved the map. The card: Time and Distance, big, side by side; the average
+mile under them; Pause (Resume, gold, when paused) and Finish (it asks once). Steps, the week line and `part` aren't
+shown (they're still accepted and checked, for the page's own screens).
 
 ### What follows the phone's Light or Dark setting
 The live map and the full-screen map (native), and the picture by its `theme`. Nothing else in Virt changes theme.

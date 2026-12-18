@@ -20,6 +20,7 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private let pedometer = CMPedometer()
     private var session: CLBackgroundActivitySession?
+    private var counting = false
     private var fixture: Timer?
     private var fixtureStart = Date()
     private let testing: Bool
@@ -67,6 +68,7 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         session = CLBackgroundActivitySession()
         manager.startUpdatingLocation()
         if CMPedometer.isStepCountingAvailable() {
+            counting = true
             pedometer.startUpdates(from: since) { data, _ in
                 guard let n = data?.numberOfSteps.intValue else { return }
                 Task { @MainActor in Engine.shared.walkSteps(n) }
@@ -81,7 +83,9 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         manager.allowsBackgroundLocationUpdates = false
         session?.invalidate()
         session = nil
-        pedometer.stopUpdates()
+        // only a pedometer this started: touching one that never started can bring up iOS's Motion question
+        if counting { pedometer.stopUpdates() }
+        counting = false
     }
 
     private func fixtureTick() {
@@ -89,7 +93,7 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         let fix = WalkFix(latitude: 26.5 + speed * t / 111_195.08, longitude: -80.07, accuracy: 5, at: Date())
         let steps = Int(t * 2)
         Task { @MainActor in
-            Engine.shared.walkFixes([fix], course: 0)
+            Engine.shared.walkFixes([fix])
             Engine.shared.walkSteps(steps)
         }
     }
@@ -100,9 +104,7 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         let fixes = locations.map { l in
             WalkFix(latitude: l.coordinate.latitude, longitude: l.coordinate.longitude, accuracy: l.horizontalAccuracy, at: l.timestamp)
         }
-        // which way you're going, for the live map's dot only (negative: not known, standing still)
-        let course = locations.last.flatMap { $0.course >= 0 ? $0.course : nil }
-        Task { @MainActor in Engine.shared.walkFixes(fixes, course: course) }
+        Task { @MainActor in Engine.shared.walkFixes(fixes) }
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
