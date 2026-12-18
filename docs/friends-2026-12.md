@@ -64,12 +64,20 @@ Two ways in, one check, all inside Virt. The website builds its half to the same
     which opens Virt's own page in Settings.
 - Nothing from the camera is kept or sent anywhere. Only the checked path goes to the page.
 
+## 4. A tapped Friends push (Dec 18, 2026)
+
+Friends' invites arrive with Virt closed (`docs/push-2026-12.md`). A tapped push's `p` (`/friends`, or a friend's link
+path that passes the check above) is held and handed to the page the same way, as `kinetic:link` with `detail: { path }`,
+with every rule above, only for someone signed in when it's tapped (`PushPlan.tapStep`). A held `/friends` never makes
+the first screen say "Sign in to add your friend." (`PageLink.asksToSignIn`).
+
 ## What the website's page must do
 
 - Add its `kinetic:link` and `kinetic:scan` listeners when it starts, before (or in the same turn as) its first
   `kinetic` message: Virt hands a held link over right after that message.
 - Treat the event's path as untrusted input from the link, as it would the same URL on the web (Virt checked its shape,
   not the invite).
+- Since Dec 18, 2026, `kinetic:link` may also carry `/friends` (a tapped push): open Friends.
 - Virt hands a link over mid-workout too; the page decides when to show it.
 
 ## Testing
