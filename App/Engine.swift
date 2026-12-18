@@ -854,11 +854,12 @@ extension Engine {
         let units = w.fullUnits
         var kept = 0
         for f in fixes {
-            let was = w.anchor
+            let before = w.meters
             guard w.add(f, now: now) else { continue }
             kept += 1
-            // the route: each point the distance is measured from (on the smoothed line), with the meters there
-            if let a = w.anchor, a != was, walkRoute.count < WalkStore.maxPoints {
+            // the route: each point the distance moved on to (on the smoothed line), with the meters there, and the
+            // first one; standing still draws nothing
+            if let a = w.anchor, w.meters > before || walkRoute.isEmpty, walkRoute.count < WalkStore.maxPoints {
                 walkRoute.append([a.latitude, a.longitude, a.at.timeIntervalSince1970, w.meters])
             }
         }

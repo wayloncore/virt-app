@@ -12,9 +12,18 @@ public struct WalkFix: Codable, Equatable, Sendable {
     /// Horizontal accuracy in meters (Core Location's `horizontalAccuracy`; negative means the fix is invalid).
     public var accuracy: Double
     public var at: Date
+    /// Core Location's Doppler speed (m/s) and its accuracy, and course (degrees from north); nil when iOS gives none.
+    /// Added, optional.
+    public var speed: Double?
+    public var speedAccuracy: Double?
+    public var course: Double?
 
-    public init(latitude: Double, longitude: Double, accuracy: Double, at: Date) {
+    public init(latitude: Double, longitude: Double, accuracy: Double, at: Date, speed: Double? = nil,
+                speedAccuracy: Double? = nil, course: Double? = nil) {
         self.latitude = latitude; self.longitude = longitude; self.accuracy = accuracy; self.at = at
+        self.speed = speed.flatMap { $0.isFinite && $0 >= 0 && $0 < 100 ? $0 : nil }
+        self.speedAccuracy = speedAccuracy.flatMap { $0.isFinite && $0 > 0 && $0 < 100 ? $0 : nil }
+        self.course = course.flatMap { $0.isFinite && $0 >= 0 && $0 < 360 ? $0 : nil }
     }
 
     /// A real place on Earth with a usable accuracy number and a usable time.
@@ -80,10 +89,9 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public static let paceRange: ClosedRange<Int> = 120...3_600
     /// The most full units kept (200 km is 200 kilometers or 125 miles).
     public static let maxMarks = 250
-    /// How fast the smoothed line follows the fixes (per second, at 5 m accuracy or better; a vaguer fix pulls less).
-    public static let smoothing: Double = 0.7
-    /// A move counts once it's past this share of the fixes' accuracy (2 to 20 m).
-    public static let noiseShare: Double = 1.0
+    /// Under this Doppler speed (m/s), a reading says still.
+    public static let stillSpeed: Double = 0.35
+
 
     public struct PaceSample: Codable, Equatable, Sendable {
         public var meters: Double
@@ -118,11 +126,14 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public private(set) var weekLine: String?
     public private(set) var weekFraction: Double?
     public private(set) var part: WalkPart?
-    /// The smoothed position (Dec 18): distance is measured along it. On the phone only. Added, optional.
-    public private(set) var smooth: WalkFix?
     /// The last fix taken as it came (Dec 18): a jump is judged against it, never against the smoothed line, which
-    /// trails a fast walker. On the phone only. Added, optional.
+    /// trails a fast walker; it's also where the map's dot sits. On the phone only. Added, optional.
     public private(set) var lastRaw: WalkFix?
+    /// The smoother's state (WalkFilter), Doppler readings under 0.35 m/s in a row, and the pedometer's recent counts.
+    /// On the phone only. Added, optional.
+    public private(set) var filter: WalkFilter?
+    public private(set) var lows: Int?
+    public private(set) var stepLog: [StepMark]?
 
     public init(id: String, title: String, now: Date, options: WalkStartOptions = WalkStartOptions()) {
         self.id = id
@@ -157,49 +168,67 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         lastFixAt = fix.at
         lastAccuracy = fix.accuracy
         lastSignAt = max(lastSignAt, min(now, fix.at))
+        // rule 1: a fix vaguer than 30 m is dropped
         guard state == .running, fix.accuracy <= Self.maxAccuracy else { return false }
-        guard let a = anchor else {
-            anchor = fix
-            smooth = fix
-            lastRaw = fix
+        guard anchor != nil, var k = filter, let r = lastRaw else {
+            restart(at: fix)
             sample(at: fix.at)
             return true
         }
-        let r = lastRaw ?? a
         let dt = fix.at.timeIntervalSince(r.at)
         guard dt > 0 else { return false }
         let d = Haversine.meters(r, fix)
         guard d.isFinite else { return false }
-        if d / dt > Self.maxSpeed {
+        // rule 2: a jump faster than anyone walks or runs, beyond what the two fixes' own noise explains, is dropped;
+        // after a long gap, or several in a row, measuring starts again from the new fix, counting nothing
+        if d - min(fix.accuracy + r.accuracy, 40) > Self.maxSpeed * dt {
             jumps += 1
-            // after a long gap, or several jumps in a row, start again from here, counting nothing
             if dt >= Self.gapRestart || jumps >= Self.stuckLimit {
-                anchor = fix
-                smooth = fix
-                lastRaw = fix
                 jumps = 0
+                restart(at: fix)
                 return true
             }
             return false
         }
         jumps = 0
         lastRaw = fix
-        // the fixes are smoothed before anything is measured (Dec 18, accuracy first: GPS noise averages out, so
-        // standing still adds nothing and laps on a track add up), each fix pulled in by how much it can be trusted
-        let s = smooth ?? a
-        let weight = min(1, Self.smoothing * fix.at.timeIntervalSince(s.at) * (5 / max(fix.accuracy, 5)))
-        let next = WalkFix(latitude: s.latitude + weight * (fix.latitude - s.latitude),
-                           longitude: s.longitude + weight * (fix.longitude - s.longitude), accuracy: fix.accuracy, at: fix.at)
-        guard next.plausible else { return false }
-        smooth = next
-        // inside the fixes' own noise: not a move yet (the anchor stays, so a slow walk still adds up). The path walked
-        // is what counts, never start to end, so laps and out-and-backs add up in full.
-        let noise = max(2, min(20, max(fix.accuracy, a.accuracy) * Self.noiseShare))
-        let dm = Haversine.meters(a, next)
-        guard dm.isFinite, dm >= noise else { return true }
-        count(dm, from: a, to: next)
+        // rule 3: one smoother (WalkFilter), trusting each fix by its accuracy and iOS's Doppler speed and course
+        k.update(fix)
+        filter = k
+        let here = k.position
+        // rule 4: moving or not. Stopped when the Doppler speed reads under 0.35 m/s three times in a row, or when the
+        // pedometer is counting and counted fewer than 2 steps in the last 6 s; nothing counts while stopped
+        lows = (fix.speed.map { $0 < Self.stillSpeed } ?? false) ? (lows ?? 0) + 1 : 0
+        if (lows ?? 0) >= 3 || stepsSayStill(at: fix.at) == true {
+            k.stop()
+            filter = k
+            anchor = here
+            return true
+        }
+        // rule 5: the path moves on only once the smoothed position is past its own noise (twice its spread), so
+        // jitter never adds up; the path walked is what counts, never start to end
+        guard let a = anchor else { return true }
+        let dm = Haversine.meters(a, here)
+        guard dm.isFinite, dm >= max(2, 2 * k.spread) else { return true }
+        count(dm, from: a, to: here)
         sample(at: fix.at)
         return true
+    }
+
+    /// Starts measuring again from this fix (the first fix, a resume, a long gap), counting nothing.
+    private mutating func restart(at fix: WalkFix) {
+        filter = WalkFilter(fix)
+        anchor = WalkFix(latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy, at: fix.at)
+        lastRaw = fix
+        lows = 0
+    }
+
+    /// The pedometer's word: true when it's counting (an update in the last 10 s) and counted fewer than 2 steps in the
+    /// 6 s before its latest; nil with no pedometer, or none lately.
+    func stepsSayStill(at now: Date) -> Bool? {
+        guard let log = stepLog, let last = log.last, now.timeIntervalSince(last.at) <= 10,
+              let old = log.last(where: { last.at.timeIntervalSince($0.at) >= 6 }) else { return nil }
+        return last.count - old.count < 2
     }
 
     /// Adds a move to the distance, with each full unit it passes, and moves the anchor there.
@@ -214,13 +243,15 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     /// At a pause or the finish: the last bit of the path, from the anchor to where the smoothed line is, counts (2 m
     /// or more), then measuring starts again.
     private mutating func flush() {
-        if let a = anchor, let s = smooth {
-            let dm = Haversine.meters(a, s)
-            if dm.isFinite, dm >= 2 { count(dm, from: a, to: s) }
+        if let a = anchor, let k = filter, (lows ?? 0) < 3 {
+            let here = k.position
+            let dm = Haversine.meters(a, here)
+            if dm.isFinite, dm >= 2 { count(dm, from: a, to: here) }
         }
         anchor = nil
-        smooth = nil
         lastRaw = nil
+        filter = nil
+        lows = 0
     }
 
     /// The moving time at each full unit between `m0` and `m1` meters, in a straight line between the two fixes.
@@ -246,9 +277,15 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     }
 
     /// Steps from the pedometer since the walk started (only ever up, and capped).
-    public mutating func setSteps(_ n: Int) {
+    public mutating func setSteps(_ n: Int, at: Date? = nil) {
         guard n >= 0, n <= Self.maxSteps, n >= (steps ?? 0) else { return }
         steps = n
+        guard let at, Limits.sane(at) else { return }
+        var log = stepLog ?? []
+        if let l = log.last, at <= l.at { return }
+        log.append(StepMark(at: at, count: n))
+        if log.count > 30 { log.removeFirst(log.count - 30) }
+        stepLog = log
     }
 
     // MARK: - Buttons
@@ -278,7 +315,6 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         state = .stopped
         endReason = reason
         anchor = nil
-        smooth = nil
         lastRaw = nil
     }
 
@@ -376,7 +412,7 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         if let s = steps, s < 0 || s > Self.maxSteps { return false }
         if let a = lastAccuracy, !a.isFinite { return false }
         if let a = anchor, !a.plausible { return false }
-        if let m = smooth, !m.plausible { return false }
+        if let k = filter, !k.sane { return false }
         if let m = lastRaw, !m.plausible { return false }
         guard pace.count <= 2_000 else { return false }
         if let m = marks {

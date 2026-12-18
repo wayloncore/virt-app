@@ -137,19 +137,23 @@ extension WalkBoard {
         return Int(p)
     }
 
-    /// The leftover part after the last full unit, once it's at least a hundredth of a unit (16 m, or 10 m): its
-    /// meters, its time, and its pace.
+    /// The leftover part after the last full unit: its meters, its time and its pace. Whenever it has any time it's
+    /// there, so the splits and it always add up to the total; a part under a hundredth of a unit (16 m, or 10 m) is too
+    /// short to have a pace, and says 0.
     public func last(now: Date) -> WalkLast? {
         guard let u = unit?.meters else { return nil }
-        let left = meters - Double(fullUnits) * u
-        guard left.isFinite, left >= u / 100 else { return nil }
+        let left = max(0, meters - Double(fullUnits) * u)
+        guard left.isFinite else { return nil }
         let total = Int(moving(at: now).rounded())
         let before = Int((marks?.last ?? 0).rounded())
         let secs = total - before
         guard secs > 0 else { return nil }
-        let pace = (Double(secs) / (left / u)).rounded()
-        guard pace.isFinite, pace > 0 else { return nil }
-        return WalkLast(meters: Int(left.rounded()), seconds: secs, paceSecPerUnit: Int(min(pace, Double(Int32.max))))
+        var pace = 0
+        if left >= u / 100 {
+            let p = (Double(secs) / (left / u)).rounded()
+            if p.isFinite, p > 0 { pace = Int(min(p, Double(Int32.max))) }
+        }
+        return WalkLast(meters: Int(left.rounded()), seconds: secs, paceSecPerUnit: pace)
     }
 }
 

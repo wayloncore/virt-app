@@ -139,11 +139,56 @@ public enum RouteGeometry {
                                 WalkFix(latitude: b[0], longitude: b[1], accuracy: 0, at: Date(timeIntervalSince1970: 0)))
     }
 
-    /// At most `n` points: every so many, the first and the last always kept.
+    /// At most `n` points, keeping the route's shape (Tyler, Dec 18: "dont straighten the lines"): nothing is dropped
+    /// until the cap, then Douglas-Peucker at the smallest tolerance that fits, 5 m at most, so corners and curves stay.
     public static func thinned(_ p: [[Double]], to n: Int) -> [[Double]] {
         guard p.count > n, n >= 2 else { return p }
-        let step = Double(p.count - 1) / Double(n - 1)
-        return (0..<n).map { p[min(p.count - 1, Int((Double($0) * step).rounded()))] }
+        var out = p
+        for tolerance in [0.5, 1, 2, 3, 5] {
+            out = simplified(p, tolerance: tolerance)
+            if out.count <= n { break }
+        }
+        return out
+    }
+
+    /// Douglas-Peucker (iterative): the points within `tolerance` meters of the line between the ones kept go.
+    static func simplified(_ p: [[Double]], tolerance: Double) -> [[Double]] {
+        guard p.count > 2 else { return p }
+        var keep = [Bool](repeating: false, count: p.count)
+        keep[0] = true
+        keep[p.count - 1] = true
+        var stack = [(0, p.count - 1)]
+        while let (a, b) = stack.popLast() {
+            guard b > a + 1 else { continue }
+            var worst = 0.0, at = a
+            for i in (a + 1)..<b {
+                let d = distance(from: p[i], toSegment: p[a], p[b])
+                if d > worst { worst = d; at = i }
+            }
+            if worst > tolerance {
+                keep[at] = true
+                stack.append((a, at))
+                stack.append((at, b))
+            }
+        }
+        return p.indices.filter { keep[$0] }.map { p[$0] }
+    }
+
+    /// Meters from a point to a segment, on a flat local projection (fine at a walk's scale).
+    static func distance(from q: [Double], toSegment a: [Double], _ b: [Double]) -> Double {
+        let k = Haversine.earthRadius * Double.pi / 180, c = cos(a[0] * .pi / 180)
+        let bx = (b[1] - a[1]) * k * c, by = (b[0] - a[0]) * k
+        let qx = (q[1] - a[1]) * k * c, qy = (q[0] - a[0]) * k
+        let len = bx * bx + by * by
+        let t = len > 0 ? max(0, min(1, (qx * bx + qy * by) / len)) : 0
+        return hypot(qx - t * bx, qy - t * by)
+    }
+
+    /// Meters from a point to the nearest part of a line.
+    public static func distance(from q: [Double], toLine line: [[Double]]) -> Double {
+        guard let first = line.first else { return .infinity }
+        guard line.count > 1 else { return distance(from: q, toSegment: first, first) }
+        return zip(line, line.dropFirst()).map { distance(from: q, toSegment: $0, $1) }.min() ?? .infinity
     }
 
     /// The box around the points: south, north, west, east. nil with none.

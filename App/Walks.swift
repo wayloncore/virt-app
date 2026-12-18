@@ -90,7 +90,7 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
 
     private func fixtureTick() {
         let t = Date().timeIntervalSince(fixtureStart)
-        let fix = WalkFix(latitude: 26.5 + speed * t / 111_195.08, longitude: -80.07, accuracy: 5, at: Date())
+        let fix = WalkFix(latitude: 37.3349 + speed * t / 111_195.08, longitude: -122.0090, accuracy: 5, at: Date(), speed: speed, speedAccuracy: 0.5, course: 0)
         let steps = Int(t * 2)
         Task { @MainActor in
             Engine.shared.walkFixes([fix])

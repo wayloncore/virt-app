@@ -7,7 +7,7 @@ import XCTest
 /// made-up noise: a real walk on a real track is still the proof that counts.
 final class WalkAccuracyTests: XCTestCase {
     let t0 = Date(timeIntervalSince1970: 1_795_021_200)
-    let lat0 = 26.5, lon0 = -80.07
+    let lat0 = 37.3349, lon0 = -122.0090
 
     /// GPS-like noise, the same every run: a drift that wanders (each axis keeps 90% of its last error, plus a step of
     /// up to `drift` m) and a jitter of up to `jitter` m on top.
