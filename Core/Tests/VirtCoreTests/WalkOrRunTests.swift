@@ -16,8 +16,9 @@ final class WalkOrRunTests: XCTestCase {
     /// Takes a fix the way the Engine does, keeping the route as it does: [lat, lon, t, meters] each time the fix
     /// becomes the board's anchor.
     func take(_ f: WalkFix, _ w: inout WalkBoard, _ route: inout [[Double]]) {
-        guard w.add(f, now: f.at), w.anchor == f else { return }
-        route.append([f.latitude, f.longitude, f.at.timeIntervalSince1970, w.meters])
+        let was = w.anchor
+        guard w.add(f, now: f.at), let a = w.anchor, a != was else { return }
+        route.append([a.latitude, a.longitude, a.at.timeIntervalSince1970, w.meters])
     }
 
     func mi(_ id: String = "walk_0001") -> WalkBoard {
@@ -31,18 +32,18 @@ final class WalkOrRunTests: XCTestCase {
         var w = mi()
         var route: [[Double]] = []
         for i in 0...2_500 { take(fix(north: 1.4 * Double(i), at: Double(i)), &w, &route) }
-        XCTAssertEqual(w.meters, 3_500, accuracy: 0.1)
-        XCTAssertEqual(w.splits, [WalkSplit(n: 1, seconds: 1_150), WalkSplit(n: 2, seconds: 1_149)])
+        XCTAssertEqual(w.meters, 3_500, accuracy: 2, "the smoothed line trails the last fix by about a meter")
+        XCTAssertEqual(w.splits, [WalkSplit(n: 1, seconds: 1_151), WalkSplit(n: 2, seconds: 1_149)])
         XCTAssertEqual(w.fullUnits, 2)
         XCTAssertEqual(w.averagePace(now: s(2_500)), 1_150)
-        XCTAssertEqual(w.last(now: s(2_500)), WalkLast(meters: 281, seconds: 201, paceSecPerUnit: 1_150))
-        XCTAssertEqual(w.fastest, 2, "1,149 s beats 1,150 s")
+        XCTAssertEqual(w.last(now: s(2_500)), WalkLast(meters: 280, seconds: 200, paceSecPerUnit: 1_150))
+        XCTAssertEqual(w.fastest, 2, "1,149 s beats 1,151 s")
         // the splits and the last part add up to the time shown
         let e = w.event(now: s(2_500))
         XCTAssertEqual(w.splits.map(\.seconds).reduce(0, +) + (w.last(now: s(2_500))?.seconds ?? 0), e.movingSeconds)
         // the route on the phone: each fix the distance was measured from, with the meters there
         XCTAssertEqual(route.last?[3] ?? 0, w.meters, accuracy: 0.001)
-        XCTAssertEqual(route.count, 2_500 / 4 + 1, "1.4 m/s, 5 m fixes: every fourth one moves the line")
+        XCTAssertEqual(route.count, 834, "the line moves every few fixes, past the fixes' noise")
     }
 
     /// Kilometers, with a minute's pause in the middle: the pause counts in no split.
@@ -54,10 +55,10 @@ final class WalkOrRunTests: XCTestCase {
         for i in 461...1_100 { w.add(fix(north: 1_200 + 3 * Double(i - 461), at: Double(i)), now: s(Double(i))) }
         w.stop(now: s(1_100))
         XCTAssertEqual(w.moving(at: s(1_100)), 1_040)
-        XCTAssertEqual(w.splits.map(\.seconds), [333, 335, 333])
-        XCTAssertEqual(w.last(now: s(1_100)), WalkLast(meters: 114, seconds: 39, paceSecPerUnit: 342))
+        XCTAssertEqual(w.splits.map(\.seconds), [334, 336, 333])
+        XCTAssertEqual(w.last(now: s(1_100)), WalkLast(meters: 111, seconds: 37, paceSecPerUnit: 333))
         XCTAssertEqual(w.averagePace(now: s(1_100)), 334)
-        XCTAssertEqual(w.fastest, 1)
+        XCTAssertEqual(w.fastest, 3)
     }
 
     /// A faster second mile is the fastest, and the short last part shows its own pace (never a "fast mile").
@@ -67,9 +68,9 @@ final class WalkOrRunTests: XCTestCase {
         while north < 1_700 { w.add(fix(north: north, at: t), now: s(t)); north += 1.4; t += 1 }
         while north < 3_300 { w.add(fix(north: north, at: t), now: s(t)); north += 2; t += 1 }
         w.stop(now: s(t - 1))
-        XCTAssertEqual(w.splits.map(\.seconds), [1_150, 824])
+        XCTAssertEqual(w.splits.map(\.seconds), [1_151, 824])
         XCTAssertEqual(w.fastest, 2)
-        XCTAssertEqual(w.last(now: s(t - 1)), WalkLast(meters: 80, seconds: 40, paceSecPerUnit: 802))
+        XCTAssertEqual(w.last(now: s(t - 1)), WalkLast(meters: 78, seconds: 39, paceSecPerUnit: 801))
     }
 
     func testOneMileOrLessHasNoFastest() {
@@ -102,7 +103,7 @@ final class WalkOrRunTests: XCTestCase {
             }
             XCTAssertEqual(noisy.meters, speed * 1_800, accuracy: speed * 1_800 * 0.02, "within 2%: \(noisy.meters)")
             XCTAssertEqual(noisy.splits.count, Int(noisy.meters / 1_609.344))
-            XCTAssertGreaterThanOrEqual(noisy.splits.count, 5)
+            XCTAssertGreaterThanOrEqual(noisy.splits.count, 4)
             XCTAssertNotNil(noisy.averagePace(now: s(1_800)), "a running pace is a pace")
             XCTAssertNotNil(noisy.paceSecPerKm)
         }

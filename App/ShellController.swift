@@ -1061,6 +1061,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         guard door != nil, doorsHost == nil, routeHost == nil, presentedViewController == nil,
               let found = RouteStore.shared.find(id) else { return }
         let host = UIHostingController(rootView: RouteMapScreen(route: found.route, done: { [weak self] in
+            self?.routeHost = nil
             self?.dismiss(animated: true) { self?.updateStatusLine() }
         }))
         host.overrideUserInterfaceStyle = Self.walkTheme

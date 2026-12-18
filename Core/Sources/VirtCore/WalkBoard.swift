@@ -80,6 +80,10 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public static let paceRange: ClosedRange<Int> = 120...3_600
     /// The most full units kept (200 km is 200 kilometers or 125 miles).
     public static let maxMarks = 250
+    /// How fast the smoothed line follows the fixes (per second, at 5 m accuracy or better; a vaguer fix pulls less).
+    public static let smoothing: Double = 0.5
+    /// A move counts once it's past this share of the fixes' accuracy (2 to 20 m).
+    public static let noiseShare: Double = 0.8
 
     public struct PaceSample: Codable, Equatable, Sendable {
         public var meters: Double
@@ -114,6 +118,8 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public private(set) var weekLine: String?
     public private(set) var weekFraction: Double?
     public private(set) var part: WalkPart?
+    /// The smoothed position (Dec 18): distance is measured along it. On the phone only. Added, optional.
+    public private(set) var smooth: WalkFix?
 
     public init(id: String, title: String, now: Date, options: WalkStartOptions = WalkStartOptions()) {
         self.id = id
@@ -151,6 +157,7 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         guard state == .running, fix.accuracy <= Self.maxAccuracy else { return false }
         guard let a = anchor else {
             anchor = fix
+            smooth = fix
             sample(at: fix.at)
             return true
         }
@@ -163,22 +170,49 @@ public struct WalkBoard: Codable, Equatable, Sendable {
             // after a long gap, or several jumps in a row, start again from here, counting nothing
             if dt >= Self.gapRestart || jumps >= Self.stuckLimit {
                 anchor = fix
+                smooth = fix
                 jumps = 0
                 return true
             }
             return false
         }
         jumps = 0
-        // inside the fixes' own accuracy circle: not a move yet (the anchor stays, so a slow walk still adds up)
-        let noise = max(2, min(20, max(fix.accuracy, a.accuracy)))
-        guard d >= noise else { return true }
-        let before = meters
-        meters = min(Self.maxMeters, meters + d)
-        // each full mile or kilometer passed between the anchor and this fix, at its moving time
-        markUnits(from: before, to: meters, t0: moving(at: a.at), t1: moving(at: fix.at))
-        anchor = fix
+        // the fixes are smoothed before anything is measured (Dec 18, accuracy first: GPS noise averages out, so
+        // standing still adds nothing and laps on a track add up), each fix pulled in by how much it can be trusted
+        let s = smooth ?? a
+        let weight = min(1, Self.smoothing * fix.at.timeIntervalSince(s.at) * (5 / max(fix.accuracy, 5)))
+        let next = WalkFix(latitude: s.latitude + weight * (fix.latitude - s.latitude),
+                           longitude: s.longitude + weight * (fix.longitude - s.longitude), accuracy: fix.accuracy, at: fix.at)
+        guard next.plausible else { return false }
+        smooth = next
+        // inside the fixes' own noise: not a move yet (the anchor stays, so a slow walk still adds up). The path walked
+        // is what counts, never start to end, so laps and out-and-backs add up in full.
+        let noise = max(2, min(20, max(fix.accuracy, a.accuracy) * Self.noiseShare))
+        let dm = Haversine.meters(a, next)
+        guard dm.isFinite, dm >= noise else { return true }
+        count(dm, from: a, to: next)
         sample(at: fix.at)
         return true
+    }
+
+    /// Adds a move to the distance, with each full unit it passes, and moves the anchor there.
+    private mutating func count(_ dm: Double, from a: WalkFix, to b: WalkFix) {
+        let before = meters
+        meters = min(Self.maxMeters, meters + dm)
+        // each full mile or kilometer passed between the two, at its moving time
+        markUnits(from: before, to: meters, t0: moving(at: a.at), t1: moving(at: b.at))
+        anchor = b
+    }
+
+    /// At a pause or the finish: the last bit of the path, from the anchor to where the smoothed line is, counts (2 m
+    /// or more), then measuring starts again.
+    private mutating func flush() {
+        if let a = anchor, let s = smooth {
+            let dm = Haversine.meters(a, s)
+            if dm.isFinite, dm >= 2 { count(dm, from: a, to: s) }
+        }
+        anchor = nil
+        smooth = nil
     }
 
     /// The moving time at each full unit between `m0` and `m1` meters, in a straight line between the two fixes.
@@ -213,9 +247,9 @@ public struct WalkBoard: Codable, Equatable, Sendable {
 
     public mutating func pause(now: Date) {
         guard state == .running else { return }
+        flush()  // no distance across a pause: the first fix after it starts again
         state = .paused
         pausedAt = max(now, startedAt)
-        anchor = nil  // no distance across a pause: the first fix after it starts again
         lastSignAt = now
     }
 
@@ -229,12 +263,14 @@ public struct WalkBoard: Codable, Equatable, Sendable {
 
     public mutating func stop(now: Date, reason: String? = nil) {
         guard state != .stopped else { return }
+        if state == .running { flush() }
         if let p = pausedAt { pausedTotal = min(Self.maxLength, pausedTotal + max(0, now.timeIntervalSince(p))) }
         pausedAt = nil
         endedAt = max(now, startedAt)
         state = .stopped
         endReason = reason
         anchor = nil
+        smooth = nil
     }
 
     /// A page message about this walk is a sign of it too.
@@ -331,6 +367,7 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         if let s = steps, s < 0 || s > Self.maxSteps { return false }
         if let a = lastAccuracy, !a.isFinite { return false }
         if let a = anchor, !a.plausible { return false }
+        if let m = smooth, !m.plausible { return false }
         guard pace.count <= 2_000 else { return false }
         if let m = marks {
             guard m.count <= Self.maxMarks, m.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= Self.maxLength }),

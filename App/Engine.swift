@@ -847,11 +847,12 @@ extension Engine {
         let units = w.fullUnits
         var kept = 0
         for f in fixes {
+            let was = w.anchor
             guard w.add(f, now: now) else { continue }
             kept += 1
-            // the route: each fix the distance is measured from, with the meters there (the map's line and markers)
-            if w.anchor == f, walkRoute.count < WalkStore.maxPoints {
-                walkRoute.append([f.latitude, f.longitude, f.at.timeIntervalSince1970, w.meters])
+            // the route: each point the distance is measured from (on the smoothed line), with the meters there
+            if let a = w.anchor, a != was, walkRoute.count < WalkStore.maxPoints {
+                walkRoute.append([a.latitude, a.longitude, a.at.timeIntervalSince1970, w.meters])
             }
         }
         walk = w
