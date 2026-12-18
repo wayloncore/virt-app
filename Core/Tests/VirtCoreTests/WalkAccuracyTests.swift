@@ -239,4 +239,34 @@ final class WalkAccuracyTests: XCTestCase {
         XCTAssertNil(WalkBoard.restored(WalkBoard.decode(Data("{\"id\":1}".utf8)), now: at))
         XCTAssertNil(WalkBoard.restored(WalkBoard.decode(Data([0xFF, 0x00, 0x7B])), now: at))
     }
+
+    /// The numbers themselves, printed for the record (no checks here): percent off per scenario, accuracy and seed.
+    func testPrintsTheNumbers() {
+        let pondTruth = 4 * Double.pi * 30
+        for acc in [5.0, 10.0, 20.0] {
+            var line = "ACCURACY \(Int(acc)) m:"
+            for seed in 1...3 {
+                let laps = percent(walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 1_600 / 1.4, accuracy: acc, seed: seed), 1_600)
+                let run = percent(walk({ (self.track(3.5 * $0).0, self.track(3.5 * $0).1, 3.5) }, seconds: 4_000 / 3.5, accuracy: acc, seed: seed, cadence: 2.8), 4_000)
+                let blk = percent(walk({ (self.block(1.4 * $0).0, self.block(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: acc, seed: seed), 800)
+                let pnd = percent(walk({ (self.pond(1.4 * $0).0, self.pond(1.4 * $0).1, 1.4) }, seconds: pondTruth / 1.4, accuracy: acc, seed: seed), pondTruth)
+                let oab = percent(walk({ ($0 < 715 ? 1.4 * $0 : 1.4 * (1_430 - $0), 0, 1.4) }, seconds: 1_430, accuracy: acc, seed: seed), 2_002)
+                let sg = percent(walk({ t in
+                    let c = t.truncatingRemainder(dividingBy: 90), k = (t / 90).rounded(.down)
+                    return (k * 84 + 1.4 * min(c, 60), 0, c < 60 ? 1.4 : 0)
+                }, seconds: 899, accuracy: acc, seed: seed), 840)
+                let yard = percent(walk({ t in
+                    let s = (0.5 * t).truncatingRemainder(dividingBy: 60), r = s.truncatingRemainder(dividingBy: 15)
+                    let (x, y) = [(r, 0.0), (15, r), (15 - r, 15), (0, 15 - r)][min(3, Int(s / 15))]
+                    return (y, x, 0.5)
+                }, seconds: 1_200, accuracy: acc, seed: seed, cadence: 1.2), 600)
+                let stand = walk({ _ in (0, 0, 0) }, seconds: 300, accuracy: acc, seed: seed).meters
+                let table = walk({ _ in (0, 0, 0) }, seconds: 1_200, accuracy: acc, seed: seed).meters
+                let gap = walk({ (1.4 * $0, 0, 1.4) }, seconds: 300, accuracy: acc, seed: seed, gap: 100...130).meters - 420
+                line += String(format: " | s%d laps %+.1f run %+.1f block %+.1f pond %+.1f outback %+.1f stopgo %+.1f yard %+.1f stand %.0fm table %.0fm gap %+.0fm",
+                               seed, laps, run, blk, pnd, oab, sg, yard, stand, table, gap)
+            }
+            print(line)
+        }
+    }
 }
