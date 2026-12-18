@@ -20,4 +20,5 @@ jobs:
           (cd Core && swift test > /tmp/test.log 2>&1); s=$?
           tail -40 /tmp/test.log
           grep -E "error:|failed \(" /tmp/test.log | head -60
+          grep "^ACCURACY" /tmp/test.log
           exit $s
