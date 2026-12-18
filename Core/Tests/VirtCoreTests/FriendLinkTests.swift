@@ -133,6 +133,105 @@ final class FriendLinkTests: XCTestCase {
         XCTAssertEqual(LinkPlan.signInNote, "Sign in to add your friend.")
     }
 
+    // MARK: - Leaving, and the page being replaced (Dec 18, 2026, review of #41)
+
+    /// A sign-out, a delete or a session that ran out drops the held link, so the next person to sign in never gets it;
+    /// the same person asked to sign in again keeps it, as they keep fasting.
+    func testLeavingForgetsTheHeldLink() {
+        XCTAssertTrue(LinkPlan.forgetsHeld(after: .signOut))
+        XCTAssertTrue(LinkPlan.forgetsHeld(after: .deleted))
+        XCTAssertTrue(LinkPlan.forgetsHeld(after: .ranOut))
+        XCTAssertFalse(LinkPlan.forgetsHeld(after: .signInAgain), "the same person, asked to sign in again")
+        XCTAssertFalse(LinkPlan.forgetsHeld(after: .signInToDelete))
+    }
+
+    /// A held link never goes to a page that's being replaced: after a change of door or session, nothing counts until
+    /// the next page commits; while a load is on its way, the page still showing doesn't count either.
+    func testALinkNeverGoesToThePageBeingReplaced() {
+        var p = PageListens()
+        XCTAssertFalse(p.spoke)
+        p.heard()
+        XCTAssertTrue(p.spoke, "the page spoke: it listens")
+
+        // a guest's workout is showing and they sign in (openDoor): the guest's page stays up until the new one commits
+        p.doorChanged()
+        XCTAssertFalse(p.spoke)
+        p.heard()
+        XCTAssertFalse(p.spoke, "the guest's page, still showing, doesn't count")
+        p.loadStarted()
+        p.heard()
+        XCTAssertFalse(p.spoke)
+        p.loadFailed()
+        p.heard()
+        XCTAssertFalse(p.spoke, "a load that failed leaves the guest's page there: still not counted")
+        p.loadStarted()
+        p.committed()
+        XCTAssertFalse(p.spoke, "the signed-in page hasn't spoken yet")
+        p.heard()
+        XCTAssertTrue(p.spoke, "the signed-in page's first message")
+
+        // the same person's page loads again: the one showing stops counting as the load starts
+        p.loadStarted()
+        XCTAssertFalse(p.spoke)
+        p.heard()
+        XCTAssertFalse(p.spoke, "the page being replaced")
+        p.loadFailed()
+        p.heard()
+        XCTAssertTrue(p.spoke, "the load failed: the same page is still there, and counts again")
+
+        // two loads, the first given up for the second: one is still on its way
+        p.loadStarted()
+        p.loadStarted()
+        p.loadFailed()
+        p.heard()
+        XCTAssertFalse(p.spoke, "one load still on its way")
+        p.committed()
+        p.heard()
+        XCTAssertTrue(p.spoke)
+
+        // a failure with no load on its way never goes below none
+        p.loadFailed()
+        p.loadFailed()
+        XCTAssertEqual(p.loads, 0)
+        p.heard()
+        XCTAssertTrue(p.spoke)
+
+        // signing out (leaveDoor) and opening the guest page (openGuest) are a change of door too
+        p.doorChanged()
+        XCTAssertTrue(p.replaced)
+        p.heard()
+        XCTAssertFalse(p.spoke)
+        p.committed()
+        XCTAssertFalse(p.replaced)
+    }
+
+    /// The app's side of both, read from the source: every change of door resets it, every load and commit is told,
+    /// the handover reads it, and leaving forgets the held link by the rule.
+    func testTheShellResetsItAndForgetsOnLeaving() throws {
+        let shell = try XCTUnwrap(source("App/ShellController.swift"), "the app's sources aren't next to the package")
+        for name in ["private func openDoor(", "private func openGuest(", "func leaveDoor("] {
+            let body = try XCTUnwrap(functionBody(name, in: shell), name)
+            XCTAssertTrue(body.contains("listening.doorChanged()"), "\(name) resets it")
+        }
+        let leave = try XCTUnwrap(functionBody("func leaveDoor(", in: shell))
+        XCTAssertTrue(leave.contains("if LinkPlan.forgetsHeld(after: why) { LinkInbox.forget() }"), "leaving forgets the held link")
+        let forget = try XCTUnwrap(leave.range(of: "LinkInbox.forget()"))
+        let doors = try XCTUnwrap(leave.range(of: "showDoors(note: why.note)"))
+        XCTAssertTrue(forget.upperBound < doors.lowerBound, "before the first screen, which would say to sign in for it")
+        XCTAssertTrue(try XCTUnwrap(functionBody("didStartProvisionalNavigation", in: shell)).contains("listening.loadStarted()"))
+        XCTAssertTrue(try XCTUnwrap(functionBody("didCommit navigation", in: shell)).contains("listening.committed()"))
+        XCTAssertTrue(try XCTUnwrap(functionBody("didFailProvisionalNavigation", in: shell)).contains("listening.loadFailed()"))
+        XCTAssertTrue(try XCTUnwrap(functionBody("func pageSpokeForLinks(", in: shell)).contains("listening.heard()"))
+        XCTAssertTrue(shell.contains("pageSpoke: listening.spoke,"), "the handover reads it")
+    }
+
+    /// The text of the function whose line contains `marker`, up to its closing brace (four spaces in).
+    func functionBody(_ marker: String, in src: String) -> String? {
+        guard let start = src.range(of: marker),
+              let end = src.range(of: "\n    }\n", range: start.upperBound..<src.endIndex) else { return nil }
+        return String(src[start.lowerBound..<end.upperBound])
+    }
+
     // MARK: - The scanner
 
     func testWhatAScanAnswers() {
@@ -181,6 +280,16 @@ final class FriendLinkTests: XCTestCase {
         XCTAssertFalse(plain.contains("app.scan"), "left out when the phone can't scan")
         XCTAssertTrue(PageStart.script(build: 130, scan: true).contains("app.scan = true;"))
         XCTAssertTrue(PageStart.script(build: 130, scan: true).contains("window.kineticApp = Object.freeze(app)"))
+    }
+
+    /// A guest's page is never told it could scan (its scanCode is ignored: no account to add a friend to).
+    func testAGuestsPageIsNotToldItCanScan() throws {
+        XCTAssertTrue(ScanPlan.tellsPage(canScan: true, guest: false))
+        XCTAssertFalse(ScanPlan.tellsPage(canScan: true, guest: true), "a guest")
+        XCTAssertFalse(ScanPlan.tellsPage(canScan: false, guest: false))
+        XCTAssertFalse(ScanPlan.tellsPage(canScan: false, guest: true))
+        let shell = try XCTUnwrap(source("App/ShellController.swift"), "the app's sources aren't next to the package")
+        XCTAssertTrue(shell.contains("scan: ScanPlan.tellsPage(canScan: ScanSupport.canScan, guest: guest)"), "the page's start script")
     }
 
     // MARK: - The app's side (read from the source, so this runs on Linux too)

@@ -142,6 +142,57 @@ public enum LinkPlan {
 
     /// What the first screen says while a friend's link waits for the sign-in (when it has nothing else to say).
     public static let signInNote = "Sign in to add your friend."
+
+    /// Leaving the door drops the held link (Dec 18, 2026, review of #41): after a sign-out, a delete or a session that
+    /// ran out, the next person to sign in on this phone never gets a link held for the one before, and the first
+    /// screen doesn't say "Sign in to add your friend." for it. Kept only when the same person is asked to sign in again
+    /// with the page's data kept (`signInAgain`, `signInToDelete`), as fasting is.
+    public static func forgetsHeld(after leave: AccountPlan.Leave) -> Bool { !leave.keepsPageData }
+}
+
+/// Whether the page showing now listens: it has posted a `kinetic` message since it was loaded for whoever is signed in
+/// now (Dec 18, 2026, review of #41). `LinkPlan.handsOver`'s `pageSpoke` is `spoke`. A held link must never go to a page
+/// that's being replaced (it would take it, and the link would be gone from the phone with that page): when the door
+/// or the session changes, or a load starts, nothing the page says counts until the next page commits. A load that
+/// fails before its commit leaves the page there as it was, so it counts again (unless the door changed).
+public struct PageListens: Equatable, Sendable {
+    /// The page has spoken since it was loaded for the person signed in now.
+    public private(set) var spoke = false
+    /// The door or the session changed since the page showing was loaded: only the next commit ends this.
+    public private(set) var replaced = false
+    /// Loads started and not yet committed or failed.
+    public private(set) var loads = 0
+
+    public init() {}
+
+    /// Whether a message from the page counts now.
+    public var counts: Bool { !replaced && loads == 0 }
+
+    /// The door or the session changed (openDoor, openGuest, leaveDoor): the page showing was loaded for whoever was
+    /// here before.
+    public mutating func doorChanged() {
+        spoke = false
+        replaced = true
+    }
+
+    /// A load started (the page showing stays until the new one commits).
+    public mutating func loadStarted() {
+        spoke = false
+        loads += 1
+    }
+
+    /// A load failed before its commit.
+    public mutating func loadFailed() { loads = max(0, loads - 1) }
+
+    /// A new page committed: it hasn't spoken yet, and what it says counts.
+    public mutating func committed() {
+        spoke = false
+        replaced = false
+        loads = 0
+    }
+
+    /// The page posted a message (from Training's main frame).
+    public mutating func heard() { if counts { spoke = true } }
 }
 
 /// What Virt answers the page's `scanCode` with: a `kinetic:scan` event whose detail is `{ path }`, `{ cancelled: true }`
@@ -214,6 +265,11 @@ public enum ScanPlan {
 
     /// After iOS's own question.
     public static func afterAsk(granted: Bool) -> Step { granted ? .open : .cameraOff }
+
+    /// Whether the page is told `kineticApp.scan` (Dec 18, 2026, review of #41): only when this phone can scan, and
+    /// never a guest's page (a guest has no account to add a friend to, and its `scanCode` is ignored, so its page is
+    /// never told it could ask).
+    public static func tellsPage(canScan: Bool, guest: Bool) -> Bool { canScan && !guest }
 }
 
 /// The scanner's words (Virt's own; the page writes the rest).
