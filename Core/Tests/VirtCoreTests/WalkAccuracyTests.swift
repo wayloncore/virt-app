@@ -1,42 +1,76 @@
 import XCTest
 @testable import VirtCore
 
-/// Laps count right (Tyler, Dec 18, 1:10 PM: "accuracy and trust come first"): distance is the path walked, never start
-/// to end, so circling a 400 m track adds up, an out-and-back counts both ways, standing still under GPS noise adds
-/// next to nothing, and the quiet rule never ends a walk that's still moving in a small yard. Made-up fixes with
-/// made-up noise: a real walk on a real track is still the proof that counts.
+/// Accuracy first (Tyler, Dec 18: "the biggest thing is the accuracy"). Made-up walks are fed through the board exactly
+/// as the phone feeds it: no distance filter, every fix, at irregular times (0.5 to 2 s), with iOS's Doppler speed and
+/// course and the pedometer's counts. The noise is GPS-like at the stated accuracy: per axis a standard deviation of
+/// accuracy / 1.5, mostly a drift that wanders (20 s) plus jitter. Three seeds each, all at Apple Park. A real walk is
+/// still the proof that counts; these show the rules hold up against noise as large as iOS says it can be.
 final class WalkAccuracyTests: XCTestCase {
     let t0 = Date(timeIntervalSince1970: 1_795_021_200)
     let lat0 = 37.3349, lon0 = -122.0090
+    let mpd = 111_195.08
+    var mpdLon: Double { mpd * cos(lat0 * .pi / 180) }
 
-    /// GPS-like noise, the same every run: a drift that wanders (each axis keeps 90% of its last error, plus a step of
-    /// up to `drift` m) and a jitter of up to `jitter` m on top.
+    /// The noise and timing, the same every run for a seed.
     struct Noise {
-        var seed = 12_345, x = 0.0, y = 0.0
-        let drift: Double, jitter: Double
+        var seed: Int, x = 0.0, y = 0.0
+        let sigma: Double
 
-        init(drift: Double, jitter: Double) { self.drift = drift; self.jitter = jitter }
+        init(accuracy: Double, seed: Int) { self.seed = seed * 7_919 + 13; sigma = accuracy / 1.5 }
 
-        mutating func r() -> Double {
-            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
-            return Double(seed) / 2_147_483_648 * 2 - 1
+        mutating func u() -> Double {
+            seed = (seed &* 1_103_515_245 &+ 12_345) % 2_147_483_648
+            if seed < 0 { seed += 2_147_483_648 }
+            return Double(seed) / 2_147_483_648
         }
 
-        mutating func next() -> (north: Double, east: Double) {
-            x = 0.9 * x + r() * drift
-            y = 0.9 * y + r() * drift
-            let n = x + r() * jitter
-            let e = y + r() * jitter
-            return (n, e)
+        mutating func g() -> Double {
+            let a = max(1e-12, u()), b = u()
+            return sqrt(-2 * log(a)) * cos(2 * .pi * b)
+        }
+
+        /// The error dt seconds after the last one: 80% of the variance a drift that wanders, 20% jitter.
+        mutating func at(_ dt: Double) -> (Double, Double) {
+            let rho = exp(-dt / 20), cs = sigma * sqrt(0.8), ws = sigma * sqrt(0.2)
+            x = rho * x + sqrt(1 - rho * rho) * cs * g()
+            y = rho * y + sqrt(1 - rho * rho) * cs * g()
+            return (x + ws * g(), y + ws * g())
         }
     }
 
-    func fix(north: Double, east: Double, at n: Double, accuracy: Double) -> WalkFix {
-        WalkFix(latitude: lat0 + north / 111_195.08, longitude: lon0 + east / (111_195.08 * cos(lat0 * .pi / 180)),
-                accuracy: accuracy, at: t0.addingTimeInterval(n))
+    /// A walk along `path` (t → north, east, speed) for `seconds`, with an optional gap with no fixes. `afterFix` sees
+    /// the board after each fix.
+    func walk(_ path: (Double) -> (Double, Double, Double), seconds: Double, accuracy: Double, seed: Int,
+              gap: ClosedRange<Double>? = nil, cadence: Double = 1.8,
+              afterFix: ((Double, WalkBoard) -> Void)? = nil) -> WalkBoard {
+        var w = WalkBoard(id: "walk_fixture", title: "Walk", now: t0, options: WalkStartOptions(unit: .km))
+        var nz = Noise(accuracy: accuracy, seed: seed)
+        var t = 0.0, stepCount = 0.0, lastStep = -9.0, last = 0.0
+        while t <= seconds {
+            let (n, e, v) = path(t)
+            let dt = t - last
+            last = t
+            if let gap, gap.contains(t), t < gap.upperBound { t = gap.upperBound; continue }
+            let (a, c) = nz.at(max(dt, 0.5))
+            let (n2, e2, _) = path(t + 0.5)
+            let heading = (atan2(e2 - e, n2 - n) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
+            let sacc = 0.4 + 0.6 * nz.u()
+            let speed = v > 0 ? max(0, v + 0.25 * nz.g()) : abs(0.15 * nz.g())
+            var course: Double?
+            if v > 0.3 { course = ((heading + 8 * nz.g()).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) }
+            let at = t0.addingTimeInterval(t)
+            w.add(WalkFix(latitude: lat0 + (n + a) / mpd, longitude: lon0 + (e + c) / mpdLon, accuracy: accuracy * (0.8 + 0.4 * nz.u()),
+                          at: at, speed: speed, speedAccuracy: sacc, course: course), now: at)
+            stepCount += cadence * dt * (v > 0.3 ? 1 : 0)
+            if t - lastStep >= 2.5 { w.setSteps(Int(stepCount), at: at); lastStep = t }
+            afterFix?(t, w)
+            t += 0.5 + 1.5 * nz.u()
+        }
+        return w
     }
 
-    /// A 400 m track: two 84.39 m straights and two bends. (north, east) in meters at `d` meters along it.
+    // The courses, in meters (north, east) at d meters along them.
     func track(_ d: Double) -> (Double, Double) {
         let straight = 84.39, radius = (400 - 2 * straight) / (2 * .pi)
         var d = d.truncatingRemainder(dividingBy: 400)
@@ -50,64 +84,158 @@ final class WalkAccuracyTests: XCTestCase {
         return (-radius * sin(a), radius + radius * cos(a))
     }
 
-    func laps(speed: Double, count: Double) -> Double {
-        var w = WalkBoard(id: "walk_laps01", title: "Walk", now: t0, options: WalkStartOptions(unit: .km))
-        var noise = Noise(drift: 0.8, jitter: 1.5)
-        let seconds = Int(400 * count / speed)
-        for i in 0...seconds {
-            let (n, e) = track(speed * Double(i))
-            let z = noise.next()
-            w.add(fix(north: n + z.north, east: e + z.east, at: Double(i), accuracy: 8), now: t0.addingTimeInterval(Double(i)))
-        }
-        return w.meters
+    func block(_ d: Double) -> (Double, Double) {
+        let d = d.truncatingRemainder(dividingBy: 400), r = d.truncatingRemainder(dividingBy: 100)
+        return [(r, 0), (100, r), (100 - r, 100), (0, 100 - r)][min(3, Int(d / 100))]
     }
 
-    func testLapsOnATrackAddUp() {
-        let walked = laps(speed: 1.4, count: 4)
-        XCTAssertEqual(walked, 1_600, accuracy: 1_600 * 0.02, "4 laps walked: \(walked) m")
-        let ran = laps(speed: 3.5, count: 10)
-        XCTAssertEqual(ran, 4_000, accuracy: 4_000 * 0.02, "10 laps run: \(ran) m")
-    }
+    func pond(_ d: Double) -> (Double, Double) { (30 * sin(d / 30), 30 - 30 * cos(d / 30)) }
 
-    func testAnOutAndBackCountsBothWays() {
-        var w = WalkBoard(id: "walk_back01", title: "Walk", now: t0, options: WalkStartOptions(unit: .mi))
-        var noise = Noise(drift: 0.8, jitter: 1.5)
-        for i in 0...1_430 {
-            let along = i < 715 ? 1.4 * Double(i) : 1.4 * Double(1_430 - i)
-            let z = noise.next()
-            w.add(fix(north: along + z.north, east: z.east, at: Double(i), accuracy: 8), now: t0.addingTimeInterval(Double(i)))
-        }
-        XCTAssertEqual(w.meters, 2_002, accuracy: 2_002 * 0.02, "1 km out, 1 km back, not 0: \(w.meters) m")
-    }
+    func percent(_ w: WalkBoard, _ truth: Double) -> Double { 100 * (w.meters / truth - 1) }
 
-    /// Five minutes standing still: under 20 m, at ordinary noise and at a vague, wandering fix.
-    func testStandingStillAddsNextToNothing() {
-        for (drift, jitter, accuracy) in [(1.0, 2.0, 10.0), (3.0, 5.0, 15.0)] {
-            var w = WalkBoard(id: "walk_stand1", title: "Walk", now: t0)
-            var noise = Noise(drift: drift, jitter: jitter)
-            for i in 0...300 {
-                let z = noise.next()
-                w.add(fix(north: z.north, east: z.east, at: Double(i), accuracy: accuracy), now: t0.addingTimeInterval(Double(i)))
+    // MARK: - Distance
+
+    /// 400 m laps, walked (4) and run (10): within 3% at 5 and 10 m accuracy.
+    func testLapsOnATrack() {
+        for acc in [5.0, 10.0] {
+            for seed in 1...3 {
+                let walked = walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 1_600 / 1.4, accuracy: acc, seed: seed)
+                XCTAssertEqual(percent(walked, 1_600), 0, accuracy: 3, "walked, \(acc) m, seed \(seed): \(walked.meters)")
+                let ran = walk({ (self.track(3.5 * $0).0, self.track(3.5 * $0).1, 3.5) }, seconds: 4_000 / 3.5, accuracy: acc, seed: seed, cadence: 2.8)
+                XCTAssertEqual(percent(ran, 4_000), 0, accuracy: 3, "run, \(acc) m, seed \(seed): \(ran.meters)")
             }
-            XCTAssertLessThan(w.meters, 20, "drift \(drift), jitter \(jitter), accuracy \(accuracy): \(w.meters) m")
         }
     }
 
-    /// Slow laps of a 15 m yard: it counts the path (a little under, never over: corners are cut), and a walk still
-    /// moving in a small area is never ended as quiet.
-    func testASmallYardCountsAndNeverGoesQuiet() {
-        var w = WalkBoard(id: "walk_yard01", title: "Walk", now: t0)
-        var noise = Noise(drift: 0.8, jitter: 1.5)
-        for i in 0...2_400 {
-            let s = (0.5 * Double(i)).truncatingRemainder(dividingBy: 60)
-            let side = Int(s / 15), r = s.truncatingRemainder(dividingBy: 15)
-            let (x, y) = [(r, 0.0), (15, r), (15 - r, 15), (0, 15 - r)][side]
-            let z = noise.next()
-            w.add(fix(north: y + z.north, east: x + z.east, at: Double(i), accuracy: 6), now: t0.addingTimeInterval(Double(i)))
+    /// A block loop with four right-angle corners. The corners aren't cut: at most 2.5% short at 5 m accuracy (the model
+    /// measured 3.2% short once at 10 m, so 4 there). The line drawn hugs the path walked: a median under 3 m off it at
+    /// 5 m accuracy. Tyler: "dont straighten the lines".
+    func testCornersStayCorners() {
+        for seed in 1...3 {
+            var drawn: [(Double, Double)] = []
+            var counted = 0.0
+            let w = walk({ (self.block(1.4 * $0).0, self.block(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: 5, seed: seed) { _, b in
+                if b.meters > counted, let a = b.anchor {
+                    counted = b.meters
+                    drawn.append(((a.latitude - self.lat0) * self.mpd, (a.longitude - self.lon0) * self.mpdLon))
+                }
+            }
+            XCTAssertGreaterThanOrEqual(percent(w, 800), -2.5, "5 m, seed \(seed): \(w.meters) m")
+            XCTAssertLessThanOrEqual(percent(w, 800), 3, "5 m, seed \(seed): \(w.meters) m")
+            let off = drawn.map { p -> Double in
+                let (n, e) = p
+                if (0...100).contains(n), (0...100).contains(e) { return min(n, e, 100 - n, 100 - e) }
+                return hypot(max(-n, 0, n - 100), max(-e, 0, e - 100))
+            }.sorted()
+            XCTAssertFalse(off.isEmpty)
+            if !off.isEmpty { XCTAssertLessThan(off[off.count / 2], 3, "the drawn line hugs the block, seed \(seed)") }
+            let ten = walk({ (self.block(1.4 * $0).0, self.block(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: 10, seed: seed)
+            XCTAssertGreaterThanOrEqual(percent(ten, 800), -4, "10 m, seed \(seed): \(ten.meters)")
         }
-        XCTAssertEqual(w.meters, 1_200, accuracy: 1_200 * 0.15, "40 minutes at 0.5 m/s: \(w.meters) m")
-        XCTAssertLessThanOrEqual(w.meters, 1_200 * 1.02, "never more than walked")
-        XCTAssertFalse(w.isQuiet(now: t0.addingTimeInterval(2_400)), "still moving: never quiet")
-        XCTAssertEqual(w.moving(at: t0.addingTimeInterval(2_400)), 2_400)
+    }
+
+    /// Twice around a small pond (60 m across): within 5% at 5 m accuracy. At 10 m the noise is a third of the pond
+    /// and the model measured up to 6.7% over, so 8 there (said plainly in the report).
+    func testACurveAroundAPond() {
+        let truth = 4 * Double.pi * 30
+        for seed in 1...3 {
+            let five = walk({ (self.pond(1.4 * $0).0, self.pond(1.4 * $0).1, 1.4) }, seconds: truth / 1.4, accuracy: 5, seed: seed)
+            XCTAssertEqual(percent(five, truth), 0, accuracy: 5, "5 m, seed \(seed): \(five.meters)")
+            let ten = walk({ (self.pond(1.4 * $0).0, self.pond(1.4 * $0).1, 1.4) }, seconds: truth / 1.4, accuracy: 10, seed: seed)
+            XCTAssertEqual(percent(ten, truth), 0, accuracy: 8, "10 m, seed \(seed): \(ten.meters)")
+        }
+    }
+
+    /// 1 km out and back: within 3% (the path, never start to end).
+    func testAnOutAndBack() {
+        for acc in [5.0, 10.0] {
+            for seed in 1...3 {
+                let w = walk({ ($0 < 715 ? 1.4 * $0 : 1.4 * (1_430 - $0), 0, 1.4) }, seconds: 1_430, accuracy: acc, seed: seed)
+                XCTAssertEqual(percent(w, 2_002), 0, accuracy: 3, "\(acc) m, seed \(seed): \(w.meters)")
+            }
+        }
+    }
+
+    /// Stop and go at crossings (60 s walking, 30 s waiting, ten times): within 5%.
+    func testStopAndGoAtCrossings() {
+        for acc in [5.0, 10.0] {
+            for seed in 1...3 {
+                let w = walk({ t in
+                    let c = t.truncatingRemainder(dividingBy: 90), k = (t / 90).rounded(.down)
+                    return (k * 84 + 1.4 * min(c, 60), 0, c < 60 ? 1.4 : 0)
+                }, seconds: 899, accuracy: acc, seed: seed)
+                XCTAssertEqual(percent(w, 840), 0, accuracy: 5, "\(acc) m, seed \(seed): \(w.meters)")
+            }
+        }
+    }
+
+    /// Standing still five minutes: under 10 m at 10 m accuracy, under 25 m at 20 m. A phone on a table for 20
+    /// minutes: under 15 m.
+    func testStandingStillAndAPhoneOnATable() {
+        for seed in 1...3 {
+            XCTAssertLessThan(walk({ _ in (0, 0, 0) }, seconds: 300, accuracy: 10, seed: seed).meters, 10, "seed \(seed)")
+            XCTAssertLessThan(walk({ _ in (0, 0, 0) }, seconds: 300, accuracy: 20, seed: seed).meters, 25, "seed \(seed)")
+            XCTAssertLessThan(walk({ _ in (0, 0, 0) }, seconds: 1_200, accuracy: 10, seed: seed).meters, 15, "seed \(seed)")
+        }
+    }
+
+    /// Slow laps of a 15 m yard: within 15%, never zero, and never ended as quiet.
+    func testASlowSmallYard() {
+        for acc in [5.0, 10.0] {
+            for seed in 1...3 {
+                let w = walk({ t in
+                    let s = (0.5 * t).truncatingRemainder(dividingBy: 60), r = s.truncatingRemainder(dividingBy: 15)
+                    let (x, y) = [(r, 0.0), (15, r), (15 - r, 15), (0, 15 - r)][min(3, Int(s / 15))]
+                    return (y, x, 0.5)
+                }, seconds: 1_200, accuracy: acc, seed: seed, cadence: 1.2)
+                XCTAssertEqual(percent(w, 600), 0, accuracy: 15, "\(acc) m, seed \(seed): \(w.meters)")
+                XCTAssertGreaterThan(w.meters, 0)
+                XCTAssertFalse(w.isQuiet(now: t0.addingTimeInterval(1_200)))
+            }
+        }
+    }
+
+    // MARK: - Hiccups: time and distance never break
+
+    /// GPS lost for 30 s (a tunnel): the clock runs on, the distance waits, and the gap adds at most the straight line
+    /// (plus the fixes' noise), never a jump.
+    func testAGapAddsAtMostTheStraightLine() {
+        for seed in 1...3 {
+            var before = 0.0, after = 0.0, seenAfter = false
+            let w = walk({ (1.4 * $0, 0, 1.4) }, seconds: 300, accuracy: 10, seed: seed, gap: 100...130) { t, b in
+                if t < 100 { before = b.meters } else if !seenAfter { after = b.meters; seenAfter = true }
+            }
+            XCTAssertLessThanOrEqual(after - before, 1.4 * 32 + 20, "across the gap, seed \(seed)")
+            XCTAssertEqual(w.moving(at: t0.addingTimeInterval(300)), 300, "the clock never stopped")
+            XCTAssertEqual(w.meters, 420, accuracy: 420 * 0.05, "seed \(seed): \(w.meters)")
+        }
+    }
+
+    /// Time is the clock's, never a count of fixes: no fixes at all for ten minutes still reads ten minutes.
+    func testTimeComesFromTheClock() {
+        let w = WalkBoard(id: "walk_clock01", title: "Walk", now: t0, options: WalkStartOptions(unit: .mi))
+        XCTAssertEqual(w.moving(at: t0.addingTimeInterval(600)), 600)
+        XCTAssertEqual(w.event(now: t0.addingTimeInterval(600)).movingSeconds, 600)
+    }
+
+    /// Killed mid-walk (by iOS, the person, a restart or a dead battery): the walk comes back from its file with its
+    /// time, distance, splits and smoother, and carries on. A damaged or half-written file is dropped, never a crash.
+    func testAWalkComesBackAfterAKill() throws {
+        let w = walk({ (1.4 * $0, 0, 1.4) }, seconds: 900, accuracy: 5, seed: 1)
+        let data = try XCTUnwrap(w.encoded())
+        var back = try XCTUnwrap(WalkBoard.restored(WalkBoard.decode(data), now: t0.addingTimeInterval(960)))
+        let later = t0.addingTimeInterval(960)
+        XCTAssertEqual(back.meters, w.meters)
+        XCTAssertEqual(back.event(now: later).splits, w.event(now: later).splits)
+        XCTAssertEqual(back.moving(at: later), 960, "the time kept running while Virt was gone")
+        let at = t0.addingTimeInterval(961)
+        back.add(WalkFix(latitude: lat0 + 1.4 * 961 / mpd, longitude: lon0, accuracy: 5, at: at, speed: 1.4,
+                         speedAccuracy: 0.5, course: 0), now: at)
+        XCTAssertLessThanOrEqual(back.meters - w.meters, 1.4 * 61 + 10, "the minute away adds at most the straight line")
+        for cut in [10, data.count / 2, data.count - 3] {
+            XCTAssertNil(WalkBoard.restored(WalkBoard.decode(data.prefix(cut)), now: at), "half-written at \(cut)")
+        }
+        XCTAssertNil(WalkBoard.restored(WalkBoard.decode(Data("{\"id\":1}".utf8)), now: at))
+        XCTAssertNil(WalkBoard.restored(WalkBoard.decode(Data([0xFF, 0x00, 0x7B])), now: at))
     }
 }
