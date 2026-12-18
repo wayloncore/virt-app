@@ -1263,6 +1263,8 @@ final class VirtUITests: XCTestCase {
         sleep(4)
         finishOnTheMap(app)
         XCTAssertTrue(waitStatus(app, contains: "routes kept 1 finished 1"), status(app))
+        // the map holds the whole route for a moment, then the page shows through
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
         web.buttons["Discard"].tap()
         XCTAssertTrue(waitStatus(app, contains: "routes kept 1 finished 0"), status(app))
         // History's delete: the kept one goes too
