@@ -537,11 +537,14 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             HandedMemory.last = nil
             var tokens = Set<String>()
             let each = why.signsOutOnServer ? [held.virt, held.old, session].compactMap { $0 }.filter { tokens.insert($0.token).inserted } : []
-            // Friends' push token is deleted on the server first, with the leaving session (VirtCore's
-            // PushPlan.deletesToken: a sign-out, a delete, a session that ran out; best effort), then on a sign-out or
-            // after a delete each session is ended on the server as well, best-effort
+            // Friends' push: a POST on its way is cancelled and the token deleted on the server with the leaving session,
+            // in the background (VirtCore's PushPlan.deletesToken and tokensToDelete: a sign-out, a delete, a session that
+            // ran out; best effort, a few seconds at most), while the sign-out carries on at once. Then, on a sign-out or
+            // after a delete, each session is ended on the server as well, best-effort, after that DELETE (it needs the
+            // session)
+            let deleting = PushHub.shared.leave(session, why: why)
             Task {
-                await PushHub.shared.leave(session, why: why)
+                await deleting?.value
                 for s in each { await FriendAPI.signOut(s) }
             }
             if why.keepsPageData { break }
@@ -628,11 +631,12 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                 return .notDeleted
             }
         }
-        // Friends' push token goes first, with the session the page has (best effort), so nothing is sent to a deleted
-        // account's phone; a delete that doesn't go through sends it again
-        await PushHub.shared.leave(page, why: .deleted)
+        // Friends' push token: deleted on the server with the session the page has, in the background (best effort; the
+        // server drops a deleted account's tokens with it anyway), so the delete itself goes at once
+        PushHub.shared.leave(page, why: .deleted)
         let answer = await FriendAPI.delete(session, authorizationCode: code)
-        // a delete that didn't go through: the push token goes back to the server with the session the page has
+        // a delete that didn't go through: the push token goes back to the server with the session the page has, after
+        // that DELETE (PushHub's steps wait for it)
         if answer != .deleted { PushHub.shared.doorChanged() }
         guard answer == .deleted else { return answer }
         if door == .friend { leaveDoor(why: .deleted) } else { FriendKeeper.forget(AccountPlan.Leave.deleted.forgets) }

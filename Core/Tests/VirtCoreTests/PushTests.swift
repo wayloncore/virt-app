@@ -209,10 +209,29 @@ final class PushTests: XCTestCase {
         XCTAssertFalse(PushPlan.deletesToken(after: .signInAgain), "the same person, asked to sign in again")
         XCTAssertFalse(PushPlan.deletesToken(after: .signInToDelete))
         let t = String(repeating: "ab", count: 32)
-        XCTAssertEqual(PushPlan.tokenToDelete(kept: PushSent(mark: "m", token: t)), t)
-        XCTAssertNil(PushPlan.tokenToDelete(kept: nil), "nothing sent: nothing to delete")
-        XCTAssertNil(PushPlan.tokenToDelete(kept: PushSent(mark: "m", token: "bad")))
-        XCTAssertEqual(PushPlan.leaveTimeout, 5, "best effort, short")
+        XCTAssertEqual(PushPlan.tokensToDelete(kept: PushSent(mark: "m", token: t), posting: nil), [t])
+        XCTAssertEqual(PushPlan.tokensToDelete(kept: nil, posting: nil), [], "nothing sent or on its way: nothing to delete")
+        XCTAssertEqual(PushPlan.tokensToDelete(kept: PushSent(mark: "m", token: "bad"), posting: nil), [])
+        XCTAssertEqual(PushPlan.leaveTimeout, 3, "best effort, short, in the background")
+    }
+
+    /// Review of #42: a sign-out while a session's first POST is on its way. The server may take it, and the phone has
+    /// nothing kept yet: leaving still deletes the token it was posting, and the POST that lands after it is never
+    /// remembered, so nothing is left on the server for the person who left and nothing is sent again under them.
+    func testLeavingWhileAPostIsOnItsWay() {
+        let t = String(repeating: "ab", count: 32)
+        let u = String(repeating: "cd", count: 32)
+        XCTAssertEqual(PushPlan.tokensToDelete(kept: nil, posting: t), [t], "the first POST, nothing kept yet: its token")
+        XCTAssertEqual(PushPlan.tokensToDelete(kept: PushSent(mark: "m", token: t), posting: t), [t], "the same token once")
+        XCTAssertEqual(PushPlan.tokensToDelete(kept: PushSent(mark: "m", token: t), posting: u), [u, t],
+                       "a new token on its way and the one the server took last: both")
+        XCTAssertEqual(PushPlan.tokensToDelete(kept: nil, posting: "bad"), [], "never a token that isn't one")
+        XCTAssertTrue(PushPlan.remembers(status: 200, cancelled: false, sameSession: true))
+        XCTAssertTrue(PushPlan.remembers(status: 204, cancelled: false, sameSession: true))
+        XCTAssertFalse(PushPlan.remembers(status: 200, cancelled: true, sameSession: true), "cancelled by someone leaving")
+        XCTAssertFalse(PushPlan.remembers(status: 200, cancelled: false, sameSession: false), "they left while it was on its way")
+        XCTAssertFalse(PushPlan.remembers(status: 404, cancelled: false, sameSession: true))
+        XCTAssertFalse(PushPlan.remembers(status: 0, cancelled: false, sameSession: true), "no answer")
     }
 
     // MARK: - Showing and clearing
@@ -316,15 +335,31 @@ final class PushTests: XCTestCase {
         let send = try XCTUnwrap(body("    private func sendIfNeeded() async {", in: hub))
         XCTAssertTrue(send.contains("PushPlan.sends(signedIn: signedIn"))
         XCTAssertTrue(send.contains("gaveUp: gaveUp.contains(mark)"))
-        XCTAssertTrue(send.contains("if !ok, !PushPlan.triesAgainThisLaunch(status: status) { gaveUp.insert(mark) }"))
+        XCTAssertTrue(send.contains("if !PushPlan.kept(status: status), !PushPlan.triesAgainThisLaunch(status: status) { gaveUp.insert(mark) }"))
         XCTAssertTrue(send.contains("FriendAPI.send(PushPlan.tokenURL, body: PushPlan.body(token: token, env: env, build: build), token: s.token)"),
                       "the session as a Bearer token, no redirect (FriendAPI.send's NoRedirects)")
         XCTAssertTrue(send.contains("if testing {"), "the test build never touches the network")
-        let leave = try XCTUnwrap(body("    private func leaveNow(_ session: FriendSession?) async {", in: hub))
+        // the POST's token is kept before it goes out, and its mark only remembered by the rule (review of #42)
+        let kept = try XCTUnwrap(send.range(of: "posting = (id, token, task)"))
+        let sent = try XCTUnwrap(send.range(of: "await task.value"))
+        XCTAssertTrue(kept.upperBound < sent.lowerBound, "leaving can cancel it and still delete its token")
+        XCTAssertTrue(send.contains("if PushPlan.remembers(status: status, cancelled: cancelled, sameSession: doors?.pushSession?.token == s.token) {"))
+        // leaving never waits on anything: it cancels the POST, forgets at once, and deletes in the background
+        let leave = try XCTUnwrap(body("    func leave(_ session: FriendSession?, why: AccountPlan.Leave) -> Task<Void, Never>? {", in: hub),
+                                  "leave isn't async: a sign-out and Delete account never wait on it")
+        XCTAssertTrue(leave.contains("PushPlan.tokensToDelete(kept: SentMemory.last, posting: posting?.token)"))
+        XCTAssertTrue(leave.contains("posting?.task.cancel()"), "the POST on its way is cancelled, never waited on")
+        XCTAssertFalse(leave.contains("work"), "never behind the steps")
         XCTAssertTrue(leave.contains(#"method: "DELETE", body: PushPlan.deleteBody(token: t), token: s.token"#))
         XCTAssertTrue(leave.contains("timeout: PushPlan.leaveTimeout"))
-        XCTAssertTrue(leave.range(of: "\"DELETE\"")!.lowerBound < leave.range(of: "SentMemory.last = nil\n        Engine")!.lowerBound,
-                      "deleted on the server first, then forgotten")
+        XCTAssertTrue(leave.contains(#"beginBackgroundTask(withName: "virt.push.leave")"#) && leave.contains("endBackgroundTask(background)"),
+                      "it can finish if Virt is sent away")
+        let firstWait = try XCTUnwrap(leave.range(of: "await "))
+        let inTheBackground = try XCTUnwrap(leave.range(of: "Task { @MainActor in"))
+        XCTAssertTrue(inTheBackground.upperBound < firstWait.lowerBound, "the only wait is the DELETE's own, in its task")
+        XCTAssertTrue(leave.range(of: "SentMemory.last = nil")!.lowerBound < inTheBackground.lowerBound, "forgotten at once")
+        let after = try XCTUnwrap(body("    private func after(", in: hub))
+        XCTAssertTrue(after.contains("await self.deleting?.value"), "a token sent again never lands before the DELETE")
         for never in ["print(", "NSLog", "os_log", "Logger(", "URLSession"] {
             XCTAssertFalse(hub.contains(never), "Push.swift uses \(never)")
         }
@@ -346,13 +381,17 @@ final class PushTests: XCTestCase {
         XCTAssertTrue(shell.contains("push: PushPlan.tellsPage(door: door, guest: guest)),"), "the start script")
         XCTAssertTrue(shell.contains("case .pushAsk:\n            // the person turned Friends' invites on: the one moment push may ask iOS (the friends' door, never a guest)\n            if PushPlan.tellsPage(door: door, guest: guest) { PushHub.shared.ask() }"))
         let leave = try XCTUnwrap(body("    func leaveDoor(", in: shell))
-        let push = try XCTUnwrap(leave.range(of: "await PushHub.shared.leave(session, why: why)"))
+        let push = try XCTUnwrap(leave.range(of: "let deleting = PushHub.shared.leave(session, why: why)"))
+        let wait = try XCTUnwrap(leave.range(of: "await deleting?.value"))
         let out = try XCTUnwrap(leave.range(of: "for s in each { await FriendAPI.signOut(s) }"))
-        XCTAssertTrue(push.upperBound < out.lowerBound, "the token goes with the leaving session first")
+        XCTAssertTrue(push.upperBound < wait.lowerBound && wait.upperBound < out.lowerBound,
+                      "the token goes with the leaving session before the sessions are ended on the server")
+        XCTAssertFalse(leave.contains("await PushHub"), "the sign-out itself never waits on push")
         let delete = try XCTUnwrap(body("    func deleteFriendAccount() async -> DeleteAnswer {", in: shell))
-        let first = try XCTUnwrap(delete.range(of: "await PushHub.shared.leave(page, why: .deleted)"))
+        let first = try XCTUnwrap(delete.range(of: "        PushHub.shared.leave(page, why: .deleted)\n"))
         let gone = try XCTUnwrap(delete.range(of: "await FriendAPI.delete(session, authorizationCode: code)"))
-        XCTAssertTrue(first.upperBound < gone.lowerBound, "before the account goes")
+        XCTAssertTrue(first.upperBound < gone.lowerBound, "asked before the account goes")
+        XCTAssertFalse(delete.contains("await PushHub"), "Delete account never waits on push")
         XCTAssertTrue(delete.contains("if answer != .deleted { PushHub.shared.doorChanged() }"), "a delete that didn't go through sends it again")
         let tap = try XCTUnwrap(body("    func openFromPush(_ path: String) {", in: shell))
         XCTAssertTrue(tap.contains("guard LinkPlan.signedIn(door: door, hasSession: friendSession != nil, guest: guest) else { return }"))

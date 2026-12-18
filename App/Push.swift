@@ -24,9 +24,10 @@ import VirtCore
 ///   `{ token, env, build }`, again only when the token, the session or the build changed (`PushPlan.sends`; the phone
 ///   keeps a salted mark, never the session, and the token, so leaving can delete it). No redirect is followed
 ///   (`FriendAPI.send`), that host only, nothing logged.
-/// - Leaving (a sign-out, a deleted account, a session that ran out): `DELETE` the same path with `{ token }` and the
-///   leaving session first (best effort, 5 s), then the phone forgets what was sent (`leave`). Delete account does it
-///   before the account goes.
+/// - Leaving (a sign-out, a deleted account, a session that ran out) never waits (`leave`): a POST on its way is
+///   cancelled, the phone forgets what was sent at once, and `DELETE` the same path with `{ token }` (the one on its way
+///   and the one kept, VirtCore's `PushPlan.tokensToDelete`) goes with the leaving session in the background (3 s each,
+///   under a background task). A sign-out ends the sessions on the server after it; Delete account goes on at once.
 /// - With Virt open, iOS shows no banner for a Friends push (the page has its own live banner; `ForegroundShow`); in
 ///   the background iOS shows it. A tap hands its `p` to the page (`tapped`), and Friends' delivered notifications go
 ///   while the page is on Friends with Virt in front (`pageMoved`, `cameForward`).
@@ -46,8 +47,15 @@ import VirtCore
     /// Marks the server answered with something other than a 2xx this launch (a 404: Friends isn't open to that account):
     /// not sent again until the next launch (VirtCore's `PushPlan.triesAgainThisLaunch`).
     private var gaveUp: Set<String> = []
-    /// One step at a time, in order: a send can never land after the DELETE that followed it.
+    /// One step at a time, in order (`after`); each waits for the last leaving DELETE, so a token sent again (a delete
+    /// that didn't go through) never lands before it. Leaving itself never waits on a step: it cancels the POST.
     private var work: Task<Void, Never>?
+    /// The POST on its way, if any: its token, kept before it goes out, so leaving can cancel it and still delete that
+    /// token on the server (it may have taken it already). `id` tells one POST from the next.
+    private var posting: (id: Int, token: String, task: Task<(Int, Data), Never>)?
+    private var postCount = 0
+    /// The last leaving DELETE (at most `PushPlan.leaveTimeout` a token, in the background).
+    private var deleting: Task<Void, Never>?
 
     /// This build's APNs environment ("production" or "sandbox"; nil: nothing is sent) and number.
     private let env = PushPlan.env(aps: Bundle.main.object(forInfoDictionaryKey: PushPlan.environmentKey) as? String)
@@ -195,61 +203,72 @@ import VirtCore
     }
 
     /// Sends the token with the page's session when VirtCore's `PushPlan.sends` says so, and remembers the mark only
-    /// when the server kept it and the same person is still signed in.
+    /// when the server kept it, nobody left while it was on its way, and the same person is still signed in
+    /// (`PushPlan.remembers`).
     private func sendIfNeeded() async {
         guard let d = doors, let s = d.pushSession, let token, let env else { return }
         let mark = PushPlan.mark(token: token, session: s.token, env: env, build: build)
         guard PushPlan.sends(signedIn: signedIn, token: token, env: env, mark: mark, kept: SentMemory.last,
                              gaveUp: gaveUp.contains(mark)) else { return }
-        let ok: Bool
+        let status: Int
+        var cancelled = false
         if testing {
-            ok = true
+            status = 200
             posts += 1
             lastPost = "\(env) build \(build)"
         } else {
-            let (status, _) = await FriendAPI.send(PushPlan.tokenURL, body: PushPlan.body(token: token, env: env, build: build), token: s.token)
-            ok = PushPlan.kept(status: status)
+            // its token is kept in `posting` before it goes out: leaving cancels it and still deletes that token
+            postCount += 1
+            let id = postCount
+            let build = self.build
+            let task = Task { await FriendAPI.send(PushPlan.tokenURL, body: PushPlan.body(token: token, env: env, build: build), token: s.token) }
+            posting = (id, token, task)
+            status = await task.value.0
+            cancelled = task.isCancelled
+            if posting?.id == id { posting = nil }
             // a 404 (Friends isn't open to that account) or any other answer: quiet until the next launch; no answer at
-            // all (no signal): again the next time Virt comes forward
-            if !ok, !PushPlan.triesAgainThisLaunch(status: status) { gaveUp.insert(mark) }
+            // all (no signal, or cancelled by someone leaving): again the next time Virt comes forward
+            if !PushPlan.kept(status: status), !PushPlan.triesAgainThisLaunch(status: status) { gaveUp.insert(mark) }
         }
-        // they may have left while it was on its way: then nothing is remembered (the DELETE after it finds nothing kept)
-        if ok, doors?.pushSession?.token == s.token { SentMemory.last = PushSent(mark: mark, token: token) }
+        // they may have left while it was on its way: then nothing is remembered (leaving deleted its token already)
+        if PushPlan.remembers(status: status, cancelled: cancelled, sameSession: doors?.pushSession?.token == s.token) {
+            SentMemory.last = PushSent(mark: mark, token: token)
+        }
         Engine.shared.onChange?()
     }
 
     // MARK: - Leaving
 
-    /// A sign-out, a deleted account or a session that ran out (VirtCore's `PushPlan.deletesToken`): the token the
-    /// server took last is deleted there with the leaving session first (best effort, `PushPlan.leaveTimeout`), then the
-    /// phone forgets what was sent. Asked to sign in again: nothing (the next session's mark is new). After every send
-    /// asked before it, so a send can never land after its DELETE.
-    func leave(_ session: FriendSession?, why: AccountPlan.Leave) async {
-        guard PushPlan.deletesToken(after: why) else { return }
-        let previous = work
+    /// A sign-out, a deleted account or a session that ran out (VirtCore's `PushPlan.deletesToken`). Never waits on
+    /// anything: a POST on its way is cancelled, the phone forgets what was sent at once, and every token the server may
+    /// hold for this phone (VirtCore's `PushPlan.tokensToDelete`: the one on its way, which the server may have taken
+    /// already, and the one it took last) is deleted there with the leaving session in the background, best effort
+    /// (`PushPlan.leaveTimeout` each, under a background task so it can finish if Virt is sent away). Returns that
+    /// DELETE, for a sign-out to end the sessions on the server after it (it needs the session); nil when there's
+    /// nothing to delete. Asked to sign in again: nothing (the next session's mark is new).
+    @discardableResult
+    func leave(_ session: FriendSession?, why: AccountPlan.Leave) -> Task<Void, Never>? {
+        guard PushPlan.deletesToken(after: why) else { return nil }
+        let tokens = PushPlan.tokensToDelete(kept: SentMemory.last, posting: posting?.token)
+        posting?.task.cancel()
+        posting = nil
+        SentMemory.last = nil
+        Engine.shared.onChange?()
+        guard let s = session, !tokens.isEmpty else { return nil }
+        if testing {
+            deletes += tokens.count
+            return nil
+        }
+        let background = UIApplication.shared.beginBackgroundTask(withName: "virt.push.leave")
         let step = Task { @MainActor in
-            await previous?.value
-            await self.leaveNow(session)
-        }
-        work = step
-        await step.value
-    }
-
-    private func leaveNow(_ session: FriendSession?) async {
-        guard let t = PushPlan.tokenToDelete(kept: SentMemory.last) else {
-            SentMemory.last = nil
-            return
-        }
-        if let s = session {
-            if testing {
-                deletes += 1
-            } else {
+            for t in tokens {
                 _ = await FriendAPI.send(PushPlan.tokenURL, method: "DELETE", body: PushPlan.deleteBody(token: t), token: s.token,
                                          timeout: PushPlan.leaveTimeout)
             }
+            if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
         }
-        SentMemory.last = nil
-        Engine.shared.onChange?()
+        deleting = step
+        return step
     }
 
     // MARK: - A tapped push, and clearing
@@ -304,11 +323,12 @@ import VirtCore
         Engine.shared.onChange?()
     }
 
-    /// Runs `step` after every step asked for before it.
+    /// Runs `step` after every step asked for before it, and after the last leaving DELETE (a few seconds at most).
     private func after(_ step: @escaping @MainActor @Sendable () async -> Void) {
         let previous = work
         work = Task { @MainActor in
             await previous?.value
+            await self.deleting?.value
             await step()
         }
     }

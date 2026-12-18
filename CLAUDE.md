@@ -325,11 +325,14 @@ Friends' push (Tyler, Dec 18, 2026: an invite arrives with Virt closed; `docs/pu
   development; anything else sends nothing). Again only when the token, the session, the build or the environment
   changed: `virt.push.sent` (a new key, `PushSent`: a salted SHA-256 mark and the token, never the session), kept only
   on a 2xx. No answer (no signal): again when Virt comes forward; any other answer (a 404: Friends isn't open to that
-  account) waits quietly for the next launch (`PushPlan.triesAgainThisLaunch`; the server takes 20 an hour). A sign-out, Delete account or a session that ran out (`PushPlan.deletesToken`): `DELETE` the same path with
-  `{ token }` (the one the server took last) and the leaving session first, best effort, 5 s, before the sessions are
-  ended and before the account is deleted (a delete that doesn't go through sends it again); then it's forgotten.
-  `FriendAPI.send`: no redirect, that host only, nothing logged. One step at a time (`PushHub.after`), so a send never
-  lands after its DELETE.
+  account) waits quietly for the next launch (`PushPlan.triesAgainThisLaunch`; the server takes 20 an hour). A sign-out, Delete account or a session that ran out (`PushPlan.deletesToken`) never waits
+  on push: a POST on its way is cancelled, what was sent is forgotten at once, and `DELETE` the same path with `{ token }`
+  for each token the server may hold (`PushPlan.tokensToDelete`: the one a POST on its way was sending, and the one the
+  server took last) goes with the leaving session in the background (3 s each, under a background task). A sign-out ends
+  the sessions on the server after that DELETE; Delete account goes on at once (the server drops a deleted account's
+  tokens; a delete that doesn't go through sends the token again). A POST is remembered only by `PushPlan.remembers`
+  (kept, not cancelled, the same session). `FriendAPI.send`: no redirect, that host only, nothing logged. One step at a
+  time (`PushHub.after`), each after the last leaving DELETE.
 - **Showing.** With Virt open a Friends push shows nothing (a remote notification or thread `virt.friends`; the page has
   its own live banner; VirtCore's `ForegroundShow`); in the background iOS shows it. Fasting's (banner and sound) and
   the reminders' and old timer alerts' (nothing) exactly as before.

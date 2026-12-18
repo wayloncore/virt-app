@@ -9,8 +9,9 @@ import Foundation
 //   asked earlier): Virt registers at launch and each time it comes forward, without asking (`PushPlan.registers`).
 // - The token: sent to `POST https://app.virtstrength.com/live/train/push-token` with the page's session as a Bearer
 //   token, `{ token, env, build }`, and sent again only when the token, the session or the build changed
-//   (`PushPlan.sends`, a salted mark of what was sent: never the session). Leaving deletes it there first
-//   (`PushPlan.deletesToken`), then the phone forgets it.
+//   (`PushPlan.sends`, a salted mark of what was sent: never the session). Leaving never waits: a POST on its way is
+//   cancelled, the phone forgets what was sent, and the token (`PushPlan.tokensToDelete`: the one on its way and the
+//   one kept) is deleted there with the leaving session in the background (`PushPlan.deletesToken`).
 // - Showing: with Virt open, iOS shows no banner for it (the page has its own live banner); in the background iOS shows
 //   it (`ForegroundShow`). Fasting's and the reminders' local notifications are shown exactly as before.
 // - Tapping: the push's `p` (`/friends`, or a friend's link path that passes `FriendLink`'s check) goes to the page
@@ -52,8 +53,9 @@ public enum PushPlan {
     public static let tokenURL = URL(string: "https://\(Navigation.friendHost)/live/train/push-token")!
     /// UserDefaults: what was sent last (`PushSent`, JSON). A new key; the build before never reads it.
     public static let sentKey = "virt.push.sent"
-    /// How long a sign-out's DELETE may take before Virt goes on without it (best effort).
-    public static let leaveTimeout: TimeInterval = 5
+    /// How long each leaving DELETE may take (best effort, in the background under a background task; nobody waits on
+    /// it: a sign-out and Delete account carry on at once).
+    public static let leaveTimeout: TimeInterval = 3
     /// The Info.plist key that carries the build's `aps-environment` (project.yml: development in Debug, production in
     /// Release, the TestFlight and App Store build).
     public static let environmentKey = "VirtPushEnvironment"
@@ -167,6 +169,13 @@ public enum PushPlan {
     /// The server's answer to `POST push-token`: kept (2xx: the mark is remembered) or not.
     public static func kept(status: Int) -> Bool { (200..<300).contains(status) }
 
+    /// After a POST: its mark is remembered only when the server kept it, nobody left while it was on its way (leaving
+    /// cancels it), and the page still has the session it went with. Leaving deletes the token it was posting either way
+    /// (`tokensToDelete`), so a POST that lands after a sign-out is never left on the server.
+    public static func remembers(status: Int, cancelled: Bool, sameSession: Bool) -> Bool {
+        kept(status: status) && !cancelled && sameSession
+    }
+
     /// After a send that wasn't kept: only no answer at all (no signal) is tried again this launch, the next time Virt
     /// comes forward or a sign-in happens. Any other answer (a 404: Friends isn't open to that account; a 401, a 429, a
     /// 5xx, a redirect) waits quietly for the next launch, so a phone never asks again and again (the server takes 20 an
@@ -176,16 +185,21 @@ public enum PushPlan {
     // MARK: - Leaving
 
     /// A sign-out, a deleted account or a session that ran out: the token is deleted on the server with the leaving
-    /// session first (best effort, `leaveTimeout`), then the phone forgets what was sent. Asked to sign in again (the same
-    /// person, the page's data kept): nothing (the next session's mark is new, so the token is sent again with it).
+    /// session (best effort, in the background, `leaveTimeout`), and the phone forgets what was sent at once. Asked to
+    /// sign in again (the same person, the page's data kept): nothing (the next session's mark is new, so the token is
+    /// sent again with it).
     public static func deletesToken(after leave: AccountPlan.Leave) -> Bool { !leave.keepsPageData }
 
-    /// The token to delete when leaving: the one the server took last (`PushSent`, kept on the phone, so it's known even
-    /// before iOS hands it over this launch, or with notifications turned off since). Nothing sent and kept: nothing to
-    /// delete (Delete account deletes it before the account, so the sign-out after it finds nothing).
-    public static func tokenToDelete(kept: PushSent?) -> String? {
-        guard let t = kept?.token, isToken(t) else { return nil }
-        return t
+    /// The tokens to delete when leaving, each once: the one a POST on its way was sending (leaving cancels it, but the
+    /// server may have taken it already), then the one the server took last (`PushSent`, kept on the phone, so it's
+    /// known even before iOS hands it over this launch, or with notifications turned off since). Nothing on its way and
+    /// nothing kept: nothing to delete (Delete account deletes it before the sign-out after it, which finds nothing).
+    public static func tokensToDelete(kept: PushSent?, posting: String?) -> [String] {
+        var out: [String] = []
+        for t in [posting, kept?.token] {
+            if let t, isToken(t), !out.contains(t) { out.append(t) }
+        }
+        return out
     }
 
     // MARK: - A tapped push
