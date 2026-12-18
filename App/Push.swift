@@ -103,7 +103,7 @@ import VirtCore
     /// For the test build's status line: "push allowed · token abababab · posts 1 sandbox build 1 · deletes 0 · cleared 0 · tap /friends".
     var status: String {
         PushPlan.statusLine(permission: permission, token: token, posts: posts, lastPost: lastPost, deletes: deletes, cleared: cleared)
-            + " · tap \(tapNote)" + (registerFailed ? " · register failed" : "")
+            + " · tap \(tapNote)" + (registerFailed ? " · register error" : "")
     }
 
     private var signedIn: Bool {
