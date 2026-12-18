@@ -9,7 +9,7 @@ import WebKit
 /// of it) through a friend's (Account.swift), with the `kinetic` bridge, the sign-in kept inside the app, pull to refresh, a plain offline screen
 /// with Retry, and the status bar matched to the page. With no door yet, the first screen (DoorsView) asks.
 final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, PageCommands, PrefsPage,
-                             FastingDoor {
+                             FastingDoor, PushDoor {
     private var web: WKWebView!
     private let statusBack = UIView()
     private let refresher = UIRefreshControl()
@@ -37,6 +37,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private var guest = false
     /// For fasting (FastingDoor): a guest never has it.
     var isGuest: Bool { guest }
+    /// For Friends' push (PushDoor, App/Push.swift): the session the page was handed on the friends' door, never a
+    /// guest's (a guest has none) or the studio door's.
+    var pushSession: FriendSession? { door == .friend && !guest ? friendSession : nil }
+    /// Training's address now, for Friends' clearing (its `#friends`); nil while another page is up.
+    var pageURL: URL? { onTraining ? web?.url : nil }
     private var startURL: URL {
         if let o = startOverride { return o }
         if bundled { return guest ? Navigation.bundledGuestHome : Navigation.bundledHome }
@@ -167,12 +172,17 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
         // the status bar takes the page's color (its theme color, or the color behind the page)
         observers.append(web.observe(\.themeColor, options: [.new]) { [weak self] _, _ in self?.matchStatusBar() })
-        observers.append(web.observe(\.url, options: [.new]) { [weak self] _, _ in self?.updateStatusLine() })
+        observers.append(web.observe(\.url, options: [.new]) { [weak self] _, _ in
+            self?.updateStatusLine()
+            // the page moved to Friends (its #friends) with Virt in front: Friends' delivered notifications go
+            PushHub.shared.pageMoved()
+        })
 
         showSplash()
         Engine.shared.page = self
         PrefsHub.shared.page = self
         FastingHub.shared.doors = self
+        PushHub.shared.doors = self
         if testing { addTestStatus() }
         pickDoor()
     }
@@ -257,6 +267,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         door = d
         if d == .tyler { DoorStore.studioUsed = true }
         installScripts()
+        // Friends' push: registered if iOS allows it, and the token goes with this session (App/Push.swift)
+        PushHub.shared.doorChanged()
         guard d != nil else { return showDoors(note: note) }
         hideDoors()
         startTraining()
@@ -329,6 +341,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         FastingHub.shared.clear()
         door = .friend
         installScripts()
+        // a guest has no push (PushPlan.tellsPage): the page's pushAllowed is left out
+        PushHub.shared.doorChanged()
         hideDoors()
         loadStart()
         updateStatusLine()
@@ -358,8 +372,10 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         prefsStale = false
         // with `links` on every load, and `scan` when this phone can scan a friend's code (App/Scanner.swift), never on
         // a guest's page (VirtCore's ScanPlan.tellsPage: a guest's scanCode is ignored)
+        // and `push` on the friends' door, never a guest's page or the studio door's (VirtCore's PushPlan.tellsPage)
         ucc.addUserScript(WKUserScript(source: PageStart.script(build: BundleStore.shared.build, prefs: prefs,
-                                                                         scan: ScanPlan.tellsPage(canScan: ScanSupport.canScan, guest: guest)),
+                                                                         scan: ScanPlan.tellsPage(canScan: ScanSupport.canScan, guest: guest),
+                                                                         push: PushPlan.tellsPage(door: door, guest: guest)),
                                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let bundled = self.bundled
         // bundled: the page is told where its API is, and the session goes to the bundle's own page as well
@@ -468,6 +484,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         friendSession = next
         HandedMemory.last = next.isVirt ? AccountPlan.Use.virt : AccountPlan.Use.old
         installScripts()
+        // the push token goes with the new session (its mark is new)
+        PushHub.shared.doorChanged()
         web.stopLoading()
         // where it is once it has shown something; from the start while its first load is still going (a reload then
         // would load the empty starting document, with no session) or on about:blank (VirtCore's AccountPlan.pageLoad)
@@ -517,10 +535,14 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             let held = FriendKeeper.load()
             FriendKeeper.forget(why.forgets)
             HandedMemory.last = nil
-            if why.signsOutOnServer {
-                var tokens = Set<String>()
-                let each = [held.virt, held.old, session].compactMap { $0 }.filter { tokens.insert($0.token).inserted }
-                Task { for s in each { await FriendAPI.signOut(s) } }
+            var tokens = Set<String>()
+            let each = why.signsOutOnServer ? [held.virt, held.old, session].compactMap { $0 }.filter { tokens.insert($0.token).inserted } : []
+            // Friends' push token is deleted on the server first, with the leaving session (VirtCore's
+            // PushPlan.deletesToken: a sign-out, a delete, a session that ran out; best effort), then on a sign-out or
+            // after a delete each session is ended on the server as well, best-effort
+            Task {
+                await PushHub.shared.leave(session, why: why)
+                for s in each { await FriendAPI.signOut(s) }
             }
             if why.keepsPageData { break }
             let all = WKWebsiteDataStore.allWebsiteDataTypes()
@@ -606,7 +628,12 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                 return .notDeleted
             }
         }
+        // Friends' push token goes first, with the session the page has (best effort), so nothing is sent to a deleted
+        // account's phone; a delete that doesn't go through sends it again
+        await PushHub.shared.leave(page, why: .deleted)
         let answer = await FriendAPI.delete(session, authorizationCode: code)
+        // a delete that didn't go through: the push token goes back to the server with the session the page has
+        if answer != .deleted { PushHub.shared.doorChanged() }
         guard answer == .deleted else { return answer }
         if door == .friend { leaveDoor(why: .deleted) } else { FriendKeeper.forget(AccountPlan.Leave.deleted.forgets) }
         return .deleted
@@ -617,7 +644,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         removeError()
         hideDoors()
         // a friend's link waiting for the sign-in: the first screen says what it's for, when it has nothing else to say
-        let said = note ?? (LinkInbox.current() != nil ? LinkPlan.signInNote : nil)
+        // (a held "/friends" from a push says nothing: PageLink.asksToSignIn)
+        let said = note ?? (LinkInbox.current().map { PageLink.asksToSignIn($0.path) } == true ? LinkPlan.signInNote : nil)
         let host = UIHostingController(rootView: DoorsView(opened: { [weak self] d in
             DoorStore.choose(d)
             self?.openDoor(d)
@@ -843,6 +871,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         case .openAppSettings:
             // Virt's own page in Settings, where Camera is (the page heard camera-off from a scan)
             if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+        case .pushAsk:
+            // the person turned Friends' invites on: the one moment push may ask iOS (the friends' door, never a guest)
+            if PushPlan.tellsPage(door: door, guest: guest) { PushHub.shared.ask() }
         }
     }
 
@@ -940,7 +971,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         guard let held = LinkInbox.current(), linkInFlight != held.path,
               LinkPlan.handsOver(door: door, hasSession: friendSession != nil, guest: guest, pageSpoke: listening.spoke,
                                  firstScreenUp: doorsHost != nil),
-              let script = FriendLink.eventScript(path: held.path) else { return }
+              let script = PageLink.eventScript(path: held.path) else { return }
         linkInFlight = held.path
         web.evaluateJavaScript(script) { [weak self] _, error in
             guard let self else { return }
@@ -951,6 +982,16 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             }
             self.updateStatusLine()
         }
+    }
+
+    /// A tapped Friends push's path ("/friends" or a friend's link; PushHub, VirtCore's `PushPlan.tapStep`): held and
+    /// handed to the page as `kinetic:link` with the held link's rules, only for someone signed in on the friends' door
+    /// (never a guest's page, and never the first screen's "Sign in to add your friend.").
+    func openFromPush(_ path: String) {
+        guard LinkPlan.signedIn(door: door, hasSession: friendSession != nil, guest: guest) else { return }
+        LinkInbox.hold(path)
+        handOverLink()
+        updateStatusLine()
     }
 
     /// The page's `scanCode` (VirtCore's `ScanPlan`): Virt's own scanner, full screen, for someone signed in. iOS asks
@@ -1421,6 +1462,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // a friend's link (held on the phone, or none) and the scanner (Dec 17, 2026)
         let link = LinkInbox.current() != nil ? "held" : "none"
         l.text = (l.text ?? "") + " · link \(link) · links sent \(linksSent) · scan \(scanNote)"
+        // Friends' push (Dec 18, 2026): iOS's setting, the token, what would be sent, and the last tap
+        l.text = (l.text ?? "") + " · " + PushHub.shared.status
         view.bringSubviewToFront(l.superview ?? l)
     }
 }

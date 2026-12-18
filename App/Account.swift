@@ -215,10 +215,12 @@ enum FriendAPI {
 
     /// The status (0: no answer) and body. Both app headers: Virt's paths read `x-virt-app`, the old path
     /// `x-t2p-app` (Virt's own accounts take either). Never a cached answer, and never a redirect (`NoRedirects`).
-    static func send(_ url: URL, method: String = "POST", body: Data? = nil, token: String? = nil) async -> (Int, Data) {
+    /// `timeout`: 15 s, or shorter for a best-effort call nobody waits on (a sign-out's push token DELETE, 5 s).
+    static func send(_ url: URL, method: String = "POST", body: Data? = nil, token: String? = nil,
+                     timeout: TimeInterval = 15) async -> (Int, Data) {
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.timeoutInterval = 15
+        req.timeoutInterval = timeout
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("application/json", forHTTPHeaderField: "accept")
         req.setValue(appVersion, forHTTPHeaderField: "x-virt-app")

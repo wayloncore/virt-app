@@ -277,6 +277,7 @@ final class VirtUITests: XCTestCase {
         sleep(2)
         XCTAssertTrue(web.staticTexts["link: none"].exists, "a guest's page isn't handed the link")
         XCTAssertTrue(web.staticTexts["links: yes, scan: no"].exists, "a guest's page isn't told it could scan, on a phone that can")
+        XCTAssertTrue(web.staticTexts["push: no"].exists, "nor push (Dec 18, 2026)")
         XCTAssertTrue(status(app).contains("door friend guest"), status(app))
         XCTAssertTrue(status(app).contains("link held · links sent 0"), "kept on the phone for the sign-in: \(status(app))")
     }
@@ -347,6 +348,92 @@ final class VirtUITests: XCTestCase {
         page.buttons["Scan code"].tap()
         XCTAssertTrue(page.staticTexts["scan: camera-off"].waitForExistence(timeout: 8), status(off))
         XCTAssertFalse(off.buttons["scan-cancel"].exists, "no scanner without the camera")
+    }
+
+    // MARK: - Friends' push (Dec 18, 2026; docs/push-2026-12.md)
+
+    /// `-uitest-push` stands in for iOS (a made-up permission, question and token) and the test build sends nothing: the
+    /// status line counts what would go to the server. The page is told `push`; Virt never asks on its own; the page's
+    /// `pushAsk` asks, registers and sends the token once (the page hears `pushAllowed: true`); the next launch, already
+    /// allowed, registers without asking and doesn't send it again; signing out deletes it and forgets it, so the next
+    /// sign-in sends it again.
+    func testPushAskSendsTheTokenOnceAndSigningOutDeletesIt() {
+        let token = "uitestfriendsession0123456789"
+        let app = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_FRIEND_TOKEN": token],
+                         args: ["-uitest-door-friend", "-uitest-push"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), "the stand-in page: \(status(app))")
+        XCTAssertTrue(web.staticTexts["push: yes"].exists, "kineticApp.push on the friends' door")
+        XCTAssertTrue(waitStatus(app, contains: "push not asked · token none · posts 0", 10), status(app))
+        sleep(2)
+        XCTAssertTrue(status(app).contains("push not asked · token none · posts 0"), "never asks or registers on its own: \(status(app))")
+        web.buttons["Turn on invites"].tap()
+        XCTAssertTrue(web.staticTexts["pushAllowed: true"].waitForExistence(timeout: 15), "the ask's answer: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "push allowed · token abababab · posts 1 sandbox build 1 · deletes 0"),
+                      "the token sent once, with this build's environment: \(status(app))")
+        sleep(1)
+        shot("push-allowed")
+
+        // already allowed: registered at launch with no question, and not sent again (the same token, session and build)
+        app.terminate()
+        let again = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_FRIEND_TOKEN": token, "VIRT_PUSH_PERMISSION": "allowed"],
+                           args: ["-uitest-door-friend", "-uitest-push"], reset: false)
+        XCTAssertTrue(pageUp(again), status(again))
+        XCTAssertTrue(waitStatus(again, contains: "push allowed · token abababab · posts 0"), "registered, not sent again: \(status(again))")
+        XCTAssertTrue(again.webViews["studio"].staticTexts["pushAllowed: true"].waitForExistence(timeout: 10), status(again))
+
+        // signing out deletes it on the server and forgets it: the next sign-in sends it again
+        again.buttons["dbg-settings"].tap()
+        let signOut = again.buttons["switch-sign-in"]
+        XCTAssertTrue(signOut.waitForExistence(timeout: 8), "Virt's settings sheet")
+        signOut.tap()
+        let leave = again.alerts["Sign out of Virt?"]
+        XCTAssertTrue(leave.waitForExistence(timeout: 8))
+        leave.buttons["Sign out"].tap()
+        XCTAssertTrue(again.staticTexts["welcome-line"].waitForExistence(timeout: 15), "signed out: the first screen")
+        sleep(2)
+        again.terminate()
+        let next = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_FRIEND_TOKEN": token, "VIRT_PUSH_PERMISSION": "allowed"],
+                          args: ["-uitest-door-friend", "-uitest-push"], reset: false)
+        XCTAssertTrue(pageUp(next), status(next))
+        XCTAssertTrue(waitStatus(next, contains: "push allowed · token abababab · posts 1"), "forgotten on sign-out, so sent again: \(status(next))")
+    }
+
+    /// A tapped Friends push (`VIRT_TEST_PUSH_TAP` stands in for one, through the same code as a real tap): its `p` reaches
+    /// the page as `kinetic:link` through the held link, at a cold launch (held until the page's first message) and with
+    /// the page up; a `p` that isn't Friends or a friend's link is ignored. The page moving to Friends clears Friends'
+    /// delivered notifications.
+    func testATappedPushReachesThePage() {
+        let token = "uitestfriendsession0123456789"
+        let tap = { (p: String) in #"{"aps":{"alert":{"title":"Sam","body":"wants to be friends"},"thread-id":"virt.friends"},"p":"\#(p)"}"# }
+        let app = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_FRIEND_TOKEN": token, "VIRT_TEST_PUSH_TAP": tap("/friends")],
+                         args: ["-uitest-door-friend"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), status(app))
+        XCTAssertTrue(web.staticTexts["link: /friends"].waitForExistence(timeout: 10), "a cold launch's tap reached the page: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "link none · links sent 1"), "handed over once: \(status(app))")
+        XCTAssertTrue(status(app).contains("tap /friends"), status(app))
+        // the page on Friends, Virt in front: Friends' delivered notifications go
+        web.buttons["Friends tab"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "cleared 1", 8), status(app))
+        sleep(1)
+        shot("push-tap-friends")
+
+        // with the page up: a path that isn't Friends or a friend's link is ignored
+        app.terminate()
+        let bad = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_FRIEND_TOKEN": token, "VIRT_TEST_PUSH_TAP": tap("/profile"),
+                               "VIRT_TEST_PUSH_AFTER": "4"], args: ["-uitest-door-friend"])
+        XCTAssertTrue(pageUp(bad), status(bad))
+        XCTAssertTrue(waitStatus(bad, contains: "tap ignored", 15), status(bad))
+        XCTAssertTrue(bad.webViews["studio"].staticTexts["link: none"].exists)
+        XCTAssertTrue(status(bad).contains("links sent 0"), status(bad))
+
+        // with the page up: a friend's link from a push goes straight to it
+        bad.terminate()
+        let warm = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_FRIEND_TOKEN": token, "VIRT_TEST_PUSH_TAP": tap("/f/Ab12-cd?s=x_Y-9"),
+                                "VIRT_TEST_PUSH_AFTER": "4"], args: ["-uitest-door-friend"])
+        XCTAssertTrue(pageUp(warm), status(warm))
+        XCTAssertTrue(warm.webViews["studio"].staticTexts["link: /f/Ab12-cd?s=x_Y-9"].waitForExistence(timeout: 15), status(warm))
     }
 
     // MARK: - Training's screens inside the app (tyleralocke#822)
@@ -1364,6 +1451,10 @@ final class VirtUITests: XCTestCase {
     <p><button onclick="post({ type: 'scanCode' })" style="font-size: 18px; padding: 10px 18px; border: 1px solid #f2bd6b; border-radius: 12px; background: none; color: #f2bd6b">Scan code</button></p>
     <p id="link">link: none</p>
     <p id="scan">scan: none</p>
+    <p id="push">push: no</p>
+    <p><button onclick="post({ type: 'pushAsk' })" style="font-size: 16px; padding: 8px 14px">Turn on invites</button>
+    <button onclick="location.hash = 'friends'" style="font-size: 16px; padding: 8px 14px">Friends tab</button></p>
+    <p id="allowed">pushAllowed: none</p>
     <script>
     const t = [window.VIRT_SESSION, window.T2P_SESSION].find((v) => typeof v === 'string' && /^[A-Za-z0-9]{16,200}$/.test(v));
     try { delete window.VIRT_SESSION; delete window.T2P_SESSION; } catch (e) {}
@@ -1378,6 +1469,11 @@ final class VirtUITests: XCTestCase {
       const d = e.detail || {};
       document.getElementById('scan').textContent = 'scan: ' + (d.path || (d.cancelled ? 'cancelled' : d.error || 'none'));
     });
+    // Friends' push (Dec 18, 2026): kineticApp.push, and pushAllowed from kineticApp.prefs and each kinetic:prefs
+    document.getElementById('push').textContent = 'push: ' + (k.push === true ? 'yes' : 'no');
+    const allowed = (p) => { if (p && typeof p.pushAllowed === 'boolean') document.getElementById('allowed').textContent = 'pushAllowed: ' + p.pushAllowed; };
+    allowed(k.prefs);
+    addEventListener('kinetic:prefs', (e) => allowed(e.detail));
     // Training's first message as it opens, after its listeners (with kineticApp.links, `ready`; tyleralocke #1060): a
     // link held on the phone comes after it
     post({ type: 'ready' });

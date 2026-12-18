@@ -370,6 +370,9 @@ import WidgetKit
         PrefsHub.shared.cameForward()
         // and fasting's notifications go in place again (none while iOS has them off)
         FastingHub.shared.cameForward()
+        // Friends' push: registered again if iOS allows it (never asked here), and Friends' delivered notifications go if
+        // the page is on Friends (App/Push.swift)
+        PushHub.shared.cameForward()
     }
 
     // MARK: - The screen kept awake (only in the workout)
@@ -875,15 +878,26 @@ final class AlertPresenter: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        let id = notification.request.identifier
-        // the timer chimes itself while the app is open, and a reminder isn't needed with Virt already open
-        completionHandler(TimerAlerts.isTimer(id) || id.hasPrefix(ReminderPlan.prefix) ? [] : [.banner, .sound])
+        let request = notification.request
+        // the timer chimes itself while the app is open, a reminder isn't needed with Virt already open, and a Friends
+        // push shows on the page's own live banner (VirtCore's ForegroundShow); fasting's show as before
+        let shows = ForegroundShow.shows(identifier: request.identifier, thread: request.content.threadIdentifier,
+                                         remote: request.trigger is UNPushNotificationTrigger)
+        completionHandler(shows ? [.banner, .sound] : [])
     }
 
-    /// A reminder's buttons: Move it (an hour later, without opening Virt), Start, or a tap (opens to today).
+    /// A reminder's buttons: Move it (an hour later, without opening Virt), Start, or a tap (opens to today). A tapped
+    /// Friends push opens its path on the page (PushHub).
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let request = response.notification.request
+        if PushPlan.isFriendsPush(thread: request.content.threadIdentifier, remote: request.trigger is UNPushNotificationTrigger) {
+            if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                tapped(userInfo: request.content.userInfo, thread: request.content.threadIdentifier,
+                       remote: request.trigger is UNPushNotificationTrigger)
+            }
+            return completionHandler()
+        }
         guard request.identifier.hasPrefix(ReminderPlan.prefix) else { return completionHandler() }
         let due = (request.trigger as? UNCalendarNotificationTrigger).flatMap { Calendar.current.date(from: $0.dateComponents) }
             ?? response.notification.date
@@ -897,5 +911,14 @@ final class AlertPresenter: NSObject, UNUserNotificationCenterDelegate {
             }
             completionHandler()
         }
+    }
+
+    /// A tapped Friends push: its `p`, read and checked here (VirtCore's `PushPlan.path(fromPush:)`: "/friends" or a
+    /// friend's link path), goes to PushHub, which hands it to the page only for someone signed in. The test build's
+    /// stand-in tap (VIRT_TEST_PUSH_TAP) comes through here too.
+    func tapped(userInfo: [AnyHashable: Any], thread: String, remote: Bool) {
+        guard PushPlan.isFriendsPush(thread: thread, remote: remote) else { return }
+        let path = PushPlan.path(fromPush: userInfo)
+        Task { @MainActor in PushHub.shared.tapped(path: path) }
     }
 }

@@ -714,8 +714,9 @@ final class FastingTests: XCTestCase {
                      "redrawWidget()"] {
             XCTAssertTrue(clear.contains(line), line)
         }
-        // nothing else in the app asks iOS for notifications but the reminders and this
-        for f in sources(["App", "Shared", "Widget"]) where !["App/Reminders.swift", "App/Fasting.swift"].contains(f.name) {
+        // nothing else in the app asks iOS for notifications but the reminders, this, and Friends' push on the page's own
+        // pushAsk (Dec 18, 2026; PushTests checks that one)
+        for f in sources(["App", "Shared", "Widget"]) where !["App/Reminders.swift", "App/Fasting.swift", "App/Push.swift"].contains(f.name) {
             XCTAssertFalse(f.text.contains("requestAuthorization("), f.name)
         }
         // the category is registered with the others (that call sets them all at once)

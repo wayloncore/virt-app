@@ -32,7 +32,8 @@ import VirtCore
     var current: AppPrefs {
         AppPrefs(sounds: SoundBoard.shared.enabled, soundStyle: SoundBoard.shared.style,
                  reminders: Reminders.shared.enabled == true, reminderLine: ReminderLine.short(Engine.shared.today),
-                 notifications: notificationsAllowed, notificationsAsked: notificationsAsked)
+                 notifications: notificationsAllowed, notificationsAsked: notificationsAsked,
+                 pushAllowed: PushHub.shared.pageAllowed)
     }
 
     /// Tells the page, if anything changed since it was last told (or always, with `force`).
@@ -57,6 +58,14 @@ import VirtCore
     /// already): the page's answer, `kinetic:prefs` with `notificationsAsked` and the real `notifications`, even when
     /// nothing changed.
     func answerFastingAsk() async {
+        await readNotifications()
+        update(force: true)
+    }
+
+    /// After Friends' push ask (the page's `pushAsk`, once iOS's question has closed and the token came or
+    /// `PushPlan.tokenWait` passed): the page's answer, `kinetic:prefs` with `notificationsAsked`, the real
+    /// `notifications` and `pushAllowed`, even when nothing changed.
+    func answerPushAsk() async {
         await readNotifications()
         update(force: true)
     }
