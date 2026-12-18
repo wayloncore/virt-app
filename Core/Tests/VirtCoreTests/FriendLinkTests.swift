@@ -225,6 +225,38 @@ final class FriendLinkTests: XCTestCase {
         XCTAssertTrue(shell.contains("pageSpoke: listening.spoke,"), "the handover reads it")
     }
 
+    /// The page's first word, `ready` (sent first with kineticApp.links, even on the website; tyleralocke #1060): the
+    /// page has spoken (a held link may go to it, after the next commit) and nothing more. It never reaches the board,
+    /// where any message is a sign of the workout (lastMessageAt: the screen kept awake, LiveWorkout, the Live Activity
+    /// between sets), and it's never proof a bundle works.
+    func testThePagesReadyOnlySaysItSpoke() throws {
+        XCTAssertTrue(BridgeMessage.isReady(object: ["type": "ready"]))
+        XCTAssertTrue(BridgeMessage.isReady(object: ["type": "ready", "links": true]), "extra fields don't matter")
+        XCTAssertFalse(BridgeMessage.isReady(object: ["type": "today"]))
+        XCTAssertFalse(BridgeMessage.isReady(object: "ready"))
+        XCTAssertFalse(AppRequest.isRequest(object: ["type": "ready"]))
+        XCTAssertFalse(BundleCheck.healthy(.unknown(type: "ready")), "never proof a bundle works")
+        // after a change of door, it counts only once the new page has committed
+        var p = PageListens()
+        p.doorChanged()
+        p.heard()
+        XCTAssertFalse(p.spoke)
+        p.loadStarted()
+        p.committed()
+        p.heard()
+        XCTAssertTrue(p.spoke)
+        // the shell: heard for the link first, then back with only pagePosted, before anything reaches the board
+        let shell = try XCTUnwrap(source("App/ShellController.swift"), "the app's sources aren't next to the package")
+        let handle = try XCTUnwrap(functionBody("@MainActor private func handle(", in: shell))
+        let heard = try XCTUnwrap(handle.range(of: "shell.pageSpokeForLinks()"))
+        let ready = try XCTUnwrap(handle.range(of: "if BridgeMessage.isReady(object: body) { return shell.pagePosted() }"))
+        let decode = try XCTUnwrap(handle.range(of: "BridgeMessage.decode(object: body)"))
+        let healthy = try XCTUnwrap(handle.range(of: "BundleCheck.healthy(m)"))
+        XCTAssertTrue(heard.upperBound < ready.lowerBound, "it counts as the page having spoken")
+        XCTAssertTrue(ready.upperBound < decode.lowerBound && ready.upperBound < healthy.lowerBound,
+                      "never the board (no workout sign) and never a bundle's proof")
+    }
+
     /// The text of the function whose line contains `marker`, up to its closing brace (four spaces in).
     func functionBody(_ marker: String, in src: String) -> String? {
         guard let start = src.range(of: marker),

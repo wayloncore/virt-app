@@ -261,6 +261,16 @@ public enum BridgeMessage: Equatable, Sendable {
         return d["type"] as? String == "settings"
     }
 
+    /// The page's first word, `{ type: 'ready' }` (with `kineticApp.links` the page sends it first, even on the website,
+    /// so a held friend's link has a message to wait for; tyleralocke #1060). It says the page is up and listens (a
+    /// held link may go to it, after the next commit: `PageListens`) and nothing more: never a sign of the workout (it
+    /// never reaches the board, so no screen kept awake, no live workout, no Live Activity between sets) and never
+    /// proof that a bundle works (`BundleCheck.healthy`). Not an Engine message.
+    public static func isReady(object: Any) -> Bool {
+        guard let d = object as? [String: Any] else { return false }
+        return d["type"] as? String == "ready"
+    }
+
     public static func decode(object: Any) -> BridgeMessage? {
         guard JSONSerialization.isValidJSONObject(object),
               let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
