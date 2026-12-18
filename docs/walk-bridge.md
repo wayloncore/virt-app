@@ -186,12 +186,16 @@ and waiting), only to Training's own page; anything else is a 404. `Cache-Contro
 `{ type: 'walk.map', id }`: the route on Apple's map (one line, a small dot at each end), read-only, with Done.
 Nothing if the route isn't there.
 
-### The live map (Tyler, Dec 18, 12:40 PM: "a simple map no extr bubbles ... incredibly intuitive")
-Apple's own standard map following you: one route line, a small plain dot where you started, and your position dot;
-nothing else on it (no markers, flag, start icon, heading cone, banners or pill). A small "Paused" while paused. The
-way back to you shows only after you've moved the map. The card: Time and Distance, big, side by side; the average
-mile under them; Pause (Resume, gold, when paused) and Finish (it asks once). Steps, the week line and `part` aren't
-shown (they're still accepted and checked, for the page's own screens).
+### The live map (Tyler, Dec 18: 12:40 PM "a simple map ... incredibly intuitive"; 1:40 and 1:46 PM, the sheet)
+Apple's own standard map, about 550 m across around you, following you: one route line, a small plain dot where you
+started, and your position dot; nothing else on it. A small "Paused" while paused. The way back to you shows only
+after you've moved the map. The numbers are a sheet with three heights, dragged or tapped, with Close at its top
+right to condense: small (time, distance, pause), middle (where it opens: Time and Distance, the average mile, Pause
+and Finish; Finish asks once) and full (also the splits so far, this mile's pace, steps and when it started; it
+covers the map, and everything keeps going). Time reads as a clock (24:18, "min" and "sec" small underneath);
+digits are tabular in fixed-width slots, so nothing moves as it ticks. On Finish the walk ends at once, the map zooms
+out to the whole route (just shows it with Reduce Motion) and holds it about a second, then the page's summary shows
+through. Steps, the week line and `part` are accepted and checked; only steps shows (full height).
 
 ### What follows the phone's Light or Dark setting
 The live map and the full-screen map (native), and the picture by its `theme`. Nothing else in Virt changes theme.
