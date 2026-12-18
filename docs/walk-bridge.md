@@ -186,16 +186,17 @@ and waiting), only to Training's own page; anything else is a 404. `Cache-Contro
 `{ type: 'walk.map', id }`: the route on Apple's map (one line, a small dot at each end), read-only, with Done.
 Nothing if the route isn't there.
 
-### The live map (Tyler, Dec 18: 12:40 PM "a simple map ... incredibly intuitive"; 1:40 and 1:46 PM, the sheet)
+### The live map (Tyler, Dec 18: 12:40 PM "a simple map"; 1:40 to 1:52 PM, the sheet)
 Apple's own standard map, about 550 m across around you, following you: one route line, a small plain dot where you
-started, and your position dot; nothing else on it. A small "Paused" while paused. The way back to you shows only
-after you've moved the map. The numbers are a sheet with three heights, dragged or tapped, with Close at its top
-right to condense: small (time, distance, pause), middle (where it opens: Time and Distance, the average mile, Pause
-and Finish; Finish asks once) and full (also the splits so far, this mile's pace, steps and when it started; it
-covers the map, and everything keeps going). Time reads as a clock (24:18, "min" and "sec" small underneath);
-digits are tabular in fixed-width slots, so nothing moves as it ticks. On Finish the walk ends at once, the map zooms
-out to the whole route (just shows it with Reduce Motion) and holds it about a second, then the page's summary shows
-through. Steps, the week line and `part` are accepted and checked; only steps shows (full height).
+started, and your position dot; nothing else on it. A small "Paused" while paused; the way back to you only after
+you've moved the map. At the top, always: back to the rest of Virt (top left; the walk keeps going and the page shows
+its strip) and Finish (top right; it asks once). The numbers are a sheet with exactly two states: Small, about the
+bottom 15 percent (time, distance, Pause), and Open, 80 percent (Time and Distance, the average mile, Pause, the latest
+six splits, this mile's pace, steps, when it started). One toggle at its top right says "Open" or "Close"; a drag
+settles to one of the two. It opens Small (the map is the screen) and remembers the last state for the walk. Time
+reads as a clock (24:18, "min" and "sec" small underneath); digits are tabular in fixed-width slots, so nothing moves
+as it ticks. On Finish the walk ends at once, the map zooms out to the whole route (just shows it with Reduce Motion)
+and holds it about a second, then the page's summary shows through.
 
 ### What follows the phone's Light or Dark setting
 The live map and the full-screen map (native), and the picture by its `theme`. Nothing else in Virt changes theme.

@@ -1124,34 +1124,31 @@ final class VirtUITests: XCTestCase {
         other.tap()
     }
 
-    /// The sheet's three heights (1:40 PM): screenshots of each, Close condensing, and the numbers' frames steady
-    /// across ticks in the slim row (tabular digits in fixed slots: a tick never moves them).
-    func sheetHeights(_ app: XCUIApplication, _ tone: String) {
-        let sheet = element(app, "walk-sheet")
-        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
-        XCTAssertEqual(sheet.value as? String, "middle", "it opens at the middle")
-        sleep(1)
-        shot("sheet-middle-\(tone)")
-        element(app, "walk-sheet-close").tap()
-        XCTAssertTrue(waitValue(sheet, "small"), "Close condenses it")
+    /// The sheet's two states (1:49 and 1:52 PM): it opens Small; the slim row's numbers stay put as they tick (tabular
+    /// digits in fixed slots); the one toggle opens it to 80 percent with everything, and closes it again.
+    func sheetStates(_ app: XCUIApplication, _ tone: String) {
+        let toggle = element(app, "walk-sheet")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "small", "it opens Small: the map is the screen")
+        XCTAssertEqual(toggle.label, "Open the numbers")
         sleep(1)
         shot("sheet-small-\(tone)")
         let time = element(app, "walk-time"), distance = element(app, "walk-distance")
-        var widths: Set<String> = []
+        var frames: Set<String> = []
         for _ in 0..<4 {
-            widths.insert("\(Int(time.frame.width)) \(Int(distance.frame.width)) \(Int(time.frame.minX))")
+            frames.insert("\(Int(time.frame.width)) \(Int(time.frame.minX)) \(Int(distance.frame.width)) \(Int(distance.frame.minX))")
             sleep(1)
         }
-        XCTAssertEqual(widths.count, 1, "the slim row's numbers never move as they tick: \(widths)")
-        sheet.tap()
-        XCTAssertTrue(waitValue(sheet, "middle"))
-        sheet.tap()
-        XCTAssertTrue(waitValue(sheet, "full"), "up to full: everything")
-        XCTAssertTrue(element(app, "walk-details").waitForExistence(timeout: 5))
+        XCTAssertEqual(frames.count, 1, "the numbers never move as they tick: \(frames)")
+        toggle.tap()
+        XCTAssertTrue(waitValue(toggle, "open"), "Open: everything")
+        XCTAssertTrue(element(app, "walk-pace").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "walk-details").exists)
+        XCTAssertTrue(element(app, "walk-finish").isHittable, "Finish stays at the top: the map's top always shows")
         sleep(1)
-        shot("sheet-full-\(tone)")
-        element(app, "walk-sheet-close").tap()
-        XCTAssertTrue(waitValue(sheet, "middle"))
+        shot("sheet-open-\(tone)")
+        toggle.tap()
+        XCTAssertTrue(waitValue(toggle, "small"))
     }
 
     func waitValue(_ e: XCUIElement, _ v: String, _ timeout: TimeInterval = 5) -> Bool {
@@ -1200,9 +1197,8 @@ final class VirtUITests: XCTestCase {
         XCTAssertNotEqual(time.label, t1, "the time moves")
         XCTAssertNotEqual(distance.label, d1, "the distance moves")
         XCTAssertTrue(distance.label.contains("kilometers"), distance.label)
-        XCTAssertTrue(element(app, "walk-pace").exists)
         shot("walk-or-run-live-dark")
-        sheetHeights(app, "dark")
+        sheetStates(app, "dark")
 
         // moving the map brings the way back to you; it goes once you're followed again
         let map = app.maps.firstMatch
@@ -1290,7 +1286,7 @@ final class VirtUITests: XCTestCase {
         sleep(8)
         XCTAssertTrue(element(app, "walk-distance").label.contains("miles"), element(app, "walk-distance").label)
         shot("walk-or-run-live-light")
-        sheetHeights(app, "light")
+        sheetStates(app, "light")
         element(app, "walk-pause").tap()
         XCTAssertTrue(waitStatus(app, contains: "walk paused"), status(app))
         sleep(1)
