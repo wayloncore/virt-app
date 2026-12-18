@@ -385,14 +385,18 @@ public enum PageStart {
     /// this Virt can do; every door gets both (a guest's page never needs fasting, and it's harmless there).
     /// `prefs`: Virt's settings for the You tab (`AppPrefs`), as `kineticApp.prefs`. That object itself isn't frozen:
     /// each `kinetic:prefs` event brings it up to date in place. Without it, the script is exactly as before.
-    public static func script(build: Int, prefs: AppPrefs? = nil) -> String {
+    /// `links` (Dec 17, 2026, FriendLink.swift): this Virt hands a friend's link to the page as `kinetic:link`; every
+    /// load. `scan`: this phone can scan a friend's code (`{ type: 'scanCode' }`); left out when it can't.
+    public static func script(build: Int, prefs: AppPrefs? = nil, scan: Bool = false) -> String {
         let prefsLine = prefs.map { "\n    app.prefs = \($0.json);" } ?? ""
+        let scanLine = scan ? "\n    app.scan = true;" : ""
         return """
         (() => {
           try {
             const app = { app: 'virt', version: 2, sounds: ['lead-in', 'zero', 'set', 'finish'], settings: true, build: \(build) };
             app.walks = true;
             app.fasting = true;
+            app.links = true;\(scanLine)
             if (location.protocol === '\(Navigation.bundleScheme):') app.bundled = true;\(prefsLine)
             window.kineticApp = Object.freeze(app);
           } catch (e) {}

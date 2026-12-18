@@ -13,7 +13,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if ProcessInfo.processInfo.arguments.contains("-uitest-reset") {
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
             for k in [Reminders.Key.enabled, Reminders.Key.movedTo, SoundBoard.Key.enabled, SoundBoard.Key.style, SharedStore.localKey,
-                      SharedStore.localFastingKey, TimerBoard.Snapshot.key, LiveWorkout.Memory.key, PendingLogs.key] {
+                      SharedStore.localFastingKey, TimerBoard.Snapshot.key, LiveWorkout.Memory.key, PendingLogs.key, PendingLink.key] {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             DoorStore.forget()
@@ -76,6 +76,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let ws = scene as? UIWindowScene else { return }
+        // a friend's link that opened Virt (a cold launch): held before Training starts, so the page gets it after its
+        // first message, and a signed-out phone's first screen says what it's for
+        for a in options.userActivities { if let path = Self.friendPath(a) { LinkInbox.hold(path) } }
+        #if DEBUG
+        // the test build: VIRT_TEST_LINK stands in for iOS opening Virt with that link (the simulator's unsigned build
+        // has no Associated Domains)
+        if ProcessInfo.processInfo.arguments.contains("-uitest"), let s = ProcessInfo.processInfo.environment["VIRT_TEST_LINK"],
+           let u = URL(string: s), let path = FriendLink.path(from: u) {
+            LinkInbox.hold(path)
+        }
+        #endif
         let w = UIWindow(windowScene: ws)
         let s = ShellController()
         w.rootViewController = s
@@ -96,6 +107,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
         if let url = contexts.first?.url { open(url) }
+    }
+
+    /// A friend's link while Virt is running (a warm launch): held, and handed to the page now if it can take it.
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        guard let path = Self.friendPath(userActivity) else { return }
+        if let shell { shell.linkArrived(path) } else { LinkInbox.hold(path) }
+    }
+
+    /// A universal link's path, if it's a friend's (VirtCore's FriendLink: https on app.virtstrength.com or
+    /// virtstrength.com, /f/ and a code, and an optional s). Anything else is ignored.
+    private static func friendPath(_ a: NSUserActivity) -> String? {
+        guard a.activityType == NSUserActivityTypeBrowsingWeb, let url = a.webpageURL else { return nil }
+        return FriendLink.path(from: url)
     }
 
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
