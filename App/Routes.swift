@@ -103,6 +103,23 @@ import VirtCore
         note = "account deleted"
     }
 
+    /// Routes kept under this person's earlier marks move under their mark now (a route already there stays). Then
+    /// the empty folders go. Cheap when there's nothing to move: one look at each folder.
+    func adopt(from marks: [String], to mark: String) {
+        guard RouteOwner.isMark(mark) else { return }
+        for m in marks where m != mark {
+            for f in RoutePlan.Folder.allCases {
+                guard let from = folder(f, m), let to = folder(f, mark), fm.fileExists(atPath: from.path) else { continue }
+                try? fm.createDirectory(at: to, withIntermediateDirectories: true)
+                for n in names(in: from) where !fm.fileExists(atPath: to.appendingPathComponent(n).path) {
+                    try? fm.moveItem(at: from.appendingPathComponent(n), to: to.appendingPathComponent(n))
+                }
+                try? fm.removeItem(at: from)
+                note = "moved"
+            }
+        }
+    }
+
     /// The test build's reset: every route on the phone.
     func forgetAll() {
         guard let root else { return }
@@ -132,6 +149,30 @@ import VirtCore
                 if gone.count == list.count { try? fm.removeItem(at: dir) }
             }
         }
+        boundPictures(root)
+    }
+
+    /// The pictures' cache stays bounded by size, the oldest routes' pictures first (VirtCore's
+    /// `RoutePlan.picturesToDrop`); they're drawn again if asked for. Reads sizes only, never file dates.
+    private func boundPictures(_ root: URL) {
+        var all: [(name: String, finishedAt: Double, bytes: Int)] = []
+        var where_: [String: URL] = [:]
+        for f in RoutePlan.Folder.allCases {
+            let base = root.appendingPathComponent(f.rawValue, isDirectory: true)
+            for mark in names(in: base) {
+                let dir = base.appendingPathComponent(mark, isDirectory: true)
+                for n in names(in: dir) where n.hasSuffix(".png") {
+                    let url = dir.appendingPathComponent(n)
+                    let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                    let id = RoutePlan.routeID(ofFile: n) ?? ""
+                    let at = KeptRoute.decode(try? Data(contentsOf: dir.appendingPathComponent(RoutePlan.fileName(id: id))))?.finishedAt ?? 0
+                    let key = url.path
+                    all.append((key, at, bytes))
+                    where_[key] = url
+                }
+            }
+        }
+        for k in RoutePlan.picturesToDrop(all) { if let u = where_[k] { try? fm.removeItem(at: u) } }
     }
 
     /// For the test build's status line: the signed-in account's routes, kept and waiting.

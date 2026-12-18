@@ -345,6 +345,47 @@ final class WalkOrRunTests: XCTestCase {
         XCTAssertEqual(FriendSession.decode(try XCTUnwrap(signedIn.encoded()))?.accountMark, "not a mark")
     }
 
+    /// The server's own account id is the mark once it's known (sign-in, exchange and `me` all name it), the same for
+    /// every session of that account; the owner has one fixed mark; the marks before it are listed for the move.
+    func testTheServersAccountIdIsTheMark() throws {
+        let virtToken = "Vacct" + String(repeating: "d", count: 64)
+        let body = Data(#"{"ok":true,"account":{"id":"acct_7Hq2","name":"Sam","created":1},"token":"\#(virtToken)","expires":9999999999999}"#.utf8)
+        guard case .signedIn(let s) = VirtAccount.outcome(status: 200, body: body) else { return XCTFail("signed in") }
+        let m = try XCTUnwrap(RouteOwner.idMark("acct_7Hq2", path: "virt"))
+        XCTAssertEqual(s.accountMark, m)
+        XCTAssertEqual(RouteOwner.mark(of: s), m)
+        XCTAssertFalse(m.contains("acct_7Hq2"), "a salted hash, never the id or a token")
+        XCTAssertNotEqual(m, RouteOwner.idMark("acct_7Hq2", path: "players"), "the old path's ids are another space")
+        // another session of the same account (a new sign-in on this phone): the same mark
+        let again = Data(#"{"ok":true,"account":{"id":"acct_7Hq2","name":"Sam"},"token":"Vacct\#(String(repeating: "e", count: 64))"}"#.utf8)
+        guard case .signedIn(let s2) = VirtAccount.outcome(status: 200, body: again) else { return XCTFail("signed in") }
+        XCTAssertEqual(RouteOwner.mark(of: s2), m)
+        XCTAssertEqual(RouteOwner.accountID(in: Data(#"{"ok":true,"account":{"id":42}}"#.utf8)), "42")
+        XCTAssertNil(RouteOwner.accountID(in: Data(#"{"ok":true}"#.utf8)))
+        // a session from before (an Apple mark, or none) learns the id from `me`: its old marks are listed after it
+        var before = FriendSession(token: virtToken, name: "Sam")
+        before.accountMark = RouteOwner.appleMark(user: "001234.abcdef.0942")
+        let after = RouteOwner.marked(before, answer: Data(#"{"ok":true,"account":{"id":"acct_7Hq2"}}"#.utf8))
+        XCTAssertEqual(RouteOwner.marks(of: after).first, m)
+        XCTAssertTrue(RouteOwner.marks(of: after).contains(try XCTUnwrap(before.accountMark)), "the Apple mark's routes move too")
+        XCTAssertEqual(RouteOwner.marked(after, answer: Data(#"{"account":{"id":"acct_7Hq2"}}"#.utf8)), after, "known already: unchanged")
+        XCTAssertEqual(RouteOwner.marks(of: before).count, 2)
+        // the owner: one fixed mark, whatever the session
+        let owner = FriendSession(token: String(repeating: "f3", count: 20), name: "T", owner: true)
+        XCTAssertEqual(RouteOwner.mark(door: .friend, guest: false, session: owner), RouteOwner.ownerMark)
+        XCTAssertEqual(RouteOwner.marked(owner, answer: body), owner, "the owner's mark never changes")
+        XCTAssertEqual(RouteOwner.marks(of: owner).first, RouteOwner.ownerMark)
+    }
+
+    /// The pictures' cache stays bounded: past the limit, the oldest routes' pictures go first, down to the target.
+    func testThePictureCacheIsBounded() {
+        let mb = 1_024 * 1_024
+        XCTAssertEqual(RoutePlan.picturesToDrop([("a.png", 1, 10 * mb), ("b.png", 2, 10 * mb)]), [])
+        let many = (0..<10).map { (name: "r\($0).png", finishedAt: Double(100 - $0), bytes: 6 * mb) }
+        let gone = RoutePlan.picturesToDrop(many)
+        XCTAssertEqual(gone, ["r9.png", "r8.png", "r7.png", "r6.png", "r5.png", "r4.png"], "oldest first, down to 24 MB")
+    }
+
     func testAKeptRouteFromAWalk() throws {
         var w = mi()
         var route: [[Double]] = []

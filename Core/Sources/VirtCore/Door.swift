@@ -89,6 +89,9 @@ public struct FriendSession: Codable, Equatable, Sendable {
     /// (`RouteOwner.appleMark`), never a token. nil for a session signed in before this build (`RouteOwner.mark` then
     /// works one out from the session). Added field (optional).
     public var accountMark: String?
+    /// Marks this account's routes were kept under before (an Apple mark, an old session's), so they move under
+    /// `accountMark` when it opens (`RouteOwner.marks`). At most 8. Added field (optional).
+    public var marksBefore: [String]?
 
     public init(token: String, name: String, expires: Double? = nil, owner: Bool? = nil, from: String? = nil, accountMark: String? = nil) {
         self.token = token
@@ -170,7 +173,8 @@ public enum FriendSignIn {
             if let t = j["token"] as? String, tokenOk(t) {
                 let e = j["expires"]
                 let expires = (e as? Double) ?? (e as? Int).map(Double.init) ?? (e as? NSNumber)?.doubleValue
-                return .signedIn(FriendSession(token: t, name: account?["name"] as? String ?? "", expires: expires))
+                // the account's mark for what Virt keeps on this phone (walk or run's routes): from the server's id
+                return .signedIn(RouteOwner.marked(FriendSession(token: t, name: account?["name"] as? String ?? "", expires: expires), answer: body))
             }
             return .failed("Couldn't sign in. Try again.")
         }

@@ -445,11 +445,16 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// `me` on the session's own path. A Virt session the server says is gone tries the old session on the old path
     /// before anyone is signed out (VirtCore's `AccountPlan.afterCheck`, `afterOldCheck`).
     private func check(_ s: FriendSession) async {
-        let answer = await FriendAPI.check(s)
+        let (answer, body) = await FriendAPI.me(s)
         guard door == .friend, friendSession == s else { return }
         let (old, _) = Self.usableSessions()
         switch AccountPlan.afterCheck(using: s.isVirt ? .virt : .old, answer: answer, hasOld: old != nil, oldIsOwner: old?.isOwner == true) {
         case .fine:
+            // the account is known: its mark from the server's id, kept on the session, and its routes moved under it
+            let marked = RouteOwner.marked(s, answer: body)
+            if marked != s, (s.isVirt ? FriendKeeper.virt : FriendKeeper.old).save(marked) {
+                friendSession = marked
+            }
             return
         case .ranOut:
             leaveDoor(why: .ranOut)
@@ -647,7 +652,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         if answer != .deleted { PushHub.shared.doorChanged() }
         guard answer == .deleted else { return answer }
         // every route kept on this phone for the account goes with it (walk or run, Dec 18, 2026)
-        RouteStore.shared.deleteAccount(marks: RouteOwner.marks(of: page) + RouteOwner.marks(of: session))
+        RouteStore.shared.deleteAccount(marks: RouteOwner.marks(of: page) + RouteOwner.marks(of: session)
+                                        + [RouteStore.shared.owner].compactMap { $0 })
         if door == .friend { leaveDoor(why: .deleted) } else { FriendKeeper.forget(AccountPlan.Leave.deleted.forgets) }
         return .deleted
     }
@@ -1054,7 +1060,13 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// Whose routes are kept and served: the signed-in account's mark (VirtCore's `RouteOwner`), none for a guest.
     private func routeOwnerChanged() {
         RouteStore.shared.owner = RouteOwner.mark(door: door, guest: guest, session: friendSession)
+        // routes kept under this person's earlier marks (an Apple mark, the session's line) move under the mark now
+        if !guest, door == .friend, let s = friendSession {
+            let marks = RouteOwner.marks(of: s)
+            RouteStore.shared.adopt(from: Array(marks.dropFirst()), to: marks[0])
+        }
     }
+
 
     /// The live map over Training, for a walk or run that's going (the page's `walk.start` or `walk.show`). It follows
     /// the phone's Light or Dark setting; nothing else in Virt does.

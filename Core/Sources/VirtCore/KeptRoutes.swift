@@ -32,8 +32,46 @@ public enum RouteOwner {
         SHA256Hex.of("virt-account:session:" + (s.from ?? SessionItems.swapMark(of: s.token)))
     }
 
+    /// From the server's own account id (`account.id` in the sign-in, exchange and `me` answers; the website's
+    /// `publicVirtAccount`), the same for every session of that account: the mark used once it's known. `path` keeps
+    /// Virt's ids and the old path's apart ("virt" or "players").
+    public static func idMark(_ id: String, path: String) -> String? {
+        let i = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !i.isEmpty, i.count <= 200 else { return nil }
+        return SHA256Hex.of("virt-account:\(path):" + i)
+    }
+
+    /// The account id in an answer's `account` (a string or a number), if it has one.
+    public static func accountID(in body: Data) -> String? {
+        let j = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let id = (j?["account"] as? [String: Any])?["id"]
+        if let s = id as? String { return s }
+        if let n = id as? Int { return String(n) }
+        return nil
+    }
+
+    /// A session with its account's mark from an answer that names the account (left as it was when it doesn't).
+    public static func marked(_ s: FriendSession, answer body: Data) -> FriendSession {
+        guard !s.isOwner, let id = accountID(in: body), let m = idMark(id, path: s.isVirt ? "virt" : "players"),
+              m != s.accountMark else { return s }
+        var out = s
+        out.marksBefore = before(s, adding: marks(of: s))
+        out.accountMark = m
+        return out
+    }
+
+    /// A session's earlier marks with `more` added: no repeats, never its own mark now, at most 8.
+    public static func before(_ s: FriendSession, adding more: [String]) -> [String]? {
+        let now = s.accountMark
+        var out: [String] = []
+        for m in (s.marksBefore ?? []) + more where isMark(m) && m != now && !out.contains(m) { out.append(m) }
+        return out.isEmpty ? nil : Array(out.suffix(8))
+    }
+
     /// The test build's studio door (Tyler's; Release never opens it).
     public static let studioMark = SHA256Hex.of("virt-account:studio")
+    /// Tyler's owner session: one fixed mark, whichever session or Apple sign-in made it.
+    public static let ownerMark = SHA256Hex.of("virt-account:owner")
 
     /// The mark for whoever is signed in now; nil with nobody signed in, or for a guest (a guest's walk keeps no route).
     public static func mark(door: Door?, guest: Bool, session: FriendSession?) -> String? {
@@ -42,17 +80,25 @@ public enum RouteOwner {
         case .tyler: return studioMark
         case .friend:
             guard let s = session else { return nil }
-            if let m = s.accountMark, isMark(m) { return m }
-            return sessionMark(s)
+            return mark(of: s)
         }
     }
 
-    /// Every mark this session may have kept routes under (Delete account deletes them all).
+    /// The mark a session keeps routes under: the owner's, the account's, or (signed in before account marks) one from
+    /// the session's own line.
+    public static func mark(of s: FriendSession) -> String {
+        if s.isOwner { return ownerMark }
+        if let m = s.accountMark, isMark(m) { return m }
+        return sessionMark(s)
+    }
+
+    /// Every mark this session may have kept routes under: its mark now first, then the ones before it (routes under
+    /// those move to the first at launch, `RouteStore.adopt`; Delete account deletes them all).
     public static func marks(of s: FriendSession) -> [String] {
-        var out: [String] = []
-        if let m = s.accountMark, isMark(m) { out.append(m) }
-        let own = sessionMark(s)
-        if !out.contains(own) { out.append(own) }
+        var out = [mark(of: s)]
+        for m in [s.accountMark, sessionMark(s)].compactMap({ $0 }) + (s.marksBefore ?? []) where isMark(m) && !out.contains(m) {
+            out.append(m)
+        }
         return out
     }
 
@@ -256,6 +302,24 @@ public enum RoutePlan {
 
     /// `walk.keep`: the finished route moves to kept. Already kept: nothing. Neither: nothing to keep (the page
     /// shows no map for it).
+    /// The pictures' cache is bounded: past `pictureLimit` bytes in all, the pictures of the oldest routes go first
+    /// until they're under `pictureTarget`. A picture is only ever a copy (it's drawn again when it's asked for).
+    public static let pictureLimit = 48 * 1_024 * 1_024
+    public static let pictureTarget = 24 * 1_024 * 1_024
+
+    /// Which cached pictures go: each with its route's `finishedAt` (epoch ms) and its size in bytes.
+    public static func picturesToDrop(_ pictures: [(name: String, finishedAt: Double, bytes: Int)]) -> [String] {
+        var total = pictures.reduce(0) { $0 + max(0, $1.bytes) }
+        guard total > pictureLimit else { return [] }
+        var out: [String] = []
+        for p in pictures.sorted(by: { ($0.finishedAt, $0.name) < ($1.finishedAt, $1.name) }) {
+            guard total > pictureTarget else { break }
+            out.append(p.name)
+            total -= max(0, p.bytes)
+        }
+        return out
+    }
+
     public enum KeepStep: Equatable, Sendable { case move, already, missing }
 
     public static func keep(inFinished: Bool, inKept: Bool) -> KeepStep {
