@@ -134,7 +134,6 @@ struct WalkMapScreen: View {
         .onChange(of: live.points.count) { _, _ in follow(animated: true) }
         .onChange(of: position) { _, p in if p.positionedByUser { following = false } }
         .onAppear { follow(animated: false) }
-        .accessibilityIdentifier("walk-map")
     }
 
     // MARK: - The map
@@ -434,6 +433,5 @@ struct RouteMapScreen: View {
             let rect = RoutePictures.frame(route.points, size: CGSize(width: 390, height: 700))
             position = .rect(rect)
         }
-        .accessibilityIdentifier("route-map")
     }
 }

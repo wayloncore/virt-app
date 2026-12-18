@@ -847,6 +847,7 @@ extension Engine {
     func walkFixes(_ fixes: [WalkFix], course: Double? = nil) {
         guard var w = walk, w.active else { return }
         let now = Date()
+        let units = w.fullUnits
         var kept = 0
         for f in fixes {
             guard w.add(f, now: now) else { continue }
@@ -859,7 +860,8 @@ extension Engine {
         walk = w
         if let c = course, c.isFinite, c >= 0, c < 360 { walkHeading = c }
         walkFixesSinceSave += kept
-        let save = walkFixesSinceSave >= 10
+        // a full mile or kilometer passed: kept on the phone and told to the page now
+        let save = walkFixesSinceSave >= 10 || w.fullUnits != units
         if save { walkFixesSinceSave = 0 }
         if kept > 0 { WalkLive.shared.update(board: w, route: walkRoute, heading: walkHeading) }
         // the activity at most every 5 s (iOS budgets its updates), the page every second while Virt is open

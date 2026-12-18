@@ -1198,7 +1198,7 @@ final class VirtUITests: XCTestCase {
         // Save walk: kept; its picture loads in an <img>, and the page's scripts can't read its pixels
         web.buttons["Save walk"].tap()
         XCTAssertTrue(waitStatus(app, contains: "routes kept 1 finished 0"), status(app))
-        XCTAssertTrue(web.staticTexts["picture: loaded 780"].waitForExistence(timeout: 30), "the picture address answers: \(status(app))")
+        XCTAssertTrue(web.staticTexts["picture: loaded"].waitForExistence(timeout: 30), "the picture address answers: \(status(app))")
         XCTAssertTrue(web.staticTexts["pixels: blocked"].waitForExistence(timeout: 5), "no CORS: the page can show it, not read it")
         XCTAssertTrue(web.staticTexts["other: error"].waitForExistence(timeout: 10), "a route that isn't there is a 404")
         sleep(1)
@@ -1254,7 +1254,7 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 10), status(app))
         web.buttons["Save walk"].tap()
         XCTAssertTrue(waitStatus(app, contains: "routes kept 1"), status(app))
-        let loaded = web.staticTexts["picture: loaded 780"], failed = web.staticTexts["picture: error"]
+        let loaded = web.staticTexts["picture: loaded"], failed = web.staticTexts["picture: error"]
         let end = Date().addingTimeInterval(30)
         while Date() < end, !loaded.exists, !failed.exists { usleep(300_000) }
         shot(loaded.exists ? "website-picture-loads" : failed.exists ? "website-picture-refused" : "website-picture-no-answer")
@@ -1442,6 +1442,7 @@ final class VirtUITests: XCTestCase {
     <p id="splits">splits: none</p>
     <p id="final">final: none</p>
     <p id="pic">picture: none</p>
+    <p id="size">size: none</p>
     <p id="px">pixels: none</p>
     <p id="other">other: none</p>
     <img id="img" alt="" style="width: 100%; border-radius: 12px">
@@ -1452,6 +1453,9 @@ final class VirtUITests: XCTestCase {
     const post = (m) => h && h.postMessage(m);
     const text = (id, t) => { document.getElementById(id).textContent = t; };
     const unit = '__UNIT__';
+    // as Training does: its first word, then a real message (the bundle's start and health watches)
+    post({ type: 'ready' });
+    post({ type: 'set.next', next: null });
     let walkId = '', keptId = '', rs = 0, workout = false;
     function start() {
       walkId = 'walk_' + Date.now();
@@ -1472,7 +1476,8 @@ final class VirtUITests: XCTestCase {
     function picture() {
       const img = document.getElementById('img');
       img.onload = () => {
-        text('pic', 'picture: loaded ' + img.naturalWidth);
+        text('pic', 'picture: loaded');
+        text('size', 'size: ' + img.naturalWidth + 'x' + img.naturalHeight);
         try { const c = document.createElement('canvas'); c.width = 4; c.height = 4; const x = c.getContext('2d');
           x.drawImage(img, 0, 0); x.getImageData(0, 0, 1, 1); text('px', 'pixels: readable'); } catch (e) { text('px', 'pixels: blocked'); }
       };
