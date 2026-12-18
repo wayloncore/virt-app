@@ -262,15 +262,20 @@ and `App/Scanner.swift`). The contract with the website's builder, fixed both wa
 - **Handed to the page** as `window` CustomEvent `kinetic:link`, `detail: { path }` ("/f/Ab12-cd?s=x_Y-9"), only on the
   friends' door with a session (a friend's, or Tyler's owner session there), never a guest, never the test build's
   studio door, never under the first screen (`LinkPlan.handsOver`), and only once the page has posted a `kinetic`
-  message since its load started (any message counts; reset at each load's start and commit). Until then it's held on
+  message since it was loaded for whoever is signed in now (any message counts; VirtCore's `PageListens`: a change of
+  door or session, in openDoor, openGuest and leaveDoor, or a load starting, stops the page showing from counting until
+  the next page commits, so a link never goes to a page being replaced, such as a guest's workout while its person
+  signs in; a load that fails before its commit leaves that page counting again unless the door changed). Until then it's held on
   the phone (`PendingLink`, `virt.pending.link` in UserDefaults, a new key; the newest only; dropped after 24 hours)
-  and handed over after the page's next message, then removed once the event's script ran. A guest or a signed-out
-  phone keeps it for after sign-in: the first screen says "Sign in to add your friend." when it has nothing else to
+  and handed over after the page's next message, then removed once the event's script ran. A sign-out, a delete or a
+  session that ran out drops it (`LinkPlan.forgetsHeld`, Dec 18; a sign-in-again keeps it, as it keeps fasting), so the
+  next person never gets it. A guest or a signed-out phone keeps it for after sign-in: the first screen says "Sign in to add your friend." when it has nothing else to
   say, and a link that arrives while a guest is trying a workout brings the first screen up over it ("Back to the
   workout" stays). A friend's link on the page that would leave Virt (bundled mode, or the website's address) is
   taken the same way instead of opening Safari. `window.kineticApp.links = true` before every load.
 - **Scanning inside Virt.** `window.kineticApp.scan = true` when this phone can scan (VisionKit's
-  `DataScannerViewController` where supported, otherwise any camera with AVFoundation's QR reader; left out otherwise).
+  `DataScannerViewController` where supported, otherwise any camera with AVFoundation's QR reader; left out otherwise,
+  and never on a guest's page: `ScanPlan.tellsPage`).
   The page posts `{ type: 'scanCode' }` (`AppRequest.scanCode`); only for someone signed in (`ScanPlan`; a guest's or a
   signed-out page's is ignored, and so is a second one while the scanner is up). iOS asks for the camera the first
   time. The scanner is full screen, black with a gold frame, "Point at a friend's Virt code" and Cancel; QR codes

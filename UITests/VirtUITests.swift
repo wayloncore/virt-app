@@ -264,7 +264,7 @@ final class VirtUITests: XCTestCase {
     /// page never gets it (it stays held on the phone).
     func testASignedOutPhoneKeepsAFriendsLinkForAfterSignIn() {
         let app = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_TEST_LINK": "https://app.virtstrength.com/f/Ab12-cd"],
-                         args: ["-uitest-door-none"])
+                         args: ["-uitest-door-none", "-uitest-scan"])
         XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 15))
         let note = app.staticTexts["doors-problem"]
         XCTAssertTrue(note.waitForExistence(timeout: 5), "the first screen says something")
@@ -276,8 +276,38 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(pageUp(app), "the guest page: \(status(app))")
         sleep(2)
         XCTAssertTrue(web.staticTexts["link: none"].exists, "a guest's page isn't handed the link")
+        XCTAssertTrue(web.staticTexts["links: yes, scan: no"].exists, "a guest's page isn't told it could scan, on a phone that can")
         XCTAssertTrue(status(app).contains("door friend guest"), status(app))
         XCTAssertTrue(status(app).contains("link held · links sent 0"), "kept on the phone for the sign-in: \(status(app))")
+    }
+
+    /// Signing out forgets a friend's link held for the person leaving (Dec 18, 2026, review of #41). This page never
+    /// speaks on the bridge, so the link stays held while it's up; after the settings sheet's Sign out the first screen
+    /// doesn't ask to sign in for it, and nothing is held at the next launch.
+    func testSigningOutForgetsAHeldFriendsLink() {
+        let token = "uitestfriendsession0123456789"
+        let app = launch(env: ["VIRT_TEST_HTML": Self.friendsQuietPage, "VIRT_FRIEND_TOKEN": token,
+                               "VIRT_TEST_LINK": "https://app.virtstrength.com/f/Ab12-cd"],
+                         args: ["-uitest-door-friend"])
+        XCTAssertTrue(pageUp(app), "the stand-in page: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "link held · links sent 0", 5), "a page that hasn't spoken: held: \(status(app))")
+        XCTAssertTrue(app.webViews["studio"].staticTexts["link: none"].exists)
+        app.buttons["dbg-settings"].tap()
+        let signOut = app.buttons["switch-sign-in"]
+        XCTAssertTrue(signOut.waitForExistence(timeout: 8), "Virt's settings sheet")
+        signOut.tap()
+        let leave = app.alerts["Sign out of Virt?"]
+        XCTAssertTrue(leave.waitForExistence(timeout: 8))
+        leave.buttons["Sign out"].tap()
+        XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 15), "signed out: the first screen")
+        sleep(1)
+        XCTAssertFalse(app.staticTexts["doors-problem"].exists, "the first screen doesn't ask anyone to sign in for the last person's link")
+        shot("friend-link-forgotten-on-sign-out")
+        app.terminate()
+        let again = launch(args: ["-uitest-door-none"], reset: false)
+        XCTAssertTrue(again.staticTexts["welcome-line"].waitForExistence(timeout: 15))
+        sleep(1)
+        XCTAssertFalse(again.staticTexts["doors-problem"].exists, "nothing held on the phone")
     }
 
     /// Scanning inside Virt (`-uitest-scan`: the scanner's own screen with no camera, reading one fixed code through the
@@ -1352,6 +1382,9 @@ final class VirtUITests: XCTestCase {
     post({ type: 'set.next', next: null });
     </script></body></html>
     """
+
+    /// The friends stand-in page, but it never posts anything (its listeners are there): a held link stays held.
+    static let friendsQuietPage = friendsPage.replacingOccurrences(of: "post({ type: 'set.next', next: null });", with: "")
 
     static let friendPage = """
     <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
