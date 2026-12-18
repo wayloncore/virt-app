@@ -69,7 +69,8 @@ final class DoorTests: XCTestCase {
         let token = String(repeating: "f0", count: 32)
         let ok = #"{"ok":true,"account":{"id":"a_1","name":"Sam","face":9},"token":"\#(token)","expires":1800000000000}"#
         XCTAssertEqual(FriendSignIn.outcome(status: 200, body: Data(ok.utf8)),
-                       .signedIn(FriendSession(token: token, name: "Sam", expires: 1_800_000_000_000)))
+                       .signedIn(FriendSession(token: token, name: "Sam", expires: 1_800_000_000_000,
+                                               accountMark: RouteOwner.idMark("a_1", path: "players"))))
         let o = { (s: Int, b: String) in FriendSignIn.outcome(status: s, body: Data(b.utf8)) }
         XCTAssertEqual(o(400, #"{"ok":false,"error":"Pick a name of at least two characters.","code":"name"}"#), .needsName)
         XCTAssertEqual(o(403, #"{"ok":false,"error":"Accounts are for 13 and up.","code":"age"}"#), .tooYoung)

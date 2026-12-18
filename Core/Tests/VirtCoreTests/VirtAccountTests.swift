@@ -112,7 +112,8 @@ final class VirtAccountTests: XCTestCase {
         XCTAssertEqual(b["app"] as? String, "virt 1.1")
         XCTAssertNil(b["face"], "Virt's accounts have no face")
         XCTAssertEqual(VirtAccount.outcome(status: 200, body: body(swapped)),
-                       .signedIn(FriendSession(token: virtToken, name: "Sam", expires: 1_800_000_000_000)))
+                       .signedIn(FriendSession(token: virtToken, name: "Sam", expires: 1_800_000_000_000,
+                                                   accountMark: RouteOwner.idMark("a_0123456789abcdef01234567", path: "virt"))))
         let notVirt = #"{"ok":true,"account":{"name":"Sam"},"token":"\#(oldToken)","expires":1}"#
         XCTAssertEqual(VirtAccount.outcome(status: 200, body: body(notVirt)), .failed("Couldn't sign in. Try again."),
                        "only a Virt session is ever kept from Virt's path")
@@ -187,7 +188,8 @@ final class VirtAccountTests: XCTestCase {
                     if server == .virt && !busy {
                         XCTAssertEqual(r.step, .exchange, label)
                         switch name {
-                        case "200": XCTAssertEqual(r.after, .useNow(FriendSession(token: virtToken, name: "Sam", expires: 1_800_000_000_000)),
+                        case "200": XCTAssertEqual(r.after, .useNow(FriendSession(token: virtToken, name: "Sam", expires: 1_800_000_000_000,
+                                                   accountMark: RouteOwner.idMark("a_0123456789abcdef01234567", path: "virt"))),
                                                    "\(label): kept, and the page moves to it now, while online")
                         case "401": XCTAssertEqual(r.after, .signInAgain, "\(label): Sign in with Apple, once")
                         default: XCTAssertEqual(r.after, .nothing, "\(label): the old session and path, and again next launch")

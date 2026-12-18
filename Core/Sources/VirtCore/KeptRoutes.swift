@@ -55,8 +55,9 @@ public enum RouteOwner {
         guard !s.isOwner, let id = accountID(in: body), let m = idMark(id, path: s.isVirt ? "virt" : "players"),
               m != s.accountMark else { return s }
         var out = s
-        out.marksBefore = before(s, adding: marks(of: s))
+        // the mark it had (an Apple mark) moves under the new one; its session line is always among its marks
         out.accountMark = m
+        out.marksBefore = before(out, adding: [s.accountMark].compactMap { $0 })
         return out
     }
 
