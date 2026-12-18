@@ -161,10 +161,15 @@ public enum AppRequest: Equatable, Sendable {
     /// `notificationsAsked: true` and the real `notifications`: that event is the page's answer. The only place fasting
     /// may ask.
     case fastingAlertsAsk
+    /// Virt's own scanner for a friend's code (Dec 17, 2026; FriendLink.swift): the page hears `kinetic:scan`
+    /// (`ScanAnswer`). Only for someone signed in (`ScanPlan`).
+    case scanCode
+    /// iOS Settings, at Virt's own page (where Camera is), after the page heard `camera-off` from a scan.
+    case openAppSettings
 
     /// The message types this reads; anything else isn't an AppRequest at all.
     public static let types: Set<String> = ["pref", "openNotificationSettings", "openLocationSettings", "deleteAccount", "signOut",
-                                            "fastingAlertsAsk"]
+                                            "fastingAlertsAsk", "scanCode", "openAppSettings"]
 
     /// True for a message of one of these types, valid or not (so the app never hands it on to the Engine).
     public static func isRequest(object: Any) -> Bool {
@@ -186,6 +191,8 @@ public enum AppRequest: Equatable, Sendable {
         case "deleteAccount": return .deleteAccount
         case "signOut": return .signOut
         case "fastingAlertsAsk": return .fastingAlertsAsk
+        case "scanCode": return .scanCode
+        case "openAppSettings": return .openAppSettings
         case "pref": break
         default: return nil
         }
