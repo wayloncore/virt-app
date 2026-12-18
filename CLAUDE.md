@@ -41,6 +41,11 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   `VirtLock.png` and `scripts/intro_video.py` are gone. The launch screen, the intro and the app switcher's cover are
   pure black (#000, the black the artwork sits on); the rest of the app is the page black `#09090A`. **Virt has no
   lock of its own** (below).
+- Adding a friend (Tyler, Dec 17, 2026; `docs/friends-2026-12.md`; VirtCore's `FriendLink.swift`, `FriendLinkTests`):
+  `App/FriendLinks.swift` (`LinkInbox`: a friend's link held on the phone) and `App/Scanner.swift` (`ScanSupport`,
+  `ScannerController`: Virt's own QR scanner, `ViewfinderView`). The universal links are project.yml's Associated
+  Domains, on the app target only (`applinks:app.virtstrength.com`, `applinks:virtstrength.com`); `asc.py ready` turns
+  the App ID's capability on, and only a signed build carries it. See "Friends" in the bridge section.
 - `Privacy/App/PrivacyInfo.xcprivacy` and `Privacy/Widget/PrivacyInfo.xcprivacy`: the privacy manifests, resources
   in project.yml. No tracking, no tracking domains; UserDefaults CA92.1 only (no file timestamp API is used). The
   app's collected data types are the App Privacy answers as published (the website's docs/virt/app-store/listing.md):
@@ -60,8 +65,8 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
 - `UITests/`: run in the iPhone simulator. `project.yml`: the XcodeGen spec (the project file isn't kept).
 - `.github/workflows/mac.yml`: the batched Mac run (VirtCore tests, build, UI tests, screenshots printed into the log).
   `core.yml`: VirtCore's tests on Linux on every push that changes `Core/` (free, about a minute).
-- `.github/workflows/testflight.yml`: a Linux readiness check (secrets set, both App IDs registered, the App Store
-  Connect app there), then the signed build uploaded to TestFlight and the internal testing group. Its build number is
+- `.github/workflows/testflight.yml`: a Linux readiness check (secrets set, both App IDs registered, Sign in with Apple
+  and Associated Domains on for the app's App ID, the App Store Connect app there), then the signed build uploaded to TestFlight and the internal testing group. Its build number is
   the run number. `scripts/asc.py` talks to App Store Connect with the key in secrets (ASC_ISSUER_ID, ASC_KEY_ID,
   ASC_KEY_P8, the same key as time2play-app, so the two apps share one distribution certificate).
 - `docs/app-store/`: the App Store listing as `scripts/asc.py listing` sets it: `listing.json` (the words, from the
@@ -129,7 +134,8 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
 - The first screen (Tyler, Nov 23; rebranded Dec 2026): pure black, the flat cream VIRT wordmark (`VirtWord`, cropped
   from `docs/brand/virt-wordmark-flat.svg`; never re-letter it), "Strength is a virtue. Earn it daily.", Sign in with
   Apple at the bottom, and "For ages 13 and up. Terms · Privacy" (virtstrength.com/terms and /privacy since Dec 5;
-  SwiftUI links, so they open in Safari). **The studio's Cloudflare sign-in is gone from Virt
+  SwiftUI links, so they open in Safari). With a friend's link waiting for the sign-in and nothing else to say, it says
+  "Sign in to add your friend." (Dec 17, 2026). **The studio's Cloudflare sign-in is gone from Virt
   (Tyler, Nov 23): one sign-in screen for everyone.** Only the test build still opens that door, for its stand-in
   pages (`Door.atLaunch`, `studioAllowed`). On Tyler's phone a sign-in that can't reach his Training says so, and an
   unlinked Apple ID is asked to link in the studio on the web, never made a friend's account (`Door.ownerStep`).
@@ -243,6 +249,44 @@ reloads it at launch, coming forward, a clock or time-zone change, and new fasts
 `fasting <n> alerts · widget <state> · notify <permission>`, then `loaded <n>` (pages the web view finished loading) and
 `restarts <n>` (times WebKit's content process ended; the test build then gives its stand-in page again, since
 reloading would fetch the stand-in's made-up address).
+Friends (Tyler, Dec 17, 2026: "I scan the QR Code and it takes me to the website not the app ... if able all through
+the app"; `docs/friends-2026-12.md`; VirtCore's `FriendLink.swift`, `FriendLinkTests`; the app's `App/FriendLinks.swift`
+and `App/Scanner.swift`). The contract with the website's builder, fixed both ways:
+- **Universal links.** Associated Domains on the app only (project.yml); the website serves apple-app-site-association
+  on app.virtstrength.com and virtstrength.com for appID `6WK983RXJT.com.tyleralocke.virt`, paths `/f/*`. iOS hands
+  Virt the link (SceneDelegate: `options.userActivities` on a cold launch, `scene(_:continue:)` on a warm one). Virt
+  keeps only the path and its `s`, checked (`FriendLink.path(from:)`): https, one of those two hosts, no port or
+  name and password, `/f/` plus a code of 4 to 16 of `A-Za-z0-9-` (one trailing "/" allowed), and the first `s` if it's
+  1 to 64 of `A-Za-z0-9_-` (a bad `s` is dropped; the code still counts). Every other query item and the fragment are
+  dropped; anything else isn't a friend's link and is ignored. The path is rebuilt from the checked parts only.
+- **Handed to the page** as `window` CustomEvent `kinetic:link`, `detail: { path }` ("/f/Ab12-cd?s=x_Y-9"), only on the
+  friends' door with a session (a friend's, or Tyler's owner session there), never a guest, never the test build's
+  studio door, never under the first screen (`LinkPlan.handsOver`), and only once the page has posted a `kinetic`
+  message since its load started (any message counts; reset at each load's start and commit). Until then it's held on
+  the phone (`PendingLink`, `virt.pending.link` in UserDefaults, a new key; the newest only; dropped after 24 hours)
+  and handed over after the page's next message, then removed once the event's script ran. A guest or a signed-out
+  phone keeps it for after sign-in: the first screen says "Sign in to add your friend." when it has nothing else to
+  say, and a link that arrives while a guest is trying a workout brings the first screen up over it ("Back to the
+  workout" stays). A friend's link on the page that would leave Virt (bundled mode, or the website's address) is
+  taken the same way instead of opening Safari. `window.kineticApp.links = true` before every load.
+- **Scanning inside Virt.** `window.kineticApp.scan = true` when this phone can scan (VisionKit's
+  `DataScannerViewController` where supported, otherwise any camera with AVFoundation's QR reader; left out otherwise).
+  The page posts `{ type: 'scanCode' }` (`AppRequest.scanCode`); only for someone signed in (`ScanPlan`; a guest's or a
+  signed-out page's is ignored, and so is a second one while the scanner is up). iOS asks for the camera the first
+  time. The scanner is full screen, black with a gold frame, "Point at a friend's Virt code" and Cancel; QR codes
+  only; a code that isn't a friend's says "That's not a Virt friend code." under the frame and scanning goes on. The
+  page hears `kinetic:scan` with `detail` `{ path }` (the same check: `FriendLink.path(fromScan:)`), `{ cancelled:
+  true }` (Cancel; another sheet up; a phone that can't scan; the scanner taken away without an answer) or `{ error:
+  'camera-off' }` (access denied or restricted); then the page may post `{ type: 'openAppSettings' }`
+  (`AppRequest.openAppSettings`), Virt's own page in Settings. Nothing from the camera is kept or sent anywhere:
+  only the checked path goes to the page (`FriendLinkTests` reads the scanner's source for it).
+  `NSCameraUsageDescription` says so plainly ("to scan a friend's Virt code, or to take a photo").
+- The test build: `VIRT_TEST_LINK` stands in for iOS opening Virt with that link at launch (the unsigned simulator
+  build has no Associated Domains); `-uitest-scan` is the scanner's screen with no camera, reading one fixed code
+  (`https://app.virtstrength.com/f/TEST-1234?s=uitest_1&utm_source=qr`, with spaces around it) on a launch's first
+  scan after `VIRT_SCAN_AFTER` seconds (2), through the same check; a later scan waits for Cancel;
+  `VIRT_SCAN_CAMERA=off` stands in for camera access off. The status line says `link held|none · links sent <n> · scan
+  <last answer>`.
 The contract is the website's `docs/kinetic/bridge.md` (`src/lib/training/kinetic.js`). The page posts to the
 `window.webkit.messageHandlers.kinetic` handler (keep that name: "Kinetic" was the app's working name) and takes
 lock-screen buttons back as `kinetic:command` events. Don't change the website from here: if Virt needs more, open a
@@ -453,6 +497,8 @@ the same contract in its docs/kinetic/bridge.md). All additive:
 - **Health data never reaches any AI.** No AI anywhere in Virt. Nothing about workouts leaves the phone except to the
   studio itself (or, for a friend, app.virtstrength.com; once, hidden, train.time2play.live), through the web view.
   No analytics, no third-party SDKs.
+- **Nothing from the camera is kept or sent** (Dec 17, 2026): the scanner hands on only a friend's code's checked path,
+  to the page that asked.
 - **The route never leaves the phone.** A walk's fixes go only to its file on the phone, deleted when the walk ends;
   the page and the Live Activity get numbers only.
 - **Keys only in GitHub secrets**, never in the repo, an issue, a comment or a log.

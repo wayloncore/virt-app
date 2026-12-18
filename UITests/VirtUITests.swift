@@ -239,6 +239,86 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 10), "signed out: the first screen")
     }
 
+    // MARK: - Adding a friend inside Virt (Tyler, Dec 17, 2026)
+
+    /// A friend's link that opened Virt (`VIRT_TEST_LINK` stands in for iOS handing Virt a universal link at launch: the
+    /// simulator's unsigned build has no Associated Domains) is held on the phone and reaches the page as `kinetic:link`
+    /// after the page's first bridge message, with only its path and `s` (the extra query item and the fragment are
+    /// dropped). The page is told Virt takes links and can scan.
+    func testAFriendLinkHeldAtLaunchReachesThePage() {
+        let token = "uitestfriendsession0123456789"
+        let app = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_FRIEND_TOKEN": token,
+                               "VIRT_TEST_LINK": "https://virtstrength.com/f/Ab12-cd?s=x_Y-9&utm_source=qr#top"],
+                         args: ["-uitest-door-friend", "-uitest-scan"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), "the stand-in page: \(status(app))")
+        XCTAssertTrue(web.staticTexts["session: handed over"].exists, "signed in: \(status(app))")
+        XCTAssertTrue(web.staticTexts["link: /f/Ab12-cd?s=x_Y-9"].waitForExistence(timeout: 10), "the held link reached the page: \(status(app))")
+        XCTAssertTrue(web.staticTexts["links: yes, scan: yes"].exists, "window.kineticApp says links and scan")
+        XCTAssertTrue(waitStatus(app, contains: "link none · links sent 1"), "handed over once, and gone from the phone: \(status(app))")
+        sleep(1)
+        shot("friend-link-reached-page")
+    }
+
+    /// A signed-out phone keeps a friend's link for after sign-in: the first screen says what it's for, and a guest's
+    /// page never gets it (it stays held on the phone).
+    func testASignedOutPhoneKeepsAFriendsLinkForAfterSignIn() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_TEST_LINK": "https://app.virtstrength.com/f/Ab12-cd"],
+                         args: ["-uitest-door-none"])
+        XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 15))
+        let note = app.staticTexts["doors-problem"]
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "the first screen says something")
+        XCTAssertEqual(note.label, "Sign in to add your friend.")
+        sleep(1)
+        shot("friend-link-sign-in-first")
+        app.buttons["try-workout"].tap()
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), "the guest page: \(status(app))")
+        sleep(2)
+        XCTAssertTrue(web.staticTexts["link: none"].exists, "a guest's page isn't handed the link")
+        XCTAssertTrue(status(app).contains("door friend guest"), status(app))
+        XCTAssertTrue(status(app).contains("link held · links sent 0"), "kept on the phone for the sign-in: \(status(app))")
+    }
+
+    /// Scanning inside Virt (`-uitest-scan`: the scanner's own screen with no camera, reading one fixed code through the
+    /// same check): the page asks with `scanCode` and hears `kinetic:scan` with the checked path; a second scan is
+    /// cancelled; with camera access off the page hears camera-off and no scanner opens.
+    func testScanningAFriendsCodeInsideVirt() {
+        let token = "uitestfriendsession0123456789"
+        let app = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_FRIEND_TOKEN": token, "VIRT_SCAN_AFTER": "2"],
+                         args: ["-uitest-door-friend", "-uitest-scan"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), status(app))
+        web.buttons["Scan code"].tap()
+        let cancel = app.buttons["scan-cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5), "Virt's own scanner, full screen")
+        XCTAssertTrue(web.staticTexts["scan: /f/TEST-1234?s=uitest_1"].waitForExistence(timeout: 10),
+                      "the stand-in's code, checked, reached the page: \(status(app))")
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5), "the scanner closed itself")
+        XCTAssertTrue(status(app).contains("scan /f/TEST-1234?s=uitest_1"), status(app))
+
+        // a second scan (the stand-in reads only the first): its screen, then Cancel
+        web.buttons["Scan code"].tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["scan-line"].exists)
+        XCTAssertEqual(app.staticTexts["scan-line"].label, "Point at a friend's Virt code")
+        sleep(1)
+        shot("scanner")
+        cancel.tap()
+        XCTAssertTrue(web.staticTexts["scan: cancelled"].waitForExistence(timeout: 8), status(app))
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+
+        // camera access off: no scanner, and the page hears camera-off
+        app.terminate()
+        let off = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_FRIEND_TOKEN": token, "VIRT_SCAN_CAMERA": "off"],
+                         args: ["-uitest-door-friend", "-uitest-scan"])
+        let page = off.webViews["studio"]
+        XCTAssertTrue(pageUp(off), status(off))
+        page.buttons["Scan code"].tap()
+        XCTAssertTrue(page.staticTexts["scan: camera-off"].waitForExistence(timeout: 8), status(off))
+        XCTAssertFalse(off.buttons["scan-cancel"].exists, "no scanner without the camera")
+    }
+
     // MARK: - Training's screens inside the app (tyleralocke#822)
 
     /// Bundled mode (`-uitest-bundle`: the test build makes a tiny bundle of its own, with this stand-in page as its
@@ -1238,6 +1318,39 @@ final class VirtUITests: XCTestCase {
     </script>
     <script src="/_train/immutable/app.js"></script>
     </body></html>
+    """
+
+    /// Stands in for Training's friends screen (the website's side of the friend's link and the scanner): signed in on
+    /// the friends' door, it says what `kineticApp` told it, asks to scan, and shows each `kinetic:link` and
+    /// `kinetic:scan`. Its listeners are set up before its first bridge message, as Training's must be.
+    static let friendsPage = """
+    <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#09090a"></head>
+    <body style="font: 17px -apple-system; margin: 0; padding: 20px 18px; background: #09090a; color: #f4eee2">
+    <h2 style="margin: 0 0 10px">Friends</h2>
+    <p id="has">handler: no</p>
+    <p id="session">session: none</p>
+    <p id="caps">links: no, scan: no</p>
+    <p><button onclick="post({ type: 'scanCode' })" style="font-size: 18px; padding: 10px 18px; border: 1px solid #f2bd6b; border-radius: 12px; background: none; color: #f2bd6b">Scan code</button></p>
+    <p id="link">link: none</p>
+    <p id="scan">scan: none</p>
+    <script>
+    const t = [window.VIRT_SESSION, window.T2P_SESSION].find((v) => typeof v === 'string' && /^[A-Za-z0-9]{16,200}$/.test(v));
+    try { delete window.VIRT_SESSION; delete window.T2P_SESSION; } catch (e) {}
+    document.getElementById('session').textContent = t ? 'session: handed over' : 'session: none';
+    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
+    document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
+    const post = (m) => h && h.postMessage(m);
+    const k = window.kineticApp || {};
+    document.getElementById('caps').textContent = 'links: ' + (k.links === true ? 'yes' : 'no') + ', scan: ' + (k.scan === true ? 'yes' : 'no');
+    addEventListener('kinetic:link', (e) => { document.getElementById('link').textContent = 'link: ' + ((e.detail || {}).path || 'none'); });
+    addEventListener('kinetic:scan', (e) => {
+      const d = e.detail || {};
+      document.getElementById('scan').textContent = 'scan: ' + (d.path || (d.cancelled ? 'cancelled' : d.error || 'none'));
+    });
+    // Training's first message as it opens, after its listeners: a link held on the phone comes after it
+    post({ type: 'set.next', next: null });
+    </script></body></html>
     """
 
     static let friendPage = """

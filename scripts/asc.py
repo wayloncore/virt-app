@@ -4,7 +4,8 @@ never prints a key.
 
   asc.py ready               checks the key works, registers the two App IDs if they're missing (the app and its
                              timer extension), turns on Sign in with Apple for the app's App ID if it's off (#578,
-                             Training for friends), and checks the App Store Connect app exists
+                             Training for friends) and Associated Domains (Dec 17, 2026: a friend's link opens Virt),
+                             and checks the App Store Connect app exists
   asc.py signin              only the Sign in with Apple step
   asc.py signing OUTDIR      the App Store signing pieces: the distribution certificate and an App Store profile for
                              each bundle id
@@ -36,8 +37,9 @@ API = "https://api.appstoreconnect.apple.com"
 BUNDLE_ID = "com.tyleralocke.virt"
 # every bundle id the build signs, with the name its App ID gets if it has to be registered
 BUNDLES = {"com.tyleralocke.virt": "Virt", "com.tyleralocke.virt.timer": "Virt Timer"}
-# entitlements a bundle's profile must carry; a profile without them (made before the capability) is replaced
-NEEDS = {"com.tyleralocke.virt": [b"com.apple.developer.applesignin"]}
+# entitlements a bundle's profile must carry; a profile without them (made before the capability) is replaced.
+# Associated Domains (Dec 17, 2026): the app only, never the timer extension (project.yml)
+NEEDS = {"com.tyleralocke.virt": [b"com.apple.developer.applesignin", b"com.apple.developer.associated-domains"]}
 # the env names the workflow reads each profile's name from
 PROFILE_ENV = {"com.tyleralocke.virt": "VIRT_PROFILE_NAME", "com.tyleralocke.virt.timer": "VIRT_TIMER_PROFILE_NAME"}
 VERSION = "1.0"
@@ -236,6 +238,22 @@ def sign_in_with_apple():
     print("Sign in with Apple: turned on for the App ID")
 
 
+def associated_domains():
+    """A friend's link opens Virt (Dec 17, 2026): Associated Domains on the app's App ID, for the universal links in
+    project.yml (applinks:app.virtstrength.com and applinks:virtstrength.com; the website serves the
+    apple-app-site-association). The app's App ID only, never the timer extension's. Like Sign in with Apple, turning
+    it on makes the App ID's old profiles invalid; the next signing run makes fresh ones that carry it (NEEDS)."""
+    bundle = bundle_id(BUNDLE_ID)
+    caps = [c["attributes"]["capabilityType"] for c in call("GET", f"/v1/bundleIds/{bundle}/bundleIdCapabilities")["data"]]
+    if "ASSOCIATED_DOMAINS" in caps:
+        print("Associated Domains: already on the App ID")
+        return
+    call("POST", "/v1/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities", "attributes": {
+        "capabilityType": "ASSOCIATED_DOMAINS"},
+        "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle}}}}})
+    print("Associated Domains: turned on for the App ID")
+
+
 def probe():
     """One read from each part of the API, with Apple's answer, so a failing check shows whether it's everything
     (Apple, or the key) or one endpoint."""
@@ -257,6 +275,7 @@ def ready():
     for b in BUNDLES:
         bundle_id(b)
     sign_in_with_apple()
+    associated_domains()
     app = the_app()
     print(f"App Store Connect app: {app['attributes']['name']} ({app['id']}), bundle id {app['attributes']['bundleId']}")
     print("READY")

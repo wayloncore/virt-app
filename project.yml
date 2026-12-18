@@ -48,6 +48,13 @@ targets:
         # Training for friends (#578): Sign in with Apple. The App ID's capability is turned on by scripts/asc.py
         # (`ready`), so the App Store profile carries it.
         com.apple.developer.applesignin: [Default]
+        # A friend's link opens Virt, not the website (Dec 17, 2026; Core/Sources/VirtCore/FriendLink.swift): universal
+        # links for /f/* on both addresses, from the website's apple-app-site-association (appID
+        # 6WK983RXJT.com.tyleralocke.virt). The app only, never the timer extension. scripts/asc.py's `ready` turns
+        # the App ID's capability on; only a signed build (TestFlight) carries it.
+        com.apple.developer.associated-domains:
+          - applinks:app.virtstrength.com
+          - applinks:virtstrength.com
     info:
       path: App/Info.plist
       properties:
@@ -73,9 +80,9 @@ targets:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
-        # kept for a page's photo picker (iOS offers Take Photo there, and needs this to open the camera); no page in
-        # Virt asks for one today
-        NSCameraUsageDescription: "Virt uses the camera only when you choose to take a photo."
+        # Virt's own scanner for a friend's code (Dec 17, 2026; App/Scanner.swift), and a page's photo picker (iOS
+        # offers Take Photo there, and needs this to open the camera). Nothing from the camera is kept or sent.
+        NSCameraUsageDescription: "Virt uses the camera only when you choose to: to scan a friend's Virt code, or to take a photo."
         NSPhotoLibraryAddUsageDescription: "Virt saves a picture you share to your photos only when you ask."
         # no Face ID key: Virt has no lock of its own (Nov 28). Sign in with Apple's sheet is Apple's and needs none.
         # virt://today (the widgets), virt://start, virt://rest?seconds=90, virt://settings

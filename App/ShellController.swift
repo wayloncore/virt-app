@@ -1,3 +1,4 @@
+import AVFoundation
 import AuthenticationServices
 import SwiftUI
 import UIKit
@@ -68,6 +69,16 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// and Training was started again (so a stalled first load says where it stalled).
     private var loadsFinished = 0
     private var contentRestarts = 0
+    /// The page has said something on the bridge since its last load started (its scripts run, so it listens): a
+    /// friend's link held on the phone can go to it now (VirtCore's LinkPlan). Reset at every load's start and commit.
+    private var pageSpoke = false
+    /// The held link whose `kinetic:link` script is running, so a second message doesn't hand it over twice.
+    private var linkInFlight: String?
+    /// Virt's own scanner, while it's up (App/Scanner.swift).
+    private weak var scanner: ScannerController?
+    /// For the test build's status line: links handed to the page this launch, and the last scan's answer.
+    private var linksSent = 0
+    private var scanNote = "none"
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -340,7 +351,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         let prefs = PrefsHub.shared.current
         installedPrefs = prefs
         prefsStale = false
-        ucc.addUserScript(WKUserScript(source: PageStart.script(build: BundleStore.shared.build, prefs: prefs),
+        // with `links` on every load, and `scan` when this phone can scan a friend's code (App/Scanner.swift)
+        ucc.addUserScript(WKUserScript(source: PageStart.script(build: BundleStore.shared.build, prefs: prefs, scan: ScanSupport.canScan),
                                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let bundled = self.bundled
         // bundled: the page is told where its API is, and the session goes to the bundle's own page as well
@@ -593,10 +605,12 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         hideSplash()
         removeError()
         hideDoors()
+        // a friend's link waiting for the sign-in: the first screen says what it's for, when it has nothing else to say
+        let said = note ?? (LinkInbox.current() != nil ? LinkPlan.signInNote : nil)
         let host = UIHostingController(rootView: DoorsView(opened: { [weak self] d in
             DoorStore.choose(d)
             self?.openDoor(d)
-        }, note: note, studioUsed: DoorStore.studioUsed, tryLabel: guest ? "Back to the workout" : "Try a workout",
+        }, note: said, studioUsed: DoorStore.studioUsed, tryLabel: guest ? "Back to the workout" : "Try a workout",
            tryIt: { [weak self] in
                guard let self else { return }
                if self.guest { self.hideDoors(); self.updateStatusLine() } else { self.openGuest() }
@@ -813,6 +827,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         case .fastingAlertsAsk:
             // the person turned fasting notifications on: the one moment fasting may ask iOS (never for a guest)
             if !guest { FastingHub.shared.ask() }
+        case .scanCode:
+            scanAsked()
+        case .openAppSettings:
+            // Virt's own page in Settings, where Camera is (the page heard camera-off from a scan)
+            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
         }
     }
 
@@ -881,6 +900,88 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // didn't reach a sheet presented from UIKit: its rows drew light on the Dec 4 Mac run)
         host.overrideUserInterfaceStyle = .dark
         present(host, animated: true)
+    }
+
+    // MARK: - A friend's link and the scanner (Tyler, Dec 17, 2026; VirtCore's FriendLink.swift)
+
+    /// A friend's link (checked: VirtCore's `FriendLink`): iOS opened Virt with it (SceneDelegate), or a link on the
+    /// page would have left Virt. It's held on the phone and handed to the page as soon as the page can take it; a
+    /// guest trying a workout gets the first screen over the workout, to sign in first ("Back to the workout" stays).
+    func linkArrived(_ path: String) {
+        LinkInbox.hold(path)
+        handOverLink()
+        if LinkPlan.asksGuestToSignIn(guest: guest, firstScreenUp: doorsHost != nil) { showDoors(note: LinkPlan.signInNote) }
+        updateStatusLine()
+    }
+
+    /// The page said something on the bridge (BridgeHandler): it listens, so a held link goes to it now.
+    func pageSpokeForLinks() {
+        pageSpoke = true
+        handOverLink()
+    }
+
+    /// Hands the held link to the page as `kinetic:link`, when VirtCore's `LinkPlan` says the page can take it:
+    /// someone signed in on the friends' door (a friend, or Tyler's owner session), the page has spoken since it started
+    /// loading, and the first screen isn't over it. It goes from the phone once the page's script ran; if it didn't
+    /// run, it stays held for the next message. A guest's page and a signed-out phone never get it: it waits for the
+    /// sign-in, and the signed-in page's first message brings it.
+    func handOverLink() {
+        guard let held = LinkInbox.current(), linkInFlight != held.path,
+              LinkPlan.handsOver(door: door, hasSession: friendSession != nil, guest: guest, pageSpoke: pageSpoke,
+                                 firstScreenUp: doorsHost != nil),
+              let script = FriendLink.eventScript(path: held.path) else { return }
+        linkInFlight = held.path
+        web.evaluateJavaScript(script) { [weak self] _, error in
+            guard let self else { return }
+            self.linkInFlight = nil
+            if error == nil {
+                LinkInbox.handedOver(held.path)
+                self.linksSent += 1
+            }
+            self.updateStatusLine()
+        }
+    }
+
+    /// The page's `scanCode` (VirtCore's `ScanPlan`): Virt's own scanner, full screen, for someone signed in. iOS asks
+    /// for the camera the first time; with camera access off the page hears camera-off (and may post
+    /// `openAppSettings`).
+    private func scanAsked() {
+        let step = ScanPlan.step(door: door, hasSession: friendSession != nil, guest: guest, scannerUp: scanner != nil,
+                                 sheetUp: presentedViewController != nil, canScan: ScanSupport.canScan, camera: ScanSupport.camera)
+        scanStep(step)
+    }
+
+    private func scanStep(_ step: ScanPlan.Step) {
+        switch step {
+        case .ignore: return
+        case .cancelled: answerScan(.cancelled)
+        case .cameraOff: answerScan(.cameraOff)
+        case .open: openScanner()
+        case .ask:
+            Task { @MainActor in
+                let granted = await AVCaptureDevice.requestAccess(for: .video)
+                // still someone signed in, with nothing else up, once iOS's question has closed
+                guard LinkPlan.signedIn(door: self.door, hasSession: self.friendSession != nil, guest: self.guest) else { return }
+                self.scanStep(ScanPlan.afterAsk(granted: granted))
+            }
+        }
+    }
+
+    private func openScanner() {
+        guard scanner == nil, presentedViewController == nil, doorsHost == nil else { return answerScan(.cancelled) }
+        let s = ScannerController(standIn: ScanSupport.standIn) { [weak self] answer in self?.answerScan(answer) }
+        scanner = s
+        present(s, animated: true)
+        updateStatusLine()
+    }
+
+    /// The scan's answer, to the page that asked: `kinetic:scan` with the checked path, cancelled or camera-off. Only
+    /// while someone is still signed in on it.
+    private func answerScan(_ answer: ScanAnswer) {
+        scanNote = answer.note
+        updateStatusLine()
+        guard LinkPlan.signedIn(door: door, hasSession: friendSession != nil, guest: guest), doorsHost == nil else { return }
+        web.evaluateJavaScript(answer.script) { _, _ in }
     }
 
     // MARK: - Looks
@@ -1070,6 +1171,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             // the test build's studio door: the studio's sign-in (Cloudflare Access) left Virt, so its redirect is
             // simply not followed, rather than sending the simulator to Safari mid-test
             if testing && door == .tyler { return decisionHandler(.cancel) }
+            // a friend's link that would leave Virt (the bundled page, or the website's address): added here instead
+            if main, let url = action.request.url, let path = FriendLink.path(from: url) {
+                linkArrived(path)
+                return decisionHandler(.cancel)
+            }
             if let url = action.request.url, Navigation.opensOutside(url) { UIApplication.shared.open(url) }
             decisionHandler(.cancel)
         case .block:
@@ -1083,6 +1189,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        pageSpoke = false
         readyWork?.cancel()
         Engine.shared.pageLoading()
         watchStart(of: webView.url)
@@ -1094,6 +1201,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // a new document: it hasn't said anything yet (the one before may have spoken after this load started)
+        pageSpoke = false
         triedCache = false
         // a page is showing: an offline screen from a moment ago comes down (about:blank after signing out isn't one)
         if webView.url?.scheme != "about" { retriedQuietly = false; removeError() }
@@ -1180,7 +1289,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             } else {
                 switch Navigation.choose(url, mainFrame: true, door: door ?? .friend, bundled: bundled) {
                 case .load: webView.load(action.request)
-                case .openOutside: if Navigation.opensOutside(url) { UIApplication.shared.open(url) }
+                case .openOutside:
+                    // a friend's link: added here, never Safari
+                    if let path = FriendLink.path(from: url) { linkArrived(path) } else if Navigation.opensOutside(url) { UIApplication.shared.open(url) }
                 case .block: break
                 }
             }
@@ -1293,6 +1404,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // fasting's own part, added on its own (the line above is already a long sum for the type checker)
         let fasting = FastingHub.shared.status
         l.text = (l.text ?? "") + " · " + fasting + " · loaded \(loadsFinished) · restarts \(contentRestarts)"
+        // a friend's link (held on the phone, or none) and the scanner (Dec 17, 2026)
+        let link = LinkInbox.current() != nil ? "held" : "none"
+        l.text = (l.text ?? "") + " · link \(link) · links sent \(linksSent) · scan \(scanNote)"
         view.bringSubviewToFront(l.superview ?? l)
     }
 }
@@ -1318,6 +1432,8 @@ final class BridgeHandler: NSObject, WKScriptMessageHandler {
         let body = message.body
         // any message from the page, even one Virt doesn't read, says the page is up (the bundle's start watch)
         shell.bridgeSpoke()
+        // and that it listens: a friend's link held on the phone goes to it now (VirtCore's LinkPlan)
+        shell.pageSpokeForLinks()
         // the You tab's settings, sign out and Delete account (VirtCore's AppRequest): a bad key or value is ignored,
         // and none of these ever goes to the Engine
         if AppRequest.isRequest(object: body) {
