@@ -40,7 +40,9 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         manager.delegate = self
         manager.activityType = .fitness
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = 5
+        // every fix, unfiltered: the board's own rules decide what counts (a distance filter here would hide the
+        // noise the smoother needs to see, and cut corners)
+        manager.distanceFilter = kCLDistanceFilterNone
         manager.pausesLocationUpdatesAutomatically = false
     }
 
@@ -70,8 +72,9 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         if CMPedometer.isStepCountingAvailable() {
             counting = true
             pedometer.startUpdates(from: since) { data, _ in
-                guard let n = data?.numberOfSteps.intValue else { return }
-                Task { @MainActor in Engine.shared.walkSteps(n) }
+                guard let data else { return }
+                let n = data.numberOfSteps.intValue, at = data.endDate
+                Task { @MainActor in Engine.shared.walkSteps(n, at: at) }
             }
         }
     }
@@ -102,14 +105,24 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let fixes = locations.map { l in
-            WalkFix(latitude: l.coordinate.latitude, longitude: l.coordinate.longitude, accuracy: l.horizontalAccuracy, at: l.timestamp)
+            // iOS's Doppler speed and course, when it has them (negative means not known)
+            WalkFix(latitude: l.coordinate.latitude, longitude: l.coordinate.longitude, accuracy: l.horizontalAccuracy, at: l.timestamp,
+                    speed: l.speed >= 0 && l.speedAccuracy >= 0 ? l.speed : nil,
+                    speedAccuracy: l.speed >= 0 && l.speedAccuracy >= 0 ? l.speedAccuracy : nil,
+                    course: l.course >= 0 && l.courseAccuracy >= 0 && l.courseAccuracy < 45 ? l.course : nil)
         }
         Task { @MainActor in Engine.shared.walkFixes(fixes) }
     }
 
+    /// Precise Location on for Virt. Off, iOS gives only a rough area (about 1 to 3 km), which can't measure a walk.
+    var precise: Bool { testing ? !ProcessInfo.processInfo.arguments.contains("-uitest-walk-rough") : manager.accuracyAuthorization == .fullAccuracy }
+
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let denied = permission == .denied
-        Task { @MainActor in Engine.shared.walkPermission(denied: denied) }
+        let denied = permission == .denied, precise = self.precise
+        Task { @MainActor in
+            Engine.shared.walkPermission(denied: denied)
+            Engine.shared.walkPrecise(precise)
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

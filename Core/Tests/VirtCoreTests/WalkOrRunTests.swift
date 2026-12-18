@@ -224,7 +224,7 @@ final class WalkOrRunTests: XCTestCase {
         b.apply(.timerStart(rest), now: s(10))
         XCTAssertFalse(WalkRule.canStartWalk(board: b, now: s(20)), "a rest is running")
         b.apply(.timerPause(id: "rest:1", remaining: 80), now: s(20))
-        XCTAssertTrue(WalkRule.canStartWalk(board: b, now: s(21)), "a paused rest isn't running")
+        XCTAssertFalse(WalkRule.canStartWalk(board: b, now: s(21)), "a paused rest would come back as a second clock")
         b.apply(.timerResume(id: "rest:1", endsAt: s(101)), now: s(21))
         XCTAssertFalse(WalkRule.canStartWalk(board: b, now: s(22)))
         XCTAssertTrue(WalkRule.canStartWalk(board: b, now: s(102)), "past its zero")
@@ -234,6 +234,26 @@ final class WalkOrRunTests: XCTestCase {
         XCTAssertFalse(WalkRule.acceptsTimer(.workoutStart(title: "x"), walk: w))
         XCTAssertTrue(WalkRule.acceptsTimer(.setNext(nil), walk: w))
         XCTAssertTrue(WalkRule.acceptsTimer(.timerEnd(id: "rest:1"), walk: w), "endings still count")
+        XCTAssertFalse(WalkRule.acceptsTimer(.timerResume(id: "rest:1", endsAt: s(300)), walk: w), "no paused rest comes back")
+        XCTAssertTrue(WalkRule.acceptsTimer(.timerResume(id: "rest:1", endsAt: s(300)), walk: nil))
+        // and no timer button or Siri rest: Log set, pause, skip, ±15 all wait for the walk to end
+        XCTAssertFalse(WalkRule.acceptsTimerCommand(walk: w))
+        XCTAssertTrue(WalkRule.acceptsTimerCommand(walk: nil))
+        var over = w
+        over.stop(now: s(400))
+        XCTAssertTrue(WalkRule.acceptsTimerCommand(walk: over), "a finished walk waiting for its answer holds nothing up")
+    }
+
+    /// One clock on the board and one thing on the Live Activity: with a walk going, a page's timer start is ignored,
+    /// so the board never holds a countdown beside the walk.
+    func testTheBoardNeverHoldsACountdownBesideAWalk() {
+        var b = TimerBoard()
+        let w = WalkBoard(id: "walk_0002", title: "Walk", now: s(0), options: WalkStartOptions(unit: .mi))
+        let rest = TimerStart(id: "rest:2", kind: .rest, label: "Rest", endsAt: s(100), startedAt: s(10), next: "")
+        for m in [BridgeMessage.workoutStart(title: "x"), .timerStart(rest), .timerResume(id: "rest:2", endsAt: s(90))]
+            where WalkRule.acceptsTimer(m, walk: w) { b.apply(m, now: s(10)) }
+        XCTAssertNil(b.countdown)
+        XCTAssertFalse(b.countdownRunning(now: s(20)))
     }
 
     /// iOS ended Virt mid-walk: the splits come back with the walk. A file from build 122 (no new fields) reads as an

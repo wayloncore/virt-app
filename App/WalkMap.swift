@@ -14,6 +14,11 @@ import VirtCore
     @Published var whole = false
     /// The sheet's state (Small or Open), kept for the walk across minimizing.
     @Published var sheetOpen = false
+    /// Precise Location is off for Virt (Engine.walkPrecise).
+    @Published var rough = false
+    /// Where you are: the latest good fix as it came (the dot), while the line is the smoothed path the distance was
+    /// measured on. Smoothing is for distance only.
+    @Published private(set) var here: CLLocationCoordinate2D?
 
     private var walkID: String?
 
@@ -30,10 +35,12 @@ import VirtCore
             })
         }
         self.board = b
+        here = (b.lastRaw ?? b.anchor).map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
     }
 
     func clear() {
         board = nil
+        here = nil
         points = []
         walkID = nil
         whole = false
@@ -106,6 +113,7 @@ struct WalkMapScreen: View {
                 map.ignoresSafeArea()
                 VStack(spacing: 10) {
                     topBar
+                    if live.rough && !live.whole { roughNotice }
                     Spacer(minLength: 0)
                     if !following && !open && !live.whole {
                         HStack {
@@ -125,6 +133,7 @@ struct WalkMapScreen: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .onChange(of: live.points.count) { _, _ in follow(animated: true) }
+        .onChange(of: live.here?.latitude) { _, _ in if live.points.count < 2 { follow(animated: true) } }
         .onChange(of: position) { _, p in if p.positionedByUser { following = false } }
         .onChange(of: live.whole) { _, whole in if whole { showWhole() } }
         .onAppear { follow(animated: false) }
@@ -146,7 +155,7 @@ struct WalkMapScreen: View {
                 Annotation("Start", coordinate: s, anchor: .center) { EndDot(dark: dark) }
                     .annotationTitles(.hidden)
             }
-            if let you = live.points.last {
+            if let you = live.whole ? live.points.last : (live.here ?? live.points.last) {
                 if live.whole {
                     Annotation("Finish", coordinate: you, anchor: .center) { EndDot(dark: dark) }
                         .annotationTitles(.hidden)
@@ -161,7 +170,7 @@ struct WalkMapScreen: View {
     }
 
     private func follow(animated: Bool) {
-        guard following, !live.whole, let last = live.points.last else { return }
+        guard following, !live.whole, let last = live.here ?? live.points.last else { return }
         let cam = MapCameraPosition.camera(MapCamera(centerCoordinate: last, distance: Self.liveDistance, heading: 0, pitch: 0))
         if animated && !reduceMotion {
             withAnimation(.easeInOut(duration: 0.6)) { position = cam }
@@ -215,6 +224,27 @@ struct WalkMapScreen: View {
         }
         .padding(.horizontal, 10)
         .padding(.top, 4)
+    }
+
+    /// Precise Location off: said plainly, with the way to Settings. The walk keeps going; the time still counts.
+    private var roughNotice: some View {
+        HStack(spacing: 10) {
+            Text("Precise Location is off, so distance can't be measured.")
+                .font(.system(size: 14, weight: .medium)).foregroundStyle(theme.numbers)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Settings") {
+                if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+            }
+            .font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.goldWords)
+            .accessibilityIdentifier("walk-precise-settings")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.chrome))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(theme.chromeEdge, lineWidth: 1))
+        .padding(.horizontal, 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("walk-rough")
     }
 
     /// Back to you: only once you've moved the map away (Tyler, Dec 18).
@@ -287,6 +317,8 @@ struct WalkMapScreen: View {
     }
 
     private func distanceText(_ meters: Double) -> (String, String) {
+        // Precise Location off: never a 0.00 that looks measured
+        if live.rough && meters < 1 { return ("--", "not measured, Precise Location is off") }
         let d = WalkWords.distance(meters, unit: unit)
         return (d, "\(d) \(unit == .mi ? "miles" : "kilometers")")
     }

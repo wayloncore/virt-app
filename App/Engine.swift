@@ -55,6 +55,8 @@ import WidgetKit
     var walkRoute: [[Double]] = []
     let walkTracker = WalkTracker()
     var walkFixesSinceSave = 0
+    /// When the walk file was last written: at least every 5 s while fixes come in (a kill loses at most that much).
+    var walkSavedAt: Date?
     var walkEventTimer: Timer?
     /// Whether the finished walk's route was kept on the phone for the page's answer (nil: not finished yet).
     var walkRouteKept: Bool?
@@ -263,7 +265,7 @@ import WidgetKit
     /// takes it over when it hears.
     func startRest(seconds: Int) {
         let now = Date()
-        if walk?.active == true { return }  // never a rest during a walk (WalkRule)
+        guard WalkRule.acceptsTimerCommand(walk: walk) else { return }  // never a rest during a walk
         board.startNativeRest(seconds: seconds, now: now)
         refresh()
         flush(queue.add(.rest(endsAt: now.addingTimeInterval(TimeInterval(seconds))), now: now))
@@ -344,6 +346,8 @@ import WidgetKit
     /// Virt's process with the phone locked, so nothing here asks iOS for anything or needs the phone unlocked.
     func command(_ c: TimerCommand) {
         let now = Date()
+        // one clock: no timer button or Log set during a walk (WalkRule)
+        guard WalkRule.acceptsTimerCommand(walk: walk) else { return }
         if c == .log {
             // one press, one set: a burst counts once, and nothing goes with no set left to log (#573). It goes with the
             // moment it was pressed and its own id, so the page's rest lines up and a repeat is dropped.
@@ -742,6 +746,7 @@ extension Engine {
             walkRoute = []
             walkRouteKept = nil
             walkTracker.start(since: now)
+            walkPrecise(walkTracker.precise)
             walkChanged(now: now, save: true)
             // a walk-or-run page (it sent `unit`): the native map over the page, at once
             if walk?.walkOrRun == true { page?.showWalkMap() }
@@ -866,17 +871,17 @@ extension Engine {
         walk = w
         walkFixesSinceSave += kept
         // a full mile or kilometer passed: kept on the phone and told to the page now
-        let save = walkFixesSinceSave >= 10 || w.fullUnits != units
-        if save { walkFixesSinceSave = 0 }
+        let save = kept > 0 && (walkSavedAt.map { now.timeIntervalSince($0) >= 5 } ?? true) || w.fullUnits != units
+        if save { walkFixesSinceSave = 0; walkSavedAt = now }
         if kept > 0 { WalkLive.shared.update(board: w, route: walkRoute) }
         // the activity at most every 5 s (iOS budgets its updates), the page every second while Virt is open
         let due = walkActivityAt.map { now.timeIntervalSince($0) >= 5 } ?? true
         if due || save { walkChanged(now: now, save: save) }
     }
 
-    func walkSteps(_ n: Int) {
+    func walkSteps(_ n: Int, at: Date = Date()) {
         guard var w = walk, w.active else { return }
-        w.setSteps(n)
+        w.setSteps(n, at: at)
         walk = w
     }
 
@@ -942,7 +947,21 @@ extension Engine {
     }
 
     func sendWalk(_ e: WalkEvent) {
+        var e = e
+        if walkRough { e.precise = false }
         page?.send(page: .walk(e))
+    }
+
+    /// Precise Location off for Virt: iOS sends only a rough area, which the board drops (rule 1), so the distance
+    /// waits. The walk never stops for it: the time runs, the map says so plainly with the way to Settings, and the
+    /// distance reads "--" rather than a 0.00 that looks measured. Turned back on, distance counts from there.
+    var walkRough = false
+
+    func walkPrecise(_ precise: Bool) {
+        guard walkRough == precise else { return }
+        walkRough = !precise
+        WalkLive.shared.rough = walkRough
+        if walk != nil { sendWalkEvent() }
     }
 
     /// After a change: kept on the phone (when `save`), the Live Activity, the live map, the page.
@@ -964,6 +983,7 @@ extension Engine {
         walkRouteKept = nil
         walkMapAtLaunch = false
         walkFixesSinceSave = 0
+        walkSavedAt = nil
         walkEventTimer?.invalidate()
         walkEventTimer = nil
         // a map held on the whole route keeps its line until the shell takes it away
@@ -995,6 +1015,7 @@ extension Engine {
         walkMapAtLaunch = w.walkOrRun
         WalkLive.shared.update(board: w, route: walkRoute)
         walkTracker.start(since: w.startedAt)
+        walkPrecise(walkTracker.precise)
         armWalkEvents()
     }
 }

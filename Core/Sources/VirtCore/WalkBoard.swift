@@ -471,6 +471,9 @@ public struct WalkEvent: Codable, Equatable, Sendable {
     public var last: WalkLast?
     public var fastest: Int?
     public var route: Bool?
+    /// Added Dec 18, optional: false while Precise Location is off for Virt (iOS gives only a rough area, so distance
+    /// can't be measured; the time still runs). Left out otherwise.
+    public var precise: Bool?
 
     public static func refused(id: String, state: String, reason: String, now: Date) -> WalkEvent {
         WalkEvent(id: id, state: state, startedAt: (now.timeIntervalSince1970 * 1000).rounded(), movingSeconds: 0, meters: 0,
@@ -556,17 +559,23 @@ public enum WalkCommand: String, CaseIterable, Codable, Sendable {
 /// page hears `busy`, reason "workout"). While a walk is going the page's workout and timer starts (and Siri's rests)
 /// are ignored, so there's still only ever one clock, one Live Activity and one screen-awake rule.
 public enum WalkRule {
+    /// Never over a countdown, running or paused (a paused rest would come back as a second clock).
     public static func canStartWalk(board: TimerBoard, now: Date) -> Bool {
-        !board.countdownRunning(now: now)
+        !board.countdownRunning(now: now) && board.countdown?.paused != true
     }
 
+    /// The page's messages during a walk: no workout start, timer start or resume (endings and the rest still count).
     public static func acceptsTimer(_ m: BridgeMessage, walk: WalkBoard?) -> Bool {
         guard let w = walk, w.active else { return true }
         switch m {
-        case .workoutStart, .timerStart: return false
+        case .workoutStart, .timerStart, .timerResume: return false
         default: return true
         }
     }
+
+    /// A timer button (the Live Activity's, Control Center's Log set, the test build's) or a rest from Siri during a
+    /// walk: none. The walk's own Pause, Resume and Finish are `WalkCommand`s, not these.
+    public static func acceptsTimerCommand(walk: WalkBoard?) -> Bool { !(walk?.active ?? false) }
 }
 
 /// How the Live Activity writes a walk's numbers (the page formats its own). Miles where the phone uses them.
