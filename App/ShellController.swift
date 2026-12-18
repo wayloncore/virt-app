@@ -22,11 +22,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private let startOverride: URL?
     private let testHTML: String?
     /// The door in use; nil while the first screen asks.
-    private(set) var door: Door?
+    private(set) var door: Door? { didSet { routeOwnerChanged() } }
     /// The session the page was handed this launch (the friend's door only): a Virt session, or an old-path or owner
     /// one (VirtCore's `AccountPlan.pick`). An `exchange` later this launch keeps its Virt session for the next launch;
     /// the page keeps this one.
-    private var friendSession: FriendSession?
+    private var friendSession: FriendSession? { didSet { routeOwnerChanged() } }
     private var doorsHost: UIHostingController<DoorsView>?
     /// The web view is bound to the app's domains (always, but for the test build's made-up offline page).
     private var bound = true
@@ -34,7 +34,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// Trying a workout with no account (the first screen's second button): the friends' door with no session, on
     /// the website's /try page. Never saved: the next launch shows the first screen again, and the page keeps the
     /// guest's workout on the phone.
-    private var guest = false
+    private var guest = false { didSet { routeOwnerChanged() } }
     /// For fasting (FastingDoor): a guest never has it.
     var isGuest: Bool { guest }
     private var startURL: URL {
@@ -81,6 +81,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// For the test build's status line: links handed to the page this launch, and the last scan's answer.
     private var linksSent = 0
     private var scanNote = "none"
+    /// Walk or run's live map over Training (App/WalkMap.swift), while it's up, and a kept route's full-screen map.
+    private var walkHost: UIHostingController<WalkMapScreen>?
+    private weak var routeHost: UIViewController?
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -132,7 +135,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // The bundle's own scheme, virt-app: (Info.plist lists it in WKAppBoundDomains as "virt-app:", which is how
         // WebKit takes a scheme as app-bound), so virt-app://train/ loads in this same bound web view, with the
         // bridge and the scripts below, and its fetch() calls go to https://app.virtstrength.com with CORS.
-        config.setURLSchemeHandler(BundleSchemeHandler(), forURLScheme: Navigation.bundleScheme)
+        // The same scheme serves walk or run's route pictures at virt-app://route/ (App/Routes.swift), to Training's page
+        // only, the signed-in account's routes only.
+        let scheme = BundleSchemeHandler()
+        scheme.shell = self
+        config.setURLSchemeHandler(scheme, forURLScheme: Navigation.bundleScheme)
         config.limitsNavigationsToAppBoundDomains = bound
 
         web = WKWebView(frame: .zero, configuration: config)
@@ -608,6 +615,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         }
         let answer = await FriendAPI.delete(session, authorizationCode: code)
         guard answer == .deleted else { return answer }
+        // every route kept on this phone for the account goes with it (walk or run, Dec 18, 2026)
+        RouteStore.shared.deleteAccount(marks: RouteOwner.marks(of: page) + RouteOwner.marks(of: session))
         if door == .friend { leaveDoor(why: .deleted) } else { FriendKeeper.forget(AccountPlan.Leave.deleted.forgets) }
         return .deleted
     }
@@ -995,10 +1004,98 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         web.evaluateJavaScript(answer.script) { _, _ in }
     }
 
+    // MARK: - Walk or run's maps (Tyler, Dec 18, 2026; App/WalkMap.swift)
+
+    /// Whose routes are kept and served: the signed-in account's mark (VirtCore's `RouteOwner`), none for a guest.
+    private func routeOwnerChanged() {
+        RouteStore.shared.owner = RouteOwner.mark(door: door, guest: guest, session: friendSession)
+    }
+
+    /// The live map over Training, for a walk or run that's going (the page's `walk.start` or `walk.show`). It follows
+    /// the phone's Light or Dark setting; nothing else in Virt does.
+    func showWalkMap() {
+        guard walkHost == nil, door != nil, doorsHost == nil, let w = Engine.shared.walk, w.active, w.walkOrRun else { return }
+        let screen = WalkMapScreen(live: WalkLive.shared,
+                                   minimize: { [weak self] in self?.hideWalkMap() },
+                                   pause: { Engine.shared.walkFromMap(.pause) },
+                                   resume: { Engine.shared.walkFromMap(.resume) },
+                                   finish: { Engine.shared.walkFromMap(.stop) })
+        let host = UIHostingController(rootView: screen)
+        host.overrideUserInterfaceStyle = Self.walkTheme
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(host)
+        view.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.topAnchor.constraint(equalTo: view.topAnchor), host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        host.didMove(toParent: self)
+        walkHost = host
+        // a fade, also with Reduce Motion (nothing moves)
+        host.view.alpha = 0
+        UIView.animate(withDuration: 0.25) { host.view.alpha = 1 }
+        let dark = (Self.walkTheme == .unspecified ? traitCollection.userInterfaceStyle : Self.walkTheme) == .dark
+        barStyle = dark ? .lightContent : .darkContent
+        setNeedsStatusBarAppearanceUpdate()
+        UIAccessibility.post(notification: .screenChanged, argument: host.view)
+        updateStatusLine()
+    }
+
+    /// The chevron, a finish, or the walk ending: the page shows through (it keeps its own strip from `kinetic:walk`).
+    func hideWalkMap() {
+        guard let h = walkHost else { return }
+        walkHost = nil
+        h.willMove(toParent: nil)
+        UIView.animate(withDuration: 0.2, animations: { h.view.alpha = 0 }, completion: { _ in
+            h.view.removeFromSuperview()
+            h.removeFromParent()
+        })
+        matchStatusBar()
+        UIAccessibility.post(notification: .screenChanged, argument: web)
+        updateStatusLine()
+    }
+
+    /// The page's `walk.map`: the signed-in account's route on a full-screen map, read-only, with Done.
+    func showRouteMap(id: String) {
+        guard door != nil, doorsHost == nil, routeHost == nil, presentedViewController == nil,
+              let found = RouteStore.shared.find(id) else { return }
+        let host = UIHostingController(rootView: RouteMapScreen(route: found.route, done: { [weak self] in
+            self?.dismiss(animated: true) { self?.updateStatusLine() }
+        }))
+        host.overrideUserInterfaceStyle = Self.walkTheme
+        host.modalPresentationStyle = .fullScreen
+        host.view.accessibilityIdentifier = "route-map-host"
+        routeHost = host
+        present(host, animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in self?.updateStatusLine() }
+    }
+
+    /// The phone's own setting; the test build's VIRT_WALK_THEME (light or dark) stands in for it, for screenshots.
+    private static var walkTheme: UIUserInterfaceStyle {
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["VIRT_WALK_THEME"] {
+        case "light": return .light
+        case "dark": return .dark
+        default: return .unspecified
+        }
+        #else
+        return .unspecified
+        #endif
+    }
+
+    /// Whether a picture request comes from Training's own page (a route's picture is for it alone). A request that
+    /// doesn't say which page it's for is taken as Training's: only Training's pages load in this web view's main frame.
+    func acceptsPicture(for page: URL?) -> Bool {
+        guard door != nil, doorsHost == nil else { return false }
+        guard let page, let scheme = page.scheme, let host = page.host else { return true }
+        return acceptsBridge(scheme: scheme, host: host)
+    }
+
     // MARK: - Looks
 
     private func matchStatusBar() {
         if doorsHost != nil { return }  // the first screen is black, whatever's in the web view behind it
+        if walkHost != nil { return }  // the live map sets its own (Light or Dark, as the phone is)
         if let c = web.themeColor { return paintStatusBar(c) }
         // no theme color: the page's own background. A true-black page (#09090a, or #000) gets a band of the same
         // black and light status bar text; a page with a theme-color gets exactly that color
@@ -1421,6 +1518,17 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // a friend's link (held on the phone, or none) and the scanner (Dec 17, 2026)
         let link = LinkInbox.current() != nil ? "held" : "none"
         l.text = (l.text ?? "") + " · link \(link) · links sent \(linksSent) · scan \(scanNote)"
+        // walk or run's maps (Dec 18, 2026)
+        l.text = (l.text ?? "") + " · walkmap \(walkHost != nil ? "up" : "down") · routemap \(routeHost != nil ? "up" : "down")"
+        // over the live map the line stays readable by the UI tests but out of the screenshots and out of the way of
+        // the map's own buttons (the test buttons aren't used there)
+        let overMap = walkHost != nil
+        l.textColor = overMap ? .clear : .white
+        l.backgroundColor = overMap ? .clear : UIColor.black.withAlphaComponent(0.7)
+        if let stack = l.superview as? UIStackView {
+            stack.isUserInteractionEnabled = !overMap
+            stack.arrangedSubviews.last?.isHidden = overMap
+        }
         view.bringSubviewToFront(l.superview ?? l)
     }
 }

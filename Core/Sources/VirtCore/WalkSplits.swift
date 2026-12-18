@@ -15,6 +15,9 @@ public enum WalkUnit: String, Codable, CaseIterable, Sendable {
     public var name: String { self == .mi ? "Mile" : "Kilometer" }
     /// "mi", "km": after a distance ("1.12 mi") and in a pace ("18:47 min/mi").
     public var short: String { rawValue }
+
+    /// The phone's own (kilometers where it uses the metric system): for a `unit` the page sent that Virt doesn't know.
+    public static var phone: WalkUnit { Locale.current.usesMetricSystem ? .km : .mi }
 }
 
 /// A walk that's a part of a workout (the pill reads "Part 6 of 6").
@@ -44,10 +47,10 @@ public struct WalkStartOptions: Equatable, Sendable {
     }
 
     /// The added fields from the page's message, or nil when one is unusable (the message is then ignored, as any
-    /// other message with a number out of range: Limits). An unknown unit is left out (the phone's own is used).
+    /// other message with a number out of range: Limits). A unit Virt doesn't know is the phone's own.
     static func read(_ d: [String: Any]) -> WalkStartOptions? {
         var o = WalkStartOptions()
-        if let u = d["unit"] as? String { o.unit = WalkUnit(rawValue: u) }
+        if let u = d["unit"] as? String { o.unit = WalkUnit(rawValue: u) ?? WalkUnit.phone }
         if let w = d["weekLine"] as? String {
             let c = Limits.cut(w.trimmingCharacters(in: .whitespacesAndNewlines), to: Limits.weekLine)
             o.weekLine = c.isEmpty ? nil : c

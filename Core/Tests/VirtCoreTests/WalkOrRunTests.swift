@@ -133,13 +133,13 @@ final class WalkOrRunTests: XCTestCase {
         XCTAssertNil(WalkMessage.decode(object: with("part", ["index": 1, "of": 31])))
         XCTAssertNil(WalkMessage.decode(object: with("part", ["index": 1])))
         XCTAssertNil(WalkMessage.decode(object: with("part", "6 of 6")))
-        // strings are cut; an unknown unit is left out (the phone's own is used)
+        // strings are cut; a unit Virt doesn't know is the phone's own
         guard case .start(_, _, let long)? = WalkMessage.decode(object: with("weekLine", String(repeating: "a", count: 200))) else { return XCTFail() }
         XCTAssertEqual(long.weekLine?.count, 60)
         guard case .start(_, _, let p)? = WalkMessage.decode(object: with("part", ["title": String(repeating: "b", count: 99), "index": 1, "of": 2])) else { return XCTFail() }
         XCTAssertEqual(p.part?.title.count, 40)
         guard case .start(_, _, let u)? = WalkMessage.decode(object: with("unit", "yd")) else { return XCTFail() }
-        XCTAssertNil(u.unit)
+        XCTAssertEqual(u.unit, WalkUnit.phone)
         XCTAssertEqual(u.weekFraction, 0.8)
 
         // keep, discard, delete, map: a route id only (it names a file)

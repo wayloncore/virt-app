@@ -157,6 +157,8 @@ enum FriendKeeper {
         guard s.isVirt else { return false }
         var kept = s
         kept.from = SessionItems.swapMark(of: old.token)
+        // the same account: what Virt keeps on this phone for it (walk or run's routes) stays under its mark
+        kept.accountMark = kept.accountMark ?? old.accountMark
         return virt.save(kept)
     }
 
@@ -353,6 +355,8 @@ struct DoorsView: View {
     @State private var busy = false
     @State private var problem: String?
     @State private var pendingToken: String?
+    /// The Apple ID's account mark from the last Sign in with Apple here (VirtCore's `RouteOwner.appleMark`).
+    @State private var appleMark: String?
     @State private var typedName = ""
 
     var body: some View {
@@ -449,6 +453,9 @@ struct DoorsView: View {
                     return
                 }
                 typedName = c.fullName?.givenName ?? ""
+                // the account's mark for what Virt keeps on this phone for it (VirtCore's RouteOwner.appleMark: a
+                // salted hash of Apple's user identifier, never a token), kept on the session it makes
+                appleMark = RouteOwner.appleMark(user: c.user)
                 send(token: t, name: typedName, askOwner: true)
             case .failure(let e):
                 if (e as? ASAuthorizationError)?.code == .canceled { return }
@@ -529,7 +536,7 @@ struct DoorsView: View {
                 let answer = await FriendAPI.ownerSignIn(identityToken: token)
                 var session: FriendSession?
                 var code: String?
-                if case .owner(let s) = answer { session = s }
+                if case .owner(var s) = answer { s.accountMark = appleMark; session = s }
                 if case .notLinked(let c) = answer { code = c }
                 switch Door.ownerStep(owner: session != nil, notLinked: code != nil, studioUsed: studioUsed,
                                       ownerOpened: DoorStore.ownerOpened) {
@@ -559,7 +566,8 @@ struct DoorsView: View {
             let r = await FriendAPI.signIn(identityToken: token, name: name, over13: true, path: path)
             busy = false
             switch r {
-            case .signedIn(let s):
+            case .signedIn(var s):
+                s.accountMark = appleMark
                 FriendKeeper.signedIn(s)
                 pendingToken = nil
                 opened(.friend)

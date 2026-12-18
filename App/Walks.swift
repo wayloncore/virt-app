@@ -23,12 +23,17 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
     private var fixture: Timer?
     private var fixtureStart = Date()
     private let testing: Bool
+    /// The made-up walk's speed in meters a second: 1.4, or VIRT_WALK_SPEED (the walk-or-run test runs faster, so a
+    /// mile and its marker come in seconds).
+    private let speed: Double
 
     override init() {
         #if DEBUG
         testing = ProcessInfo.processInfo.arguments.contains("-uitest-walk")
+        speed = ProcessInfo.processInfo.environment["VIRT_WALK_SPEED"].flatMap(Double.init).map { min(max($0, 0.5), 6.9) } ?? 1.4
         #else
         testing = false
+        speed = 1.4
         #endif
         super.init()
         manager.delegate = self
@@ -81,10 +86,10 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
 
     private func fixtureTick() {
         let t = Date().timeIntervalSince(fixtureStart)
-        let fix = WalkFix(latitude: 26.5 + 1.4 * t / 111_195.08, longitude: -80.07, accuracy: 5, at: Date())
+        let fix = WalkFix(latitude: 26.5 + speed * t / 111_195.08, longitude: -80.07, accuracy: 5, at: Date())
         let steps = Int(t * 2)
         Task { @MainActor in
-            Engine.shared.walkFixes([fix])
+            Engine.shared.walkFixes([fix], course: 0)
             Engine.shared.walkSteps(steps)
         }
     }
@@ -95,7 +100,9 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         let fixes = locations.map { l in
             WalkFix(latitude: l.coordinate.latitude, longitude: l.coordinate.longitude, accuracy: l.horizontalAccuracy, at: l.timestamp)
         }
-        Task { @MainActor in Engine.shared.walkFixes(fixes) }
+        // which way you're going, for the live map's dot only (negative: not known, standing still)
+        let course = locations.last.flatMap { $0.course >= 0 ? $0.course : nil }
+        Task { @MainActor in Engine.shared.walkFixes(fixes, course: course) }
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -112,12 +119,14 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
 
 /// The walk kept on this phone while it runs (iOS may end Virt mid-walk and launch it again for a fix): the board and
 /// the route, in one file in Application Support, readable with the phone locked after its first unlock
-/// (`completeUntilFirstUserAuthentication`), so it records while locked. Deleted when the walk is saved or discarded.
+/// (`completeUntilFirstUserAuthentication`), so it records while locked. Deleted when the walk is over; a walk or
+/// run's route is written on for the page's answer first (App/Routes.swift: kept after Save walk, Tyler, Dec 18).
 /// Never sent anywhere, never in UserDefaults, never logged.
 enum WalkStore {
     struct File: Codable {
         var board: WalkBoard
-        /// [latitude, longitude, epoch seconds] for each fix the board kept.
+        /// [latitude, longitude, epoch seconds, meters so far] for each fix the distance was measured from (builds up
+        /// to 122 wrote three numbers, for every fix the board kept).
         var route: [[Double]]
     }
 
