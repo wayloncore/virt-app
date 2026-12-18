@@ -1,1 +1,0 @@
-- UITests testWalkOrRunInLightOnTheWebsitePath: tapped Save while the map still held the whole route (1.8 s); now waits for walkmap down, as the native test does (Dec 18).
