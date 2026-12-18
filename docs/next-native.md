@@ -1,6 +1,7 @@
 # Walks and push: the native plan (not built yet)
 
-Status: section 1 (walks) is **built** on `virt-next` (Dec 2026), as planned here, and the page's contract is
+Status: section 1 (walks) is **built** on `virt-next` (Dec 2026), as planned here, and walk or run (the native map,
+splits and kept routes, Dec 18, 2026) on `walk-or-run`; the page's contract for both is
 `docs/walk-bridge.md` (where they differ, that file wins: `busy` and `stopped`/`quiet` were added there). Section 2
 (push) is still a plan: it needs an APNs key only Tyler can make. Written Dec 2026 on `virt-next`, after the audit
 (`docs/audit-2026-12.md`, section 7). Every addition below is additive: build 111 and the website's current pages keep

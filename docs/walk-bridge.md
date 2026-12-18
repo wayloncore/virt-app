@@ -11,8 +11,12 @@ additive: an older Virt never sets `kineticApp.walks`, so the page hides walks t
   per kilometer**. The page formats them (km or miles, as it likes). Virt's own Live Activity formats its own copy
   (miles where the phone uses US units).
 - **The route never leaves the phone.** No coordinates are ever sent to the page, in any message, ever. The page gets
-  numbers only. The route is kept in one file on the phone while the walk runs and deleted when it's saved or
-  discarded.
+  numbers only. The route is kept in one file on the phone while the walk runs; since walk or run (Dec 18, 2026, below)
+  a walk-or-run page's route is then kept on the phone for its map, after Save walk, and the page gets a picture it can
+  show but not read.
+- **The map's tiles come from Apple.** To draw a map (the live map, the full-screen map, the route's picture), MapKit
+  asks Apple's map service for the area on screen, as every app with an Apple map does. Virt sends Apple nothing else,
+  and the route itself never leaves the phone.
 - No HealthKit: Virt doesn't read or write Apple Health.
 
 ## Does this Virt do walks?
@@ -104,3 +108,80 @@ screen-awake rule simple.
 `Application Support/Walks/current.json` (the board and the route, file protection "until first unlock"), while the
 walk runs only. iOS may end Virt mid-walk and launch it again: the walk carries on from the file. A file that can't be
 a walk any more (finished, over 12 hours old, damaged) is deleted at launch.
+
+
+## Walk or run (Tyler, Dec 18, 2026; the native map and kept routes)
+
+One activity, "Walk or run": no walk or run mode, no auto-pause. Built in virt-app on `walk-or-run`; the rules are
+VirtCore's `WalkSplits.swift` and `KeptRoutes.swift` (tested on Linux: `WalkOrRunTests`), the app's side
+`App/WalkMap.swift` (the live map and the full-screen map), `App/Routes.swift` (kept routes and the picture),
+`App/RouteStyle.swift` (how a route is drawn, in one place) and the Engine's "Walks" section. Everything is additive:
+a page that doesn't send `unit` gets exactly what's above, and nothing here changes for it.
+
+### Does this Virt have the map?
+`window.kineticApp.walkMap === true` (with `walks`), every load. Without it the page behaves as before (numbers only).
+
+### Starting
+`{ type: 'walk.start', id, title?, unit: 'mi' | 'km', weekLine?, weekFraction?, part?: { title, index, of } }`
+- `unit` is what makes it a walk or run (the page's contract). A unit Virt doesn't know is the phone's own.
+- `weekLine` is cut to 60 characters, `part.title` to 40. `weekFraction` outside 0 to 1, or `part` with an `index` or
+  `of` outside 1 to 30 or an `index` past `of`, makes the whole message invalid (ignored, like any message with a
+  number out of range).
+- `id`: a route is kept only under an id of 8 to 40 of `A-Za-z0-9_-` (it names the file). Any other id still walks,
+  with `route: false`.
+- With `unit`, Virt's own map screen comes up over the page at once. Its chevron minimizes it (the walk goes on; the
+  page shows its own strip from `kinetic:walk`); `{ type: 'walk.show' }` brings it back.
+- A walk may start while a workout is open on the page, never while a countdown is running: `busy` (reason
+  `workout`, as before) only for a running countdown. A start while a walk goes answers with that walk's event (and
+  shows its map). During a walk, `workout.start` and `timer.start` are still ignored.
+
+### While it runs
+`kinetic:walk` as above, plus (only for a walk started with `unit`): `unit`, `seconds` (the same number as
+`movingSeconds`), `paceSecPerUnit` (average, from 200 m on), `splits: [{ n, seconds }]` (each full unit's moving
+time) and `markers` (how many full units). Never a coordinate, a heading or anything a place could be worked out from.
+The map's Pause, Resume and Finish do exactly what the page's `walk.pause/resume/stop` do; the page hears the same
+`kinetic:walk` events (no `kinetic:command`: the page didn't press anything).
+
+### Finishing
+On Finish (the map's, the page's `walk.stop`, the lock screen's), or when a walk ends on its own (`quiet`, `denied`),
+the map closes and the page hears `state: 'finished'` (`denied` stays `denied`) with the final numbers: `endedAt`
+(epoch ms), `last: { meters, seconds, paceSecPerUnit }` (the part after the last full unit, from a hundredth of one),
+`fastest` (the fastest full unit's `n`, with two or more; the first wins a tie) and `route: true | false` (false when
+there's nothing to draw, a guest, or the id can't name a file). The splits and the last part add up to `seconds`.
+- After the map's Finish, Virt drops the walk once the page has taken the event (otherwise it waits on the phone and
+  goes to the page when it's up, as after a lock-screen Finish, which is unchanged: the walk waits until the page
+  answers, up to 30 minutes).
+- The page's `walk.stop` with `keep: false` discards the route at once.
+
+### The route on the phone
+- Written at the finish to `Application Support/Walks/finished/<account mark>/<id>.json` ("until first unlock").
+  `{ type: 'walk.keep', id }` (Save walk) moves it to `kept/<account mark>/`. `{ type: 'walk.discard', id }` deletes
+  it. Neither within 24 hours: deleted (at launch, and when Virt comes forward, at most hourly).
+  `{ type: 'walk.delete', id }` (deleted in History) deletes a kept one. Delete account deletes every route kept for
+  the account. A sign-out keeps them under the account's mark; another account on the phone never sees them.
+- `walk.keep`, `walk.discard` and `walk.delete` also end a finished walk still waiting on the board.
+- The account mark is a salted SHA-256 of the Apple ID's user identifier from the Sign in with Apple that made the
+  session (kept on the session, `FriendSession.accountMark`, an added field), never a token. A session signed in before
+  this build has none, and its mark comes from the session's own line instead (unchanged by the old-to-Virt
+  exchange). The one limit: such a person's routes stay under that mark, so after they sign out and in again those
+  older maps no longer show (their numbers do). Walks were off until this build, so no route is kept before it.
+- The file: `{ v: 1, id, finishedAt, points: [[lat, lon]], markers?, unit?, startedAt?, endedAt?, meters?, seconds? }`,
+  fields only ever added. Never logged, never sent, never in UserDefaults or the page's storage.
+
+### The picture
+`<img src="virt-app://route/<id>.png?theme=dark|light&w=<px>">`, `w` 320 to 1290 (780 when left out), and an
+optional `h` (160 to 1290, at most twice `w`; two thirds of `w` when left out). Apple's map with the route, the start
+marker, the numbered markers and the checkered flag, made on the phone (offline: the route on the theme's plain
+background), cached beside the route and deleted with it. Only for the signed-in account's routes (kept, or finished
+and waiting), only to Training's own page; anything else is a 404. `Cache-Control: no-store` and no CORS headers: an
+<img> shows it; a script can't read its pixels (a canvas it's drawn on is tainted).
+- **Bundled** (virt-app://train/): it loads (the UI tests check it, and that a canvas can't read it).
+- **The website** (https://app.virtstrength.com in the app): it's another scheme on an https page, which WebKit may
+  refuse as mixed content. The Mac run's `website-picture-*` screenshot says which. If it's refused, the page shows its
+  "No map on this phone" card, and every number still shows.
+
+### The full-screen map
+`{ type: 'walk.map', id }`: the route on Apple's map, read-only, with Done. Nothing if the route isn't there.
+
+### What follows the phone's Light or Dark setting
+The live map and the full-screen map (native), and the picture by its `theme`. Nothing else in Virt changes theme.
