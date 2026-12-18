@@ -1378,13 +1378,14 @@ final class VirtUITests: XCTestCase {
       const d = e.detail || {};
       document.getElementById('scan').textContent = 'scan: ' + (d.path || (d.cancelled ? 'cancelled' : d.error || 'none'));
     });
-    // Training's first message as it opens, after its listeners: a link held on the phone comes after it
-    post({ type: 'set.next', next: null });
+    // Training's first message as it opens, after its listeners (with kineticApp.links, `ready`; tyleralocke #1060): a
+    // link held on the phone comes after it
+    post({ type: 'ready' });
     </script></body></html>
     """
 
     /// The friends stand-in page, but it never posts anything (its listeners are there): a held link stays held.
-    static let friendsQuietPage = friendsPage.replacingOccurrences(of: "post({ type: 'set.next', next: null });", with: "")
+    static let friendsQuietPage = friendsPage.replacingOccurrences(of: "post({ type: 'ready' });", with: "")
 
     static let friendPage = """
     <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">

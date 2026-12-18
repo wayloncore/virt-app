@@ -273,6 +273,12 @@ and `App/Scanner.swift`). The contract with the website's builder, fixed both wa
   say, and a link that arrives while a guest is trying a workout brings the first screen up over it ("Back to the
   workout" stays). A friend's link on the page that would leave Virt (bundled mode, or the website's address) is
   taken the same way instead of opening Safari. `window.kineticApp.links = true` before every load.
+- **The page's first word.** With `links`, the page posts `{ type: 'ready' }` first, even on the website (tyleralocke
+  #1060), so a held link always has a message to wait for. It counts as the page having spoken (after the next commit)
+  and nothing more (`BridgeMessage.isReady`; the bridge handler returns on it before the board): never a sign of the
+  workout (the board's `lastMessageAt` is untouched, so no screen kept awake, no live workout, no Live Activity between
+  sets) and never a bundle's proof (`BundleCheck.healthy`); it calls the bundle's 8-second start watch off and hands
+  held commands to the page, as any message does.
 - **Scanning inside Virt.** `window.kineticApp.scan = true` when this phone can scan (VisionKit's
   `DataScannerViewController` where supported, otherwise any camera with AVFoundation's QR reader; left out otherwise,
   and never on a guest's page: `ScanPlan.tellsPage`).

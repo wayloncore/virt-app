@@ -24,6 +24,11 @@ Two ways in, one check, all inside Virt. The website builds its half to the same
 ## 2. Handing the link to the page
 
 - `window.kineticApp.links = true` before every load.
+- With `links`, the page posts `{ type: 'ready' }` first, even on the website (tyleralocke #1060), so a held link always
+  has a message to wait for. It counts as the page having spoken (after the next commit) and nothing more
+  (`BridgeMessage.isReady`): it never reaches the board, so it's never a sign of the workout (no screen kept awake, no
+  live workout, no Live Activity between sets), and it's never proof a bundle works (`BundleCheck.healthy`). Like any
+  message, it calls the bundle's start watch off and hands held commands to the page.
 - `window.dispatchEvent(new CustomEvent('kinetic:link', { detail: { path } }))`, only when someone is signed in on the
   friends' door (a friend, or Tyler's owner session there; never a guest), the first screen isn't up, and the page has
   posted a `kinetic` message since it was loaded for whoever is signed in now (VirtCore's `LinkPlan.handsOver`,
@@ -72,10 +77,10 @@ Two ways in, one check, all inside Virt. The website builds its half to the same
 - VirtCore (`FriendLinkTests`, Linux): the check, the held copy, who gets it and when, the scan answers, the bridge
   words, and the app's side read from the source (entitlement on the app only, asc.py's step, the camera's words, the
   scanner keeping and sending nothing).
-- UI tests (the friends stand-in page, `friendsPage`): `testAFriendLinkHeldAtLaunchReachesThePage` (`VIRT_TEST_LINK`),
-  `testASignedOutPhoneKeepsAFriendsLinkForAfterSignIn` (its guest page isn't told it could scan),
-  `testSigningOutForgetsAHeldFriendsLink` (a page that never speaks keeps the link held; the settings sheet's Sign out
-  drops it), and `testScanningAFriendsCodeInsideVirt` (`-uitest-scan`, a
-  fixed code with no camera; Cancel; `VIRT_SCAN_CAMERA=off`).
+- UI tests (the friends stand-in page, `friendsPage`, whose first message is `ready`):
+  `testAFriendLinkHeldAtLaunchReachesThePage` (`VIRT_TEST_LINK`), `testASignedOutPhoneKeepsAFriendsLinkForAfterSignIn`
+  (its guest page isn't told it could scan), `testSigningOutForgetsAHeldFriendsLink` (a page that never speaks keeps the
+  link held; the settings sheet's Sign out drops it), and `testScanningAFriendsCodeInsideVirt` (`-uitest-scan`, a fixed
+  code with no camera; Cancel; `VIRT_SCAN_CAMERA=off`).
 - Not testable in the simulator: a real universal link (needs the signed build and the live apple-app-site-association)
   and a real camera. Both are for TestFlight on a phone.

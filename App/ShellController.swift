@@ -1448,6 +1448,10 @@ final class BridgeHandler: NSObject, WKScriptMessageHandler {
         shell.bridgeSpoke()
         // and that it listens: a friend's link held on the phone goes to it now (VirtCore's LinkPlan)
         shell.pageSpokeForLinks()
+        // the page's first word (`ready`): the page is up, so held commands go to it, and nothing more (VirtCore's
+        // BridgeMessage.isReady): never the board (no sign of the workout: no screen awake, no live workout) and never
+        // proof a bundle works
+        if BridgeMessage.isReady(object: body) { return shell.pagePosted() }
         // the You tab's settings, sign out and Delete account (VirtCore's AppRequest): a bad key or value is ignored,
         // and none of these ever goes to the Engine
         if AppRequest.isRequest(object: body) {
