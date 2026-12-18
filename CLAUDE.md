@@ -227,8 +227,8 @@ to its next phase; on a hold or rest it ends it, as the page does. Live Activity
 Walks (Dec 2026, built; the page's contract is `docs/walk-bridge.md`): the page posts `walk.start/pause/resume/stop`
 and `openLocationSettings`, Virt answers `kinetic:walk` (meters, seconds, steps, never a place) and sets
 `kineticApp.walks = true`. The rules are VirtCore's `WalkBoard` and `WalkFilter` (five plain rules, docs/walk-bridge.md "Measuring": drop fixes
-worse than 30 m, drop jumps, one Kalman smoother with iOS's Doppler speed, a moving-or-not gate from Doppler and the
-pedometer, count only past the smoothed position's own noise; moving time from the clock, pace over the last 200 m,
+worse than 30 m, drop jumps, one Kalman smoother with iOS's Doppler speed, moving or not by iOS's speed when it
+gives one, else by steps in the last 5 s, count only past the smoothed position's own noise; moving time from the clock, pace over the last 200 m,
 the 30-minute quiet rule, restore; `WalkTests`, `WalkAccuracyTests` with noise at the stated accuracy, whose numbers
 core.yml prints; the walk file is written at least every 5 s); the sensors are `App/Walks.swift` (`CLLocationManager` When In
 Use, `allowsBackgroundLocationUpdates`, `CLBackgroundActivitySession`, `CMPedometer`), the route and board are kept in

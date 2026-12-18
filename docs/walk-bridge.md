@@ -106,19 +106,22 @@ iOS's Doppler speed and course), While Using the App with the blue indicator whi
 2. A fix that would mean moving faster than 7 m/s beyond both fixes' accuracy is dropped as a jump; after 2 minutes
    with no fix, or 5 jumps in a row, the path starts again from the next good fix, adding at most the straight line.
 3. One smoother (a Kalman filter per axis) weighs each fix by its accuracy and iOS's speed by its own accuracy.
-4. You're stopped when iOS's speed reads under 0.35 m/s three times in a row, or the pedometer counted fewer than 2
-   steps in the last 6 seconds; stopped, nothing is added.
+4. Moving or not: when iOS gives a speed, the speed alone decides (stopped once it reads under 0.35 m/s three times
+   in a row); when it gives none (often indoors), you're moving only with new steps in the last 5 seconds.
 5. The distance moves on only once the smoothed position is farther from the last counted point than its own noise
    (at least 2 m), so corners and curves stay corners and curves.
 Time is the clock's (start to now, less pauses), never a count of fixes. Steps: the phone's pedometer from the
 walk's start.
 
-Made-up walks with noise as large as iOS's stated accuracy (VirtCore's `WalkAccuracyTests`; three seeds each, 5 / 10
-/ 20 m accuracy): 400 m laps walked within 2.0% / 3.3% / 6.4%, run within 0.8% / 1.7% / 2.4%; a four-corner block
-within 2.0% / 1.8% / 1.4%; twice round a 60 m pond within 1.9% / 3.6% / 3.0%; out and back within 1.6% / 2.4% / 3.4%;
-stop and go within 0.9% / 3.6% / 2.5%; slow laps of a 15 m yard 2 to 11% / 7 to 13% / 9 to 22% short, never zero;
-standing 5 minutes and a phone on a table for 20 minutes 0 m; a 30 s gap adds at most the straight line. A real walk
-is still the proof that counts.
+Made-up walks with noise as large as iOS's stated accuracy, fed as phones give it (speed only while moving outdoors,
+the pedometer silent with no new steps); VirtCore's `WalkAccuracyTests`, the lowest and highest of 40 seeds, percent
+(negative is short), at 5 / 10 / 20 m accuracy: 400 m laps walked -0.7..+3.3 / -1.1..+5.4 / -3.0..+8.6; run
+-1.6..+1.4 / -3.5..+1.8 / -5.0..+1.9; a four-corner block -2.9..+2.6 / -5.1..+4.7 / -5.8..+8.5; a 60 m pond
+-3.9..+4.9 / -6.2..+10.4 / -8.2..+20.8; out and back +0.4..+2.0 / +0.4..+3.2 / 0..+4.1; stop and go -1.3..+4.5 /
+-4.3..+7.8 / -7.3..+11.4; a slow 15 m yard -17.7..+2.0 / -22.6..+4.8 / -30.1..+5.5; a stroller (a step every 8 s)
++0.7..+2.4 / +1.1..+3.8 / +0.9..+6.0; walking indoors with no speed +0.8..+8.5 / +3.3..+18.2 / +4.5..+36.0;
+standing 5 minutes and a phone on a table indoors for 20 minutes 0 m; a 30 s gap adds at most the straight line plus
+the fixes' noise. core.yml prints these. A real walk is still the proof that counts.
 
 - Caps: 200 km, 12 hours, 300,000 steps.
 - **Precise Location off** (iOS gives only a rough area): the walk goes on and the time counts, the map says
