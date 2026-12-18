@@ -220,7 +220,7 @@ import VirtCore
 
     /// The route and its markers over the map (or the theme's plain background).
     static func draw(_ route: KeptRoute, size: CGSize, scale: CGFloat, dark: Bool, base: UIImage?,
-                     point: (CLLocationCoordinate2D) -> CGPoint) -> UIImage {
+                     point: @escaping (CLLocationCoordinate2D) -> CGPoint) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
@@ -231,8 +231,10 @@ import VirtCore
             r.scale = scale
             return r.uiImage
         }
+        // the markers are SwiftUI's (RouteStyle.swift), drawn once each before the picture
         let start = stamp(AnyView(StartMarker(dark: dark)))
         let flag = stamp(AnyView(FinishFlag(dark: dark)))
+        let numbered = markers.indices.map { stamp(AnyView(UnitMarker(n: $0 + 1, dark: dark))) }
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             if let base {
                 base.draw(in: CGRect(origin: .zero, size: size))
@@ -259,7 +261,7 @@ import VirtCore
                 img.draw(at: CGPoint(x: p.x - img.size.width * anchor.x, y: p.y - img.size.height * anchor.y))
             }
             if let s = coords.first { put(start, at: s) }
-            for (i, c) in markers.enumerated() { put(stamp(AnyView(UnitMarker(n: i + 1, dark: dark))), at: c) }
+            for (i, c) in markers.enumerated() { put(numbered[i], at: c) }
             // the flag's pole stands on the last point
             if let e = coords.last { put(flag, at: e, anchor: CGPoint(x: 0.04, y: 1)) }
         }
