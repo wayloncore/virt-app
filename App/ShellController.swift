@@ -69,9 +69,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// and Training was started again (so a stalled first load says where it stalled).
     private var loadsFinished = 0
     private var contentRestarts = 0
-    /// The page has said something on the bridge since its last load started (its scripts run, so it listens): a
-    /// friend's link held on the phone can go to it now (VirtCore's LinkPlan). Reset at every load's start and commit.
-    private var pageSpoke = false
+    /// Whether the page showing listens (VirtCore's PageListens): it has said something on the bridge since it was
+    /// loaded for whoever is signed in now, so a friend's link held on the phone can go to it (VirtCore's LinkPlan). A
+    /// change of door or session, or a load starting, stops it counting until the next page commits, so a link never
+    /// goes to a page that's being replaced.
+    private var listening = PageListens()
     /// The held link whose `kinetic:link` script is running, so a second message doesn't hand it over twice.
     private var linkInFlight: String?
     /// Virt's own scanner, while it's up (App/Scanner.swift).
@@ -228,6 +230,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     /// Opens Training through a door, or the first screen (nil).
     private func openDoor(_ d: Door?, note: String? = nil) {
+        // the page showing (a guest's workout, say) was loaded for someone else: it no longer takes a held link
+        listening.doorChanged()
         guest = false
         friendSession = nil
         if d == .friend {
@@ -318,6 +322,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     /// "Try a workout": the guest page, with no sign-in and nothing handed over.
     private func openGuest() {
+        listening.doorChanged()
         friendSession = nil
         guest = true
         // a guest has no account: no fasting notifications or widget (the guest's own page never sets them up)
@@ -351,8 +356,10 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         let prefs = PrefsHub.shared.current
         installedPrefs = prefs
         prefsStale = false
-        // with `links` on every load, and `scan` when this phone can scan a friend's code (App/Scanner.swift)
-        ucc.addUserScript(WKUserScript(source: PageStart.script(build: BundleStore.shared.build, prefs: prefs, scan: ScanSupport.canScan),
+        // with `links` on every load, and `scan` when this phone can scan a friend's code (App/Scanner.swift), never on
+        // a guest's page (VirtCore's ScanPlan.tellsPage: a guest's scanCode is ignored)
+        ucc.addUserScript(WKUserScript(source: PageStart.script(build: BundleStore.shared.build, prefs: prefs,
+                                                                         scan: ScanPlan.tellsPage(canScan: ScanSupport.canScan, guest: guest)),
                                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let bundled = self.bundled
         // bundled: the page is told where its API is, and the session goes to the bundle's own page as well
@@ -491,6 +498,10 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         cancelStartWatch()
         door = nil
         friendSession = nil
+        listening.doorChanged()
+        // a friend's link held for the person leaving goes too (VirtCore's LinkPlan.forgetsHeld): the next person to
+        // sign in never gets it, and the first screen doesn't ask them to sign in for it
+        if LinkPlan.forgetsHeld(after: why) { LinkInbox.forget() }
         DoorStore.leave()
         installScripts()
         if !why.keepsPageData { Engine.shared.startFresh() }
@@ -916,7 +927,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
 
     /// The page said something on the bridge (BridgeHandler): it listens, so a held link goes to it now.
     func pageSpokeForLinks() {
-        pageSpoke = true
+        listening.heard()
         handOverLink()
     }
 
@@ -927,7 +938,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// sign-in, and the signed-in page's first message brings it.
     func handOverLink() {
         guard let held = LinkInbox.current(), linkInFlight != held.path,
-              LinkPlan.handsOver(door: door, hasSession: friendSession != nil, guest: guest, pageSpoke: pageSpoke,
+              LinkPlan.handsOver(door: door, hasSession: friendSession != nil, guest: guest, pageSpoke: listening.spoke,
                                  firstScreenUp: doorsHost != nil),
               let script = FriendLink.eventScript(path: held.path) else { return }
         linkInFlight = held.path
@@ -1189,7 +1200,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        pageSpoke = false
+        // the page showing is being replaced: nothing it says counts for a held link until the next one commits
+        listening.loadStarted()
         readyWork?.cancel()
         Engine.shared.pageLoading()
         watchStart(of: webView.url)
@@ -1201,8 +1213,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        // a new document: it hasn't said anything yet (the one before may have spoken after this load started)
-        pageSpoke = false
+        // a new document: it hasn't said anything yet, and what it says counts
+        listening.committed()
         triedCache = false
         // a page is showing: an offline screen from a moment ago comes down (about:blank after signing out isn't one)
         if webView.url?.scheme != "about" { retriedQuietly = false; removeError() }
@@ -1232,6 +1244,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // the page that was showing is still there (unless the door changed since it loaded)
+        listening.loadFailed()
         failed(error)
     }
 
