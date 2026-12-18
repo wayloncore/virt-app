@@ -1383,6 +1383,8 @@ final class VirtUITests: XCTestCase {
         element(app, "walk-resume").tap()
         finishOnTheMap(app)
         XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 10), status(app))
+        // the map holds the whole route for a moment first; the page's Save is under it until then
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
         web.buttons["Save walk"].tap()
         XCTAssertTrue(waitStatus(app, contains: "routes kept 1"), status(app))
         let loaded = web.staticTexts["picture: loaded"], failed = web.staticTexts["picture: error"]
