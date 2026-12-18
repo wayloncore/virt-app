@@ -54,8 +54,6 @@ public enum PushPlan {
     public static let sentKey = "virt.push.sent"
     /// How long a sign-out's DELETE may take before Virt goes on without it (best effort).
     public static let leaveTimeout: TimeInterval = 5
-    /// How long the page's ask waits for iOS's token before it answers anyway (`pushAllowed` false until it comes).
-    public static let tokenWait: TimeInterval = 10
     /// The Info.plist key that carries the build's `aps-environment` (project.yml: development in Debug, production in
     /// Release, the TestFlight and App Store build).
     public static let environmentKey = "VirtPushEnvironment"
@@ -101,15 +99,13 @@ public enum PushPlan {
         permission == .allowed && signedIn(door: door, hasSession: hasSession, guest: guest)
     }
 
-    /// `pushAllowed` for `kineticApp.prefs` and `kinetic:prefs`: true only when iOS allows notifications and a device
-    /// token came this launch. Left out (nil) on a page that isn't told `push`, before iOS has been read this launch, and
-    /// while the token is on its way; false when iOS doesn't allow them, or no token came.
-    public static func pageAllowed(door: Door?, guest: Bool, permission: NotificationPermission?, hasToken: Bool,
-                                   registering: Bool) -> Bool? {
+    /// `pushAllowed` for `kineticApp.prefs` and `kinetic:prefs`: whether iOS lets Virt show notifications (the website's
+    /// reading, tyleralocke #1061; `notificationsAsked` tells never asked from turned off). The token follows by itself
+    /// once iOS hands it over (no signal: the next time Virt comes forward), so the page never waits on it. Left out
+    /// (nil) on a page that isn't told `push`, and before iOS has been read this launch.
+    public static func pageAllowed(door: Door?, guest: Bool, permission: NotificationPermission?) -> Bool? {
         guard tellsPage(door: door, guest: guest), let permission else { return nil }
-        guard permission == .allowed else { return false }
-        if hasToken { return true }
-        return registering ? nil : false
+        return permission == .allowed
     }
 
     // MARK: - The token
@@ -159,16 +155,23 @@ public enum PushPlan {
         SHA256Hex.of("virt-push:\(token)\n\(session)\n\(env)\n\(build)")
     }
 
-    /// Send the token now: someone is signed in, a good token, a known environment, and the mark isn't the one sent
-    /// last (the token, the session or the build changed).
-    public static func sends(signedIn: Bool, token: String?, env: String?, mark: String?, kept: PushSent?) -> Bool {
-        guard signedIn, let token, isToken(token), env != nil, let mark else { return false }
+    /// Send the token now: someone is signed in, a good token, a known environment, the mark isn't the one sent last (the
+    /// token, the session or the build changed), and the server hasn't already said no to this mark this launch
+    /// (`gaveUp`, `triesAgainThisLaunch`).
+    public static func sends(signedIn: Bool, token: String?, env: String?, mark: String?, kept: PushSent?,
+                             gaveUp: Bool = false) -> Bool {
+        guard signedIn, let token, isToken(token), env != nil, let mark, !gaveUp else { return false }
         return kept?.mark != mark
     }
 
-    /// The server's answer to `POST push-token`: kept (2xx: the mark is remembered) or not (anything else, no answer,
-    /// a redirect: tried again the next time Virt comes forward or the token comes).
+    /// The server's answer to `POST push-token`: kept (2xx: the mark is remembered) or not.
     public static func kept(status: Int) -> Bool { (200..<300).contains(status) }
+
+    /// After a send that wasn't kept: only no answer at all (no signal) is tried again this launch, the next time Virt
+    /// comes forward or a sign-in happens. Any other answer (a 404: Friends isn't open to that account; a 401, a 429, a
+    /// 5xx, a redirect) waits quietly for the next launch, so a phone never asks again and again (the server takes 20 an
+    /// hour).
+    public static func triesAgainThisLaunch(status: Int) -> Bool { status == 0 }
 
     // MARK: - Leaving
 

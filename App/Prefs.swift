@@ -62,9 +62,8 @@ import VirtCore
         update(force: true)
     }
 
-    /// After Friends' push ask (the page's `pushAsk`, once iOS's question has closed and the token came or
-    /// `PushPlan.tokenWait` passed): the page's answer, `kinetic:prefs` with `notificationsAsked`, the real
-    /// `notifications` and `pushAllowed`, even when nothing changed.
+    /// After Friends' push ask (the page's `pushAsk`, once iOS's question has closed): the page's answer,
+    /// `kinetic:prefs` with `notificationsAsked`, the real `notifications` and `pushAllowed`, even when nothing changed.
     func answerPushAsk() async {
         await readNotifications()
         update(force: true)

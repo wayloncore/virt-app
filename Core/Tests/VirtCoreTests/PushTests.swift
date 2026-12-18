@@ -101,18 +101,19 @@ final class PushTests: XCTestCase {
     }
 
     func testPushAllowedForThePage() {
-        func allowed(_ p: NotificationPermission?, token: Bool = false, registering: Bool = false, door: Door? = .friend,
-                     guest: Bool = false) -> Bool? {
-            PushPlan.pageAllowed(door: door, guest: guest, permission: p, hasToken: token, registering: registering)
+        func allowed(_ p: NotificationPermission?, door: Door? = .friend, guest: Bool = false) -> Bool? {
+            PushPlan.pageAllowed(door: door, guest: guest, permission: p)
         }
-        XCTAssertEqual(allowed(.allowed, token: true), true)
-        XCTAssertNil(allowed(.allowed, registering: true), "the token is on its way: left out")
-        XCTAssertEqual(allowed(.allowed), false, "no token came")
+        // whether iOS lets Virt show notifications (the website's reading, tyleralocke #1061); notificationsAsked tells
+        // never asked from turned off
+        XCTAssertEqual(allowed(.allowed), true, "the token follows by itself: the page never waits on it")
         XCTAssertEqual(allowed(.notAsked), false)
-        XCTAssertEqual(allowed(.denied, token: true), false, "turned off since: never true")
+        XCTAssertEqual(allowed(.denied), false)
+        XCTAssertEqual(allowed(.other), false)
         XCTAssertNil(allowed(nil), "iOS not read yet this launch")
-        XCTAssertNil(allowed(.allowed, token: true, guest: true), "a guest's page isn't told push")
-        XCTAssertNil(allowed(.allowed, token: true, door: .tyler))
+        XCTAssertNil(allowed(.allowed, guest: true), "a guest's page isn't told push")
+        XCTAssertNil(allowed(.allowed, door: .tyler))
+        XCTAssertNil(allowed(.allowed, door: nil))
 
         let base = AppPrefs(sounds: true, soundStyle: .chime, reminders: false, reminderLine: "", notifications: true,
                             notificationsAsked: true)
@@ -181,10 +182,16 @@ final class PushTests: XCTestCase {
         XCTAssertFalse(PushPlan.sends(signedIn: true, token: nil, env: "production", mark: m, kept: nil))
         XCTAssertFalse(PushPlan.sends(signedIn: true, token: "xyz", env: "production", mark: m, kept: nil))
         XCTAssertFalse(PushPlan.sends(signedIn: true, token: t, env: nil, mark: m, kept: nil), "an unknown environment")
+        XCTAssertFalse(PushPlan.sends(signedIn: true, token: t, env: "production", mark: m, kept: nil, gaveUp: true),
+                       "the server said no to this mark this launch: quiet until the next")
 
         XCTAssertTrue(PushPlan.kept(status: 200))
         XCTAssertTrue(PushPlan.kept(status: 204))
-        for s in [0, 301, 302, 400, 401, 404, 429, 500, 503] { XCTAssertFalse(PushPlan.kept(status: s), "\(s): tried again later") }
+        for s in [0, 301, 302, 400, 401, 404, 429, 500, 503] { XCTAssertFalse(PushPlan.kept(status: s), "\(s): not kept") }
+        XCTAssertTrue(PushPlan.triesAgainThisLaunch(status: 0), "no answer (no signal): again when Virt comes forward")
+        for s in [301, 401, 404, 429, 500, 503] {
+            XCTAssertFalse(PushPlan.triesAgainThisLaunch(status: s), "\(s): the next launch (404: Friends isn't open to that account)")
+        }
 
         XCTAssertEqual(PushPlan.sentKey, "virt.push.sent", "a new key")
         let back = try XCTUnwrap(PushSent.decode(kept.encoded()))
@@ -308,6 +315,8 @@ final class PushTests: XCTestCase {
         XCTAssertTrue(register.contains("PushPlan.registers(permission: permission"), "only by the rule")
         let send = try XCTUnwrap(body("    private func sendIfNeeded() async {", in: hub))
         XCTAssertTrue(send.contains("PushPlan.sends(signedIn: signedIn"))
+        XCTAssertTrue(send.contains("gaveUp: gaveUp.contains(mark)"))
+        XCTAssertTrue(send.contains("if !ok, !PushPlan.triesAgainThisLaunch(status: status) { gaveUp.insert(mark) }"))
         XCTAssertTrue(send.contains("FriendAPI.send(PushPlan.tokenURL, body: PushPlan.body(token: token, env: env, build: build), token: s.token)"),
                       "the session as a Bearer token, no redirect (FriendAPI.send's NoRedirects)")
         XCTAssertTrue(send.contains("if testing {"), "the test build never touches the network")

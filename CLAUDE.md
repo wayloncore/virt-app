@@ -313,17 +313,19 @@ Friends' push (Tyler, Dec 18, 2026: an invite arrives with Virt closed; `docs/pu
   there), never a guest, never the test build's studio door (`PushPlan.tellsPage`). The page posts `{ type: 'pushAsk' }`
   (`AppRequest.pushAsk`): iOS asks only if it never has (alert and sound, no badge), then Virt registers if allowed;
   already allowed, it registers with no question; off in Settings, nothing (`PushPlan.askStep`). Once iOS's question
-  has closed (and the token came, or `PushPlan.tokenWait`, 10 s, passed), `kinetic:prefs` as today. Already allowed (the
-  reminders or fasting asked): registered at launch, coming forward, a sign-in and a session swap, never asked
-  (`PushPlan.registers`). Virt never asks on its own. `kineticApp.prefs` and every `kinetic:prefs` may carry
-  `pushAllowed` (optional, last): true only when iOS allows notifications and a token came this launch; false when not;
-  left out on a page not told `push`, before iOS has been read, and while the token is on its way (`PushPlan.pageAllowed`).
+  has closed, `kinetic:prefs` as today (`notificationsAsked: true`, `pushAllowed`); the token follows by itself. Already
+  allowed (the reminders or fasting asked): registered at launch, coming forward, a sign-in and a session swap, never
+  asked (`PushPlan.registers`). Virt never asks on its own. `kineticApp.prefs` and every `kinetic:prefs` may carry
+  `pushAllowed` (optional, last): whether iOS lets Virt show notifications (the website's reading, tyleralocke #1061;
+  `notificationsAsked` tells never asked from off); left out on a page not told `push` and before iOS has been read
+  (`PushPlan.pageAllowed`).
 - **The token.** `POST https://app.virtstrength.com/live/train/push-token`, the page's session as a Bearer token (a Virt,
   old-path or Tyler's owner session: wider than the contract's "a Virt session" on purpose, since Tyler is `owner` in
   Friends), `{ build, env, token }` (`env` from the Info.plist's `VirtPushEnvironment`: production, or sandbox for
   development; anything else sends nothing). Again only when the token, the session, the build or the environment
   changed: `virt.push.sent` (a new key, `PushSent`: a salted SHA-256 mark and the token, never the session), kept only
-  on a 2xx. A sign-out, Delete account or a session that ran out (`PushPlan.deletesToken`): `DELETE` the same path with
+  on a 2xx. No answer (no signal): again when Virt comes forward; any other answer (a 404: Friends isn't open to that
+  account) waits quietly for the next launch (`PushPlan.triesAgainThisLaunch`; the server takes 20 an hour). A sign-out, Delete account or a session that ran out (`PushPlan.deletesToken`): `DELETE` the same path with
   `{ token }` (the one the server took last) and the leaving session first, best effort, 5 s, before the sessions are
   ended and before the account is deleted (a delete that doesn't go through sends it again); then it's forgotten.
   `FriendAPI.send`: no redirect, that host only, nothing logged. One step at a time (`PushHub.after`), so a send never

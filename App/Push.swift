@@ -43,10 +43,9 @@ import VirtCore
     private(set) var permission: NotificationPermission?
     /// The device token iOS gave this launch, in hex.
     private(set) var token: String?
-    /// Asked iOS for the token and heard nothing yet (bounded by `PushPlan.tokenWait`).
-    private var registering = false
-    private var waitWork: DispatchWorkItem?
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// Marks the server answered with something other than a 2xx this launch (a 404: Friends isn't open to that account):
+    /// not sent again until the next launch (VirtCore's `PushPlan.triesAgainThisLaunch`).
+    private var gaveUp: Set<String> = []
     /// One step at a time, in order: a send can never land after the DELETE that followed it.
     private var work: Task<Void, Never>?
 
@@ -67,6 +66,8 @@ import VirtCore
     private(set) var cleared = 0
     private var lastPost = ""
     private(set) var tapNote = "none"
+    /// For the test build's status line: iOS couldn't register (the unsigned simulator build has no aps-environment).
+    private(set) var registerFailed = false
 
     private init() {
         #if DEBUG
@@ -88,14 +89,13 @@ import VirtCore
 
     /// `pushAllowed` for the page (`kineticApp.prefs`, `kinetic:prefs`): VirtCore's `PushPlan.pageAllowed`.
     var pageAllowed: Bool? {
-        PushPlan.pageAllowed(door: doors?.door, guest: doors?.isGuest ?? true, permission: permission, hasToken: token != nil,
-                             registering: registering)
+        PushPlan.pageAllowed(door: doors?.door, guest: doors?.isGuest ?? true, permission: permission)
     }
 
     /// For the test build's status line: "push allowed · token abababab · posts 1 sandbox build 1 · deletes 0 · cleared 0 · tap /friends".
     var status: String {
         PushPlan.statusLine(permission: permission, token: token, posts: posts, lastPost: lastPost, deletes: deletes, cleared: cleared)
-            + " · tap \(tapNote)"
+            + " · tap \(tapNote)" + (registerFailed ? " · register failed" : "")
     }
 
     private var signedIn: Bool {
@@ -131,9 +131,10 @@ import VirtCore
     // MARK: - The page's ask
 
     /// The page's `pushAsk` (the person turned invites on): iOS asks only if it never has (alert and sound, no badge),
-    /// then Virt registers if allowed and waits for the token (at most `PushPlan.tokenWait`). Then the page hears
-    /// `kinetic:prefs` with `notificationsAsked`, `notifications` and `pushAllowed`: that's its answer. Off in Settings:
-    /// no question, the page hears the same and offers the way to Settings itself.
+    /// then Virt registers if allowed (the token goes to the server by itself when iOS hands it over). Once iOS's
+    /// question has closed the page hears `kinetic:prefs` with `notificationsAsked: true`, `notifications` and
+    /// `pushAllowed`: that's its answer. Off in Settings: no question, the page hears the same and offers the way to
+    /// Settings itself.
     func ask() {
         after {
             await self.readPhone()
@@ -148,9 +149,9 @@ import VirtCore
                     _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
                 }
                 await self.readPhone()
-                if self.registerIfAllowed() { await self.tokenOrTimeout() }
+                self.registerIfAllowed()
             case .register:
-                if self.registerIfAllowed() { await self.tokenOrTimeout() }
+                self.registerIfAllowed()
             case .answer:
                 break
             }
@@ -166,10 +167,6 @@ import VirtCore
         guard let d = doors,
               PushPlan.registers(permission: permission, door: d.door, hasSession: d.pushSession != nil, guest: d.isGuest)
         else { return false }
-        if token == nil, !registering {
-            registering = true
-            armWait()
-        }
         if fake {
             // a made-up token, a moment later, the way iOS hands one over
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { PushHub.shared.tokenArrived(Data(repeating: 0xab, count: 32)) }
@@ -179,51 +176,21 @@ import VirtCore
         return true
     }
 
-    /// No answer from iOS in time (no signal, say): the page hears `pushAllowed: false` until the token comes.
-    private func armWait() {
-        waitWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            guard let self, self.registering else { return }
-            self.registering = false
-            self.resumeWaiters()
-            PrefsHub.shared.update()
-            Engine.shared.onChange?()
-        }
-        waitWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + PushPlan.tokenWait, execute: w)
-    }
-
-    private func tokenOrTimeout() async {
-        guard registering else { return }
-        await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in waiters.append(k) }
-    }
-
-    private func resumeWaiters() {
-        let w = waiters
-        waiters = []
-        for k in w { k.resume() }
-    }
-
-    /// iOS gave the token (AppDelegate): kept for this launch, the page's `pushAllowed` follows, and it goes to the
-    /// server if it hasn't with this session and build.
+    /// iOS gave the token (AppDelegate): kept for this launch, and it goes to the server if it hasn't with this session
+    /// and build.
     func tokenArrived(_ data: Data) {
         let hex = PushPlan.hex([UInt8](data))
         guard PushPlan.isToken(hex) else { return registrationFailed() }
         token = hex
-        registering = false
-        waitWork?.cancel()
-        resumeWaiters()
-        PrefsHub.shared.update()
+        registerFailed = false
         Engine.shared.onChange?()
         after { await self.sendIfNeeded() }
     }
 
-    /// iOS couldn't register (no aps-environment in an unsigned build, say): the page hears `pushAllowed: false`.
+    /// iOS couldn't register (no aps-environment in an unsigned build, say): nothing is sent; Virt tries again the next
+    /// time it comes forward.
     func registrationFailed() {
-        registering = false
-        waitWork?.cancel()
-        resumeWaiters()
-        PrefsHub.shared.update()
+        registerFailed = true
         Engine.shared.onChange?()
     }
 
@@ -232,7 +199,8 @@ import VirtCore
     private func sendIfNeeded() async {
         guard let d = doors, let s = d.pushSession, let token, let env else { return }
         let mark = PushPlan.mark(token: token, session: s.token, env: env, build: build)
-        guard PushPlan.sends(signedIn: signedIn, token: token, env: env, mark: mark, kept: SentMemory.last) else { return }
+        guard PushPlan.sends(signedIn: signedIn, token: token, env: env, mark: mark, kept: SentMemory.last,
+                             gaveUp: gaveUp.contains(mark)) else { return }
         let ok: Bool
         if testing {
             ok = true
@@ -241,6 +209,9 @@ import VirtCore
         } else {
             let (status, _) = await FriendAPI.send(PushPlan.tokenURL, body: PushPlan.body(token: token, env: env, build: build), token: s.token)
             ok = PushPlan.kept(status: status)
+            // a 404 (Friends isn't open to that account) or any other answer: quiet until the next launch; no answer at
+            // all (no signal): again the next time Virt comes forward
+            if !ok, !PushPlan.triesAgainThisLaunch(status: status) { gaveUp.insert(mark) }
         }
         // they may have left while it was on its way: then nothing is remembered (the DELETE after it finds nothing kept)
         if ok, doors?.pushSession?.token == s.token { SentMemory.last = PushSent(mark: mark, token: token) }

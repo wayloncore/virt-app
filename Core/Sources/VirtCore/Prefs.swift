@@ -33,10 +33,9 @@ public struct AppPrefs: Equatable, Sendable {
     /// that asks (fasting's `fastingAlertsAsk`, Dec 16). nil until iOS has been read once this launch: then it's left out
     /// of the object, and the page says nothing (no "Turn on" that flashes and goes). `notifications` keeps its meaning.
     public var notificationsAsked: Bool?
-    /// Friends' push (Dec 18, 2026; Push.swift, `PushPlan.pageAllowed`): true only when iOS allows notifications and a
-    /// device token came this launch; false when iOS doesn't allow them or no token came. nil (left out of the object) on
-    /// a page that isn't told `kineticApp.push` (a guest, the studio door), before iOS has been read this launch, and
-    /// while the token is on its way.
+    /// Friends' push (Dec 18, 2026; Push.swift, `PushPlan.pageAllowed`): whether iOS lets Virt show notifications
+    /// (`notificationsAsked` tells never asked from turned off). nil (left out of the object) on a page that isn't told
+    /// `kineticApp.push` (a guest, the studio door), and before iOS has been read this launch.
     public var pushAllowed: Bool?
 
     public init(sounds: Bool, soundStyle: SoundStyle, reminders: Bool, reminderLine: String, notifications: Bool,
@@ -174,9 +173,9 @@ public enum AppRequest: Equatable, Sendable {
     /// iOS Settings, at Virt's own page (where Camera is), after the page heard `camera-off` from a scan.
     case openAppSettings
     /// The person turned on Friends' invites arriving with Virt closed (Dec 18, 2026; Push.swift): iOS asks if it never
-    /// has (alert and sound, no badge), then Virt registers with APNs if allowed; once iOS's question has closed (and
-    /// the token came, or `PushPlan.tokenWait` passed), the page hears `kinetic:prefs` with `pushAllowed`. Only for the
-    /// friends' door, never a guest (`PushPlan.askStep`). The only place push may ask.
+    /// has (alert and sound, no badge), then Virt registers with APNs if allowed; once iOS's question has closed, the
+    /// page hears `kinetic:prefs` with `notificationsAsked: true` and `pushAllowed`. Only for the friends' door, never a
+    /// guest (`PushPlan.askStep`). The only place push may ask.
     case pushAsk
 
     /// The message types this reads; anything else isn't an AppRequest at all.
