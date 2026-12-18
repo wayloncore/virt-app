@@ -56,7 +56,7 @@ final class ScannerController: UIViewController, DataScannerViewControllerDelega
     private let done: (ScanAnswer) -> Void
     /// The page has its answer (exactly one per scan).
     private var answered = false
-    private var dataScanner: DataScannerViewController?
+    private var visionScanner: DataScannerViewController?
     private var session: AVCaptureSession?
     private var preview: AVCaptureVideoPreviewLayer?
     private let sessionQueue = DispatchQueue(label: "com.tyleralocke.virt.scan")
@@ -139,7 +139,7 @@ final class ScannerController: UIViewController, DataScannerViewControllerDelega
             d.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), d.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         d.didMove(toParent: self)
-        dataScanner = d
+        visionScanner = d
     }
 
     /// AVFoundation's QR reader: the camera's picture behind the frame, and each QR code's text. Nothing else is taken
@@ -165,7 +165,7 @@ final class ScannerController: UIViewController, DataScannerViewControllerDelega
     }
 
     private func startCamera() {
-        if let d = dataScanner {
+        if let d = visionScanner {
             do {
                 try d.startScanning()
                 return
@@ -174,7 +174,7 @@ final class ScannerController: UIViewController, DataScannerViewControllerDelega
                 d.willMove(toParent: nil)
                 d.view.removeFromSuperview()
                 d.removeFromParent()
-                dataScanner = nil
+                visionScanner = nil
                 _ = setUpCapture()
             }
         }
@@ -184,7 +184,7 @@ final class ScannerController: UIViewController, DataScannerViewControllerDelega
     }
 
     private func stopCamera() {
-        dataScanner?.stopScanning()
+        visionScanner?.stopScanning()
         if let s = session { sessionQueue.async { if s.isRunning { s.stopRunning() } } }
     }
 
