@@ -2,7 +2,9 @@
 
 Status: section 1 (walks) is **built** on `virt-next` (Dec 2026), as planned here, and the page's contract is
 `docs/walk-bridge.md` (where they differ, that file wins: `busy` and `stopped`/`quiet` were added there). Section 2
-(push) is still a plan: it needs an APNs key only Tyler can make. Written Dec 2026 on `virt-next`, after the audit
+(Live Activity push) is still a plan. Push itself came first for Friends instead (Dec 18, 2026, `docs/push-2026-12.md`:
+the entitlement, asc.py's capability step, the token sent to `push-token` with `{ token, env, build }`); a Live
+Activity push would add to that, with its own token kinds. The APNs key is still Tyler's to make, for the server. Written Dec 2026 on `virt-next`, after the audit
 (`docs/audit-2026-12.md`, section 7). Every addition below is additive: build 111 and the website's current pages keep
 working, and saved data stays readable by the build before.
 

@@ -97,7 +97,9 @@ public enum FriendLink {
 }
 
 /// A friend's link held on the phone until the page can take it: the page wasn't up yet (iOS opened Virt with it), or
-/// nobody is signed in (a guest, or the first screen), so it waits for the sign-in. Only the newest is kept.
+/// nobody is signed in (a guest, or the first screen), so it waits for the sign-in. Only the newest is kept. A tapped
+/// Friends push's path ("/friends" or a friend's link, `PushPlan.tapStep`) is held the same way, only for someone
+/// signed in.
 ///
 /// Kept in UserDefaults under `key` (a new key) as JSON; the build before never reads it. A link older than `keepFor`
 /// is dropped: a link from yesterday shouldn't open an add-friend screen out of nowhere.
@@ -110,11 +112,12 @@ public struct PendingLink: Codable, Equatable, Sendable {
 
     public init(path: String, at: Date) { self.path = path; self.at = at }
 
-    /// Still to be handed over: a path that passes the check, from the last `keepFor` (and not from the future: a clock
-    /// that moved back more than a minute).
+    /// Still to be handed over: a path that passes the check (a friend's link, or "/friends" from a tapped push since
+    /// Dec 18, 2026: `PageLink.isPath`), from the last `keepFor` (and not from the future: a clock that moved back more
+    /// than a minute). The build before reads the same JSON and drops a held "/friends" as not usable.
     public func usable(now: Date) -> Bool {
         let age = now.timeIntervalSince(at)
-        return age >= -60 && age < Self.keepFor && FriendLink.isPath(path)
+        return age >= -60 && age < Self.keepFor && PageLink.isPath(path)
     }
 
     public func encoded() -> Data? { try? JSONEncoder().encode(self) }

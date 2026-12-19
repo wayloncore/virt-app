@@ -3,8 +3,9 @@
 # never submits anything for App Review.
 #
 # First a quick Linux check (no Mac minutes): the key works, both App IDs are registered (it registers a missing one),
-# Sign in with Apple and Associated Domains (a friend's link opens Virt, Dec 17, 2026) are on for the app's App ID (it
-# turns them on), and the App Store Connect app exists. `check_only` (or [ready] in a pushed commit's message) stops there.
+# Sign in with Apple, Associated Domains (a friend's link opens Virt, Dec 17, 2026) and Push Notifications (Friends'
+# invites with Virt closed, Dec 18, 2026) are on for the app's App ID (it turns them on), and the App Store Connect app
+# exists. `check_only` (or [ready] in a pushed commit's message) stops there.
 #
 # Keys: the App Store Connect key is written to a temp file only for each job and deleted at the end. The
 # distribution certificate's key is re-made from it each run (scripts/asc.py), so no signing key is stored anywhere.
@@ -157,8 +158,17 @@ jobs:
           [ "$FAMILY" = "Array{1}" ] || { echo "::error::Virt.app says UIDeviceFamily $FAMILY; it must be iPhone only (1)"; exit 1; }
           # the shared keychain group (widgets) in both, signed in
           for b in "$APP" "$APP/PlugIns/VirtTimer.appex"; do
-            echo "Entitlements of $(basename "$b"):"; codesign -d --entitlements - --xml "$b" 2>/dev/null | plutil -p - | grep -A3 -E "keychain|application-identifier|applesignin|associated-domains" || true
+            echo "Entitlements of $(basename "$b"):"; codesign -d --entitlements - --xml "$b" 2>/dev/null | plutil -p - | grep -A3 -E "keychain|application-identifier|applesignin|associated-domains|aps-environment" || true
           done
+          # Friends' push (Dec 18, 2026): the app signed for production APNs, and its Info.plist saying the same (the token's
+          # env); the timer extension has no push
+          APS=$(codesign -d --entitlements - --xml "$APP" 2>/dev/null | plutil -extract aps-environment raw -o - - 2>/dev/null || echo none)
+          PENV=$(/usr/libexec/PlistBuddy -c "Print :VirtPushEnvironment" "$APP/Info.plist" 2>/dev/null || echo none)
+          echo "aps-environment: $APS, VirtPushEnvironment: $PENV"
+          [ "$APS" = "production" ] && [ "$PENV" = "production" ] || { echo "::error::Virt.app must be signed with aps-environment production (got $APS; Info.plist says $PENV)"; exit 1; }
+          if codesign -d --entitlements - --xml "$APP/PlugIns/VirtTimer.appex" 2>/dev/null | grep -q aps-environment; then
+            echo "::error::the timer extension must not carry aps-environment"; exit 1
+          fi
       - name: Export and upload to App Store Connect
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

@@ -33,22 +33,28 @@ public struct AppPrefs: Equatable, Sendable {
     /// that asks (fasting's `fastingAlertsAsk`, Dec 16). nil until iOS has been read once this launch: then it's left out
     /// of the object, and the page says nothing (no "Turn on" that flashes and goes). `notifications` keeps its meaning.
     public var notificationsAsked: Bool?
+    /// Friends' push (Dec 18, 2026; Push.swift, `PushPlan.pageAllowed`): whether iOS lets Virt show notifications
+    /// (`notificationsAsked` tells never asked from turned off). nil (left out of the object) on a page that isn't told
+    /// `kineticApp.push` (a guest, the studio door), and before iOS has been read this launch.
+    public var pushAllowed: Bool?
 
     public init(sounds: Bool, soundStyle: SoundStyle, reminders: Bool, reminderLine: String, notifications: Bool,
-                notificationsAsked: Bool? = nil) {
+                notificationsAsked: Bool? = nil, pushAllowed: Bool? = nil) {
         self.sounds = sounds; self.soundStyle = soundStyle; self.reminders = reminders
         self.reminderLine = reminderLine; self.notifications = notifications; self.notificationsAsked = notificationsAsked
+        self.pushAllowed = pushAllowed
     }
 
     /// The object as JSON (valid JavaScript), keys always in this order; `soundStyles` (added Nov 27), then
-    /// `notificationsAsked` (added Dec 16, only once iOS has been read) last. No `lockAfter` since Nov 28: Virt has no
-    /// lock (the website reads it as optional).
+    /// `notificationsAsked` (added Dec 16, only once iOS has been read), then `pushAllowed` (added Dec 18, only when
+    /// known) last. No `lockAfter` since Nov 28: Virt has no lock (the website reads it as optional).
     public var json: String {
         let asked = notificationsAsked.map { ",\"notificationsAsked\":\($0)" } ?? ""
+        let push = pushAllowed.map { ",\"pushAllowed\":\($0)" } ?? ""
         return "{\"sounds\":\(sounds),\"soundStyle\":\(Self.quote(soundStyle.rawValue)),\"reminders\":\(reminders),"
             + "\"reminderLine\":\(Self.quote(reminders ? reminderLine : "")),"
             + "\"notifications\":\(Self.quote(notifications ? "on" : "off")),\"soundStyles\":\(SoundStyle.listJSON)"
-            + asked + "}"
+            + asked + push + "}"
     }
 
     /// The `kinetic:prefs` event, and `kineticApp.prefs` brought up to date in place.
@@ -166,10 +172,15 @@ public enum AppRequest: Equatable, Sendable {
     case scanCode
     /// iOS Settings, at Virt's own page (where Camera is), after the page heard `camera-off` from a scan.
     case openAppSettings
+    /// The person turned on Friends' invites arriving with Virt closed (Dec 18, 2026; Push.swift): iOS asks if it never
+    /// has (alert and sound, no badge), then Virt registers with APNs if allowed; once iOS's question has closed, the
+    /// page hears `kinetic:prefs` with `notificationsAsked: true` and `pushAllowed`. Only for the friends' door, never a
+    /// guest (`PushPlan.askStep`). The only place push may ask.
+    case pushAsk
 
     /// The message types this reads; anything else isn't an AppRequest at all.
     public static let types: Set<String> = ["pref", "openNotificationSettings", "openLocationSettings", "deleteAccount", "signOut",
-                                            "fastingAlertsAsk", "scanCode", "openAppSettings"]
+                                            "fastingAlertsAsk", "scanCode", "openAppSettings", "pushAsk"]
 
     /// True for a message of one of these types, valid or not (so the app never hands it on to the Engine).
     public static func isRequest(object: Any) -> Bool {
@@ -193,6 +204,7 @@ public enum AppRequest: Equatable, Sendable {
         case "fastingAlertsAsk": return .fastingAlertsAsk
         case "scanCode": return .scanCode
         case "openAppSettings": return .openAppSettings
+        case "pushAsk": return .pushAsk
         case "pref": break
         default: return nil
         }

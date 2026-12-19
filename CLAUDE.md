@@ -46,11 +46,18 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   `ScannerController`: Virt's own QR scanner, `ViewfinderView`). The universal links are project.yml's Associated
   Domains, on the app target only (`applinks:app.virtstrength.com`, `applinks:virtstrength.com`); `asc.py ready` turns
   the App ID's capability on, and only a signed build carries it. See "Friends" in the bridge section.
+- Friends' push (Tyler, Dec 18, 2026; `docs/push-2026-12.md`; VirtCore's `Push.swift`, `PushTests`): `App/Push.swift`
+  (`PushHub`: the ask, registering, the token sent and deleted, a tapped push, clearing; `SentMemory`). project.yml's
+  `aps-environment: $(VIRT_APS_ENVIRONMENT)` on the app target only (development in Debug, production in Release), the
+  same value in the Info.plist as `VirtPushEnvironment`; `asc.py ready` turns the App ID's Push Notifications on. No
+  remote-notification background mode, no silent pushes. See "Friends' push" in the bridge section.
 - `Privacy/App/PrivacyInfo.xcprivacy` and `Privacy/Widget/PrivacyInfo.xcprivacy`: the privacy manifests, resources
   in project.yml. No tracking, no tracking domains; UserDefaults CA92.1 only (no file timestamp API is used). The
   app's collected data types are the App Privacy answers as published (the website's docs/virt/app-store/listing.md):
   Name, Email Address, Health, Fitness, Customer Support, Other User Content, User ID, Other Diagnostic Data, each
   linked, App Functionality, not tracking. Change both together. The widget declares none (it sends nothing).
+  Friends' push token (Dec 18, 2026) isn't declared yet: whether to add Identifiers → Device ID is Tyler's call, in
+  `docs/push-2026-12.md` ("For Tyler to review").
 - The web view is bound to Training's domains (Info.plist `WKAppBoundDomains`, the same list as
   `Navigation.appBoundDomains`; six of iOS's ten since build 120: app.virtstrength.com, and train.time2play.live for the
   one hidden flush only, below), which is what lets Training's service worker run in the app. tyleralocke.com and the
@@ -65,8 +72,10 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
 - `UITests/`: run in the iPhone simulator. `project.yml`: the XcodeGen spec (the project file isn't kept).
 - `.github/workflows/mac.yml`: the batched Mac run (VirtCore tests, build, UI tests, screenshots printed into the log).
   `core.yml`: VirtCore's tests on Linux on every push that changes `Core/` (free, about a minute).
-- `.github/workflows/testflight.yml`: a Linux readiness check (secrets set, both App IDs registered, Sign in with Apple
-  and Associated Domains on for the app's App ID, the App Store Connect app there), then the signed build uploaded to TestFlight and the internal testing group. Its build number is
+- `.github/workflows/testflight.yml`: a Linux readiness check (secrets set, both App IDs registered, Sign in with Apple,
+  Associated Domains and Push Notifications on for the app's App ID, the App Store Connect app there), then the signed
+  build uploaded to TestFlight and the internal testing group (the archive fails unless the app is signed with
+  `aps-environment` production and the timer extension without it). Its build number is
   the run number. `scripts/asc.py` talks to App Store Connect with the key in secrets (ASC_ISSUER_ID, ASC_KEY_ID,
   ASC_KEY_P8, the same key as time2play-app, so the two apps share one distribution certificate).
 - `docs/app-store/`: the App Store listing as `scripts/asc.py listing` sets it: `listing.json` (the words, from the
@@ -205,8 +214,8 @@ straight on to that step (`TimerBoard`), and with nothing on the board mid-worko
 showing what's next in words (VirtCore's `ActivityPlan`, `TimerDisplay.between`), only ever updated, so the page's
 next `timer.start` updates the same activity even with Virt in the background. Activity updates go out one at a time,
 newest wins. A same-id `timer.start` replaces `upcoming` (none means none). Lock-screen Skip moves only an interval on
-to its next phase; on a hold or rest it ends it, as the page does. Push is planned in `docs/next-native.md` (not
-built: it needs a key only Tyler can make).
+to its next phase; on a hold or rest it ends it, as the page does. Live Activity push is planned in
+`docs/next-native.md` (not built); push itself is built for Friends (below).
 Walks (Dec 2026, built; the page's contract is `docs/walk-bridge.md`): the page posts `walk.start/pause/resume/stop`
 and `openLocationSettings`, Virt answers `kinetic:walk` (meters, seconds, steps, never a place) and sets
 `kineticApp.walks = true`. The rules are VirtCore's `WalkBoard` (fix filter, Haversine, moving time, pace over the last
@@ -298,6 +307,47 @@ and `App/Scanner.swift`). The contract with the website's builder, fixed both wa
   scan after `VIRT_SCAN_AFTER` seconds (2), through the same check; a later scan waits for Cancel;
   `VIRT_SCAN_CAMERA=off` stands in for camera access off. The status line says `link held|none · links sent <n> · scan
   <last answer>`.
+Friends' push (Tyler, Dec 18, 2026: an invite arrives with Virt closed; `docs/push-2026-12.md`; VirtCore's `Push.swift`,
+`PushTests`; the app's `App/Push.swift`). The contract with the website's server, fixed both ways:
+- **Asking.** `window.kineticApp.push = true` before every load on the friends' door (a friend, or Tyler's owner session
+  there), never a guest, never the test build's studio door (`PushPlan.tellsPage`). The page posts `{ type: 'pushAsk' }`
+  (`AppRequest.pushAsk`): iOS asks only if it never has (alert and sound, no badge), then Virt registers if allowed;
+  already allowed, it registers with no question; off in Settings, nothing (`PushPlan.askStep`). Once iOS's question
+  has closed, `kinetic:prefs` as today (`notificationsAsked: true`, `pushAllowed`); the token follows by itself. Already
+  allowed (the reminders or fasting asked): registered at launch, coming forward, a sign-in and a session swap, never
+  asked (`PushPlan.registers`). Virt never asks on its own. `kineticApp.prefs` and every `kinetic:prefs` may carry
+  `pushAllowed` (optional, last): whether iOS lets Virt show notifications (the website's reading, tyleralocke #1061;
+  `notificationsAsked` tells never asked from off); left out on a page not told `push` and before iOS has been read
+  (`PushPlan.pageAllowed`).
+- **The token.** `POST https://app.virtstrength.com/live/train/push-token`, the page's session as a Bearer token (a Virt,
+  old-path or Tyler's owner session: wider than the contract's "a Virt session" on purpose, since Tyler is `owner` in
+  Friends), `{ build, env, token }` (`env` from the Info.plist's `VirtPushEnvironment`: production, or sandbox for
+  development; anything else sends nothing). Again only when the token, the session, the build or the environment
+  changed: `virt.push.sent` (a new key, `PushSent`: a salted SHA-256 mark and the token, never the session), kept only
+  on a 2xx. No answer (no signal): again when Virt comes forward; any other answer (a 404: Friends isn't open to that
+  account) waits quietly for the next launch (`PushPlan.triesAgainThisLaunch`; the server takes 20 an hour). A sign-out, Delete account or a session that ran out (`PushPlan.deletesToken`) never waits
+  on push: a POST on its way is cancelled, what was sent is forgotten at once, and `DELETE` the same path with `{ token }`
+  for each token the server may hold (`PushPlan.tokensToDelete`: the one a POST on its way was sending, and the one the
+  server took last) goes with the leaving session in the background (3 s each, under a background task). A sign-out ends
+  the sessions on the server after that DELETE; Delete account goes on at once (the server drops a deleted account's
+  tokens; a delete that doesn't go through sends the token again). A POST is remembered only by `PushPlan.remembers`
+  (kept, not cancelled, the same session). `FriendAPI.send`: no redirect, that host only, nothing logged. One step at a
+  time (`PushHub.after`), each after the last leaving DELETE.
+- **Showing.** With Virt open a Friends push shows nothing (a remote notification or thread `virt.friends`; the page has
+  its own live banner; VirtCore's `ForegroundShow`); in the background iOS shows it. Fasting's (banner and sound) and
+  the reminders' and old timer alerts' (nothing) exactly as before.
+- **Tapping.** Only the default action. The push's `p`, `/friends` or a friend's link path that passes `FriendLink`'s
+  check (`PushPlan.path(fromPush:)`, `PageLink.isPath`), goes through the held link (`LinkInbox`, `kinetic:link`, every
+  rule above) only for someone signed in when it's tapped (with no shell yet: the saved door is the friends' one;
+  `PushPlan.tapStep`). A held `/friends` never makes the first screen ask to sign in (`PageLink.asksToSignIn`); build
+  122 drops one as not usable.
+- **Clearing.** Thread `virt.friends`: its delivered notifications go when the page's address ends in `#friends` or
+  `#friends/...` with Virt in front, as Virt comes forward and as the page moves there (`PushPlan.clearsDelivered`).
+- The test build never sends anything here (`-uitest`: the status line counts `posts` and `deletes`). `-uitest-push`
+  stands in for iOS: `VIRT_PUSH_PERMISSION` (`allowed`, `denied`, else not asked), `VIRT_PUSH_ANSWER` (`no`, else yes)
+  and a made-up token (32 bytes of `ab`). `VIRT_TEST_PUSH_TAP` (a push's payload, JSON) stands in for a tap, through
+  `AlertPresenter.tapped`, at launch or after `VIRT_TEST_PUSH_AFTER` seconds. The status line says `push <permission> ·
+  token <first 8> · posts <n> <env> build <n> · deletes <n> · cleared <n> · tap <path|ignored|none>`.
 The contract is the website's `docs/kinetic/bridge.md` (`src/lib/training/kinetic.js`). The page posts to the
 `window.webkit.messageHandlers.kinetic` handler (keep that name: "Kinetic" was the app's working name) and takes
 lock-screen buttons back as `kinetic:command` events. Don't change the website from here: if Virt needs more, open a
@@ -510,6 +560,8 @@ the same contract in its docs/kinetic/bridge.md). All additive:
   No analytics, no third-party SDKs.
 - **Nothing from the camera is kept or sent** (Dec 17, 2026): the scanner hands on only a friend's code's checked path,
   to the page that asked.
+- **No silent pushes** (Dec 18, 2026): no remote-notification background mode, no `didReceiveRemoteNotification`. The
+  push token goes only to app.virtstrength.com with the session, and push asks iOS only on the page's `pushAsk`.
 - **The route never leaves the phone.** A walk's fixes go only to its file on the phone, deleted when the walk ends;
   the page and the Live Activity get numbers only.
 - **Keys only in GitHub secrets**, never in the repo, an issue, a comment or a log.

@@ -387,16 +387,19 @@ public enum PageStart {
     /// each `kinetic:prefs` event brings it up to date in place. Without it, the script is exactly as before.
     /// `links` (Dec 17, 2026, FriendLink.swift): this Virt hands a friend's link to the page as `kinetic:link`; every
     /// load. `scan`: this phone can scan a friend's code (`{ type: 'scanCode' }`); left out when it can't.
-    public static func script(build: Int, prefs: AppPrefs? = nil, scan: Bool = false) -> String {
+    /// `push` (Dec 18, 2026, Push.swift): this Virt can bring Friends' invites with Virt closed (`{ type: 'pushAsk' }`);
+    /// the friends' door only, never a guest (`PushPlan.tellsPage`), left out otherwise.
+    public static func script(build: Int, prefs: AppPrefs? = nil, scan: Bool = false, push: Bool = false) -> String {
         let prefsLine = prefs.map { "\n    app.prefs = \($0.json);" } ?? ""
         let scanLine = scan ? "\n    app.scan = true;" : ""
+        let pushLine = push ? "\n    app.push = true;" : ""
         return """
         (() => {
           try {
             const app = { app: 'virt', version: 2, sounds: ['lead-in', 'zero', 'set', 'finish'], settings: true, build: \(build) };
             app.walks = true;
             app.fasting = true;
-            app.links = true;\(scanLine)
+            app.links = true;\(scanLine)\(pushLine)
             if (location.protocol === '\(Navigation.bundleScheme):') app.bundled = true;\(prefsLine)
             window.kineticApp = Object.freeze(app);
           } catch (e) {}
