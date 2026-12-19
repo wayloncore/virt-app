@@ -8,11 +8,12 @@ final class WalkTests: XCTestCase {
     func s(_ n: TimeInterval) -> Date { t0.addingTimeInterval(n) }
 
     /// Meters north of a fixed start, as a fix (one degree of latitude is about 111,195 m on this Earth).
-    let lat0 = 26.5, lon0 = -80.07
-    func fix(north m: Double, east e: Double = 0, at n: TimeInterval, accuracy: Double = 5) -> WalkFix {
+    let lat0 = 37.3349, lon0 = -122.0090
+    /// A fix as iOS gives it outdoors while walking: with its speed (`speed: nil` for one with none, as indoors).
+    func fix(north m: Double, east e: Double = 0, at n: TimeInterval, accuracy: Double = 5, speed: Double? = 1.4) -> WalkFix {
         let dLat = m / 111_195.08
         let dLon = e / (111_195.08 * cos(lat0 * .pi / 180))
-        return WalkFix(latitude: lat0 + dLat, longitude: lon0 + dLon, accuracy: accuracy, at: s(n))
+        return WalkFix(latitude: lat0 + dLat, longitude: lon0 + dLon, accuracy: accuracy, at: s(n), speed: speed, speedAccuracy: speed == nil ? nil : 0.5)
     }
 
     func walking(_ seconds: Int, speed: Double = 1.4, from start: TimeInterval = 0, board: inout WalkBoard) {
@@ -56,7 +57,7 @@ final class WalkTests: XCTestCase {
         var w = WalkBoard(id: "walk:1", title: "Walk", now: s(0))
         for i in 0...300 {
             let j = Double((i * 37) % 7) - 3  // -3 ... 3 m
-            w.add(fix(north: j, east: -j / 2, at: Double(i), accuracy: 12), now: s(Double(i)))
+            w.add(fix(north: j, east: -j / 2, at: Double(i), accuracy: 12, speed: nil), now: s(Double(i)))
         }
         XCTAssertLessThan(w.meters, 15, "noise isn't a walk: \(w.meters)")
     }
@@ -84,7 +85,8 @@ final class WalkTests: XCTestCase {
         XCTAssertFalse(w.add(fix(north: 84 + 400, at: 61), now: s(61)))
         XCTAssertEqual(w.meters, before)
         XCTAssertTrue(w.add(fix(north: 84 + 5.6, at: 64), now: s(64)))
-        XCTAssertEqual(w.meters, before + 5.6, accuracy: 0.5)
+        XCTAssertEqual(before, 78.4, accuracy: 1, "the smoothed line trails the walk a little")
+        XCTAssertEqual(w.meters, 89.6, accuracy: 0.5, "and catches up: nothing lost to the jump")
     }
 
     /// One bad kept fix can't freeze the walk: after several jumps in a row it starts again from the newest.
@@ -211,7 +213,7 @@ final class WalkTests: XCTestCase {
         let json = try XCTUnwrap(script.range(of: "detail: ").map { String(script[$0.upperBound...].dropLast(5)) })
         let o = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         XCTAssertEqual(Set(o.keys), ["id", "state", "startedAt", "movingSeconds", "meters", "paceSecPerKm", "steps", "accuracy"])
-        XCTAssertEqual((o["meters"] as? NSNumber)?.intValue, 420)
+        XCTAssertEqual(Double((o["meters"] as? NSNumber)?.intValue ?? 0), 414, accuracy: 3, "the smoothed line, a few meters behind the last fix")
         XCTAssertEqual((o["steps"] as? NSNumber)?.intValue, 420)
         XCTAssertFalse(script.contains(String(lat0)), "never a place")
         XCTAssertFalse(script.contains("latitude"))
@@ -228,7 +230,7 @@ final class WalkTests: XCTestCase {
         let d = w.display(now: s(300))
         XCTAssertEqual(d.countsUpFrom, s(0), "the build before draws the moving time as a stopwatch")
         XCTAssertEqual(d.label, "Walk")
-        XCTAssertEqual(d.walk?.meters, 420)
+        XCTAssertEqual(d.walk?.meters ?? 0, 414, accuracy: 3)
         XCTAssertNil(d.endsAt)
         XCTAssertEqual(d.current(at: s(400)), d, "nothing to roll on")
         let o = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(d)) as? [String: Any])
@@ -253,15 +255,15 @@ final class WalkTests: XCTestCase {
         XCTAssertEqual(WalkFormat.pace(nil, miles: false), "-- /km")
     }
 
-    // MARK: - A walk and a workout never at once
+    // MARK: - A walk and a workout timer never at once (since Dec 18, a walk may start with a workout open)
 
     func testAWalkAndAWorkoutNeverAtOnce() {
         var b = TimerBoard()
-        XCTAssertTrue(WalkRule.canStartWalk(board: b, live: false, now: s(0)))
-        XCTAssertFalse(WalkRule.canStartWalk(board: b, live: true, now: s(0)), "the page says a workout is open")
+        XCTAssertTrue(WalkRule.canStartWalk(board: b, now: s(0)))
         b.apply(.workoutStart(title: "Legs A"), now: s(0))
-        XCTAssertFalse(WalkRule.canStartWalk(board: b, live: false, now: s(10)), "a workout going")
-        XCTAssertTrue(WalkRule.canStartWalk(board: b, live: false, now: s(TimerBoard.quietLimit + 1)), "long quiet: not going")
+        XCTAssertTrue(WalkRule.canStartWalk(board: b, now: s(10)), "a workout open, no countdown: a walk may be a part of it")
+        b.apply(.timerStart(TimerStart(id: "rest:0", kind: .rest, label: "Rest", endsAt: s(100), startedAt: s(10), next: "")), now: s(10))
+        XCTAssertFalse(WalkRule.canStartWalk(board: b, now: s(20)), "a countdown running")
         var w = WalkBoard(id: "w1", title: "Walk", now: s(0))
         let rest = BridgeMessage.timerStart(TimerStart(id: "rest:1", kind: .rest, label: "Rest", endsAt: s(90), startedAt: s(0), next: ""))
         XCTAssertFalse(WalkRule.acceptsTimer(rest, walk: w))

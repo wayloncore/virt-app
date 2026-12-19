@@ -12,9 +12,18 @@ public struct WalkFix: Codable, Equatable, Sendable {
     /// Horizontal accuracy in meters (Core Location's `horizontalAccuracy`; negative means the fix is invalid).
     public var accuracy: Double
     public var at: Date
+    /// Core Location's Doppler speed (m/s) and its accuracy, and course (degrees from north); nil when iOS gives none.
+    /// Added, optional.
+    public var speed: Double?
+    public var speedAccuracy: Double?
+    public var course: Double?
 
-    public init(latitude: Double, longitude: Double, accuracy: Double, at: Date) {
+    public init(latitude: Double, longitude: Double, accuracy: Double, at: Date, speed: Double? = nil,
+                speedAccuracy: Double? = nil, course: Double? = nil) {
         self.latitude = latitude; self.longitude = longitude; self.accuracy = accuracy; self.at = at
+        self.speed = speed.flatMap { $0.isFinite && $0 >= 0 && $0 < 100 ? $0 : nil }
+        self.speedAccuracy = speedAccuracy.flatMap { $0.isFinite && $0 > 0 && $0 < 100 ? $0 : nil }
+        self.course = course.flatMap { $0.isFinite && $0 >= 0 && $0 < 360 ? $0 : nil }
     }
 
     /// A real place on Earth with a usable accuracy number and a usable time.
@@ -56,6 +65,11 @@ public enum Haversine {
 /// - Kept on the phone (the app's walk file, with the same file protection as the route) and read back with
 ///   `restored` after iOS relaunches the app mid-walk.
 ///
+/// - Walk or run (Tyler, Dec 18, 2026; docs/walk-bridge.md, "Walk or run"): a page that sends `unit` on
+///   `walk.start` gets splits. Each time the distance passes a full mile or kilometer, the moving time at that point is
+///   kept (`marks`, worked out between the two fixes on either side), so the splits, the leftover part and the fastest
+///   full unit come from the same meters the page sees (WalkSplits.swift).
+///
 /// Saved-data rule: fields are only ever added, each new one optional.
 public struct WalkBoard: Codable, Equatable, Sendable {
     public static let maxAccuracy: Double = 30
@@ -73,6 +87,15 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public static let maxSteps = 300_000
     /// A pace outside this (seconds per km) is noise, not a walk.
     public static let paceRange: ClosedRange<Int> = 120...3_600
+    /// The most full units kept (200 km is 200 kilometers or 125 miles).
+    public static let maxMarks = 250
+    /// Under this Doppler speed (m/s), a reading says still.
+    public static let stillSpeed: Double = 0.35
+    /// With no speed from iOS, steps this recent (s) say moving (the pedometer speaks about every 2.5 s while walking).
+    public static let stepWindow: TimeInterval = 5
+    /// With no speed, how long after the last steps a stop keeps its place for a late pedometer update (s).
+    public static let lateSteps: TimeInterval = 15
+
 
     public struct PaceSample: Codable, Equatable, Sendable {
         public var meters: Double
@@ -100,8 +123,23 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public private(set) var jumps: Int
     /// Why it ended, when it ended on its own ("quiet", "denied").
     public private(set) var endReason: String?
+    /// Walk or run (Dec 18, 2026), all added and optional: the page's unit (a page that sends it gets splits, the
+    /// native map and `finished`), the moving time at each full unit, and what the live screen shows from the page.
+    public private(set) var unit: WalkUnit?
+    public private(set) var marks: [Double]?
+    public private(set) var weekLine: String?
+    public private(set) var weekFraction: Double?
+    public private(set) var part: WalkPart?
+    /// The last fix taken as it came (Dec 18): a jump is judged against it, never against the smoothed line, which
+    /// trails a fast walker; it's also where the map's dot sits. On the phone only. Added, optional.
+    public private(set) var lastRaw: WalkFix?
+    /// The smoother's state (WalkFilter), Doppler readings under 0.35 m/s in a row, and the pedometer's recent counts.
+    /// On the phone only. Added, optional.
+    public private(set) var filter: WalkFilter?
+    public private(set) var lows: Int?
+    public private(set) var stepLog: [StepMark]?
 
-    public init(id: String, title: String, now: Date) {
+    public init(id: String, title: String, now: Date, options: WalkStartOptions = WalkStartOptions()) {
         self.id = id
         self.title = Limits.cut(title.isEmpty ? "Walk" : title)
         state = .running
@@ -111,7 +149,16 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         lastSignAt = now
         pace = []
         jumps = 0
+        unit = options.unit
+        marks = options.unit == nil ? nil : []
+        weekLine = options.weekLine
+        weekFraction = options.weekFraction
+        part = options.part
     }
+
+    /// A walk or run started by a page that knows the walk-or-run contract (it sent `unit`): splits, the native map,
+    /// `finished` and the kept route. An older page's walk is exactly as before.
+    public var walkOrRun: Bool { unit != nil }
 
     // MARK: - Fixes
 
@@ -125,34 +172,127 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         lastFixAt = fix.at
         lastAccuracy = fix.accuracy
         lastSignAt = max(lastSignAt, min(now, fix.at))
+        // rule 1: a fix vaguer than 30 m is dropped
         guard state == .running, fix.accuracy <= Self.maxAccuracy else { return false }
-        guard let a = anchor else {
-            anchor = fix
+        guard anchor != nil, var k = filter, let r = lastRaw else {
+            restart(at: fix)
             sample(at: fix.at)
             return true
         }
-        let dt = fix.at.timeIntervalSince(a.at)
+        let dt = fix.at.timeIntervalSince(r.at)
         guard dt > 0 else { return false }
-        let d = Haversine.meters(a, fix)
+        let d = Haversine.meters(r, fix)
         guard d.isFinite else { return false }
-        if d / dt > Self.maxSpeed {
+        // rule 2: a jump faster than anyone walks or runs, beyond what the two fixes' own noise explains, is dropped;
+        // after a long gap, or several in a row, measuring starts again from the new fix, counting nothing
+        if d - min(fix.accuracy + r.accuracy, 40) > Self.maxSpeed * dt {
             jumps += 1
-            // after a long gap, or several jumps in a row, start again from here, counting nothing
             if dt >= Self.gapRestart || jumps >= Self.stuckLimit {
-                anchor = fix
                 jumps = 0
+                restart(at: fix)
                 return true
             }
             return false
         }
         jumps = 0
-        // inside the fixes' own accuracy circle: not a move yet (the anchor stays, so a slow walk still adds up)
-        let noise = max(2, min(20, max(fix.accuracy, a.accuracy)))
-        guard d >= noise else { return true }
-        meters = min(Self.maxMeters, meters + d)
-        anchor = fix
+        lastRaw = fix
+        // rule 3: one smoother (WalkFilter), trusting each fix by its accuracy and iOS's Doppler speed and course
+        k.update(fix)
+        filter = k
+        let here = k.position
+        // rule 4: moving or not. With iOS's speed, the speed alone decides: stopped once it reads under 0.35 m/s three
+        // times in a row. With no speed (often indoors), moving only with steps in the last 5 s. Stopped, nothing counts
+        if let v = fix.speed {
+            lows = v < Self.stillSpeed ? (lows ?? 0) + 1 : 0
+        } else {
+            lows = recentSteps(at: fix.at) ? 0 : 3
+        }
+        if (lows ?? 0) >= 3 {
+            k.stop()
+            filter = k
+            // with no speed, a pedometer update can come late: while the last step is 15 s old or less, the anchor
+            // stays, so the way walked meanwhile is counted once the steps land
+            let late = fix.speed == nil && (lastStepAt(before: fix.at).map { fix.at.timeIntervalSince($0) <= Self.lateSteps } ?? false)
+            if !late { anchor = here }
+            return true
+        }
+        // rule 5: the path moves on only once the smoothed position is past its own noise (twice its spread), so
+        // jitter never adds up; the path walked is what counts, never start to end
+        guard let a = anchor else { return true }
+        let dm = Haversine.meters(a, here)
+        guard dm.isFinite, dm >= max(2, 2 * k.spread) else { return true }
+        count(dm, from: a, to: here)
         sample(at: fix.at)
         return true
+    }
+
+    /// Starts measuring again from this fix (the first fix, a resume, a long gap), counting nothing.
+    private mutating func restart(at fix: WalkFix) {
+        filter = WalkFilter(fix)
+        anchor = WalkFix(latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy, at: fix.at)
+        lastRaw = fix
+        lows = 0
+    }
+
+    /// When the pedometer last counted new steps, at or before `now`.
+    func lastStepAt(before now: Date) -> Date? {
+        guard let log = stepLog else { return nil }
+        for (i, m) in log.enumerated().reversed() where m.at <= now.addingTimeInterval(Self.clockSlack) {
+            guard i > 0 || log.count < 30 else { return nil }
+            if m.count > (i > 0 ? log[i - 1].count : 0) { return m.at }
+        }
+        return nil
+    }
+
+    /// Steps counted in the `stepWindow` before `now` (the pedometer only speaks when there are new steps, so silence is
+    /// standing still, or no pedometer).
+    func recentSteps(at now: Date) -> Bool {
+        guard let log = stepLog else { return false }
+        for (i, m) in log.enumerated().reversed() {
+            let age = now.timeIntervalSince(m.at)
+            if age > Self.stepWindow { return false }
+            if age < -Self.clockSlack { continue }
+            // the oldest kept mark has no mark before it once the log is full: it says nothing
+            guard i > 0 || log.count < 30 else { return false }
+            if m.count > (i > 0 ? log[i - 1].count : 0) { return true }
+        }
+        return false
+    }
+
+    /// Adds a move to the distance, with each full unit it passes, and moves the anchor there.
+    private mutating func count(_ dm: Double, from a: WalkFix, to b: WalkFix) {
+        let before = meters
+        meters = min(Self.maxMeters, meters + dm)
+        // each full mile or kilometer passed between the two, at its moving time
+        markUnits(from: before, to: meters, t0: moving(at: a.at), t1: moving(at: b.at))
+        anchor = b
+    }
+
+    /// At a pause or the finish: the last bit of the path, from the anchor to where the smoothed line is, counts (2 m
+    /// or more), then measuring starts again.
+    private mutating func flush() {
+        if let a = anchor, let k = filter, (lows ?? 0) < 3 {
+            let here = k.position
+            let dm = Haversine.meters(a, here)
+            if dm.isFinite, dm >= 2 { count(dm, from: a, to: here) }
+        }
+        anchor = nil
+        lastRaw = nil
+        filter = nil
+        lows = 0
+    }
+
+    /// The moving time at each full unit between `m0` and `m1` meters, in a straight line between the two fixes.
+    private mutating func markUnits(from m0: Double, to m1: Double, t0: TimeInterval, t1: TimeInterval) {
+        guard let u = unit?.meters, m1 > m0, t0.isFinite, t1.isFinite else { return }
+        var list = marks ?? []
+        while list.count < Self.maxMarks {
+            let b = Double(list.count + 1) * u
+            guard b <= m1 else { break }
+            let f = max(0, min(1, (b - m0) / (m1 - m0)))
+            list.append(max(list.last ?? 0, t0 + f * (t1 - t0)))
+        }
+        marks = list
     }
 
     private mutating func sample(at: Date) {
@@ -165,18 +305,24 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     }
 
     /// Steps from the pedometer since the walk started (only ever up, and capped).
-    public mutating func setSteps(_ n: Int) {
+    public mutating func setSteps(_ n: Int, at: Date? = nil) {
         guard n >= 0, n <= Self.maxSteps, n >= (steps ?? 0) else { return }
         steps = n
+        guard let at, Limits.sane(at) else { return }
+        var log = stepLog ?? []
+        if let l = log.last, at <= l.at { return }
+        log.append(StepMark(at: at, count: n))
+        if log.count > 30 { log.removeFirst(log.count - 30) }
+        stepLog = log
     }
 
     // MARK: - Buttons
 
     public mutating func pause(now: Date) {
         guard state == .running else { return }
+        flush()  // no distance across a pause: the first fix after it starts again
         state = .paused
         pausedAt = max(now, startedAt)
-        anchor = nil  // no distance across a pause: the first fix after it starts again
         lastSignAt = now
     }
 
@@ -190,12 +336,14 @@ public struct WalkBoard: Codable, Equatable, Sendable {
 
     public mutating func stop(now: Date, reason: String? = nil) {
         guard state != .stopped else { return }
+        if state == .running { flush() }
         if let p = pausedAt { pausedTotal = min(Self.maxLength, pausedTotal + max(0, now.timeIntervalSince(p))) }
         pausedAt = nil
         endedAt = max(now, startedAt)
         state = .stopped
         endReason = reason
         anchor = nil
+        lastRaw = nil
     }
 
     /// A page message about this walk is a sign of it too.
@@ -253,11 +401,24 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         return d
     }
 
-    /// What the page hears (`kinetic:walk`).
+    /// What the page hears (`kinetic:walk`). A walk or run (`unit` sent) adds its splits, and once it's over says
+    /// `finished` with the final numbers; an older page's walk hears exactly what it always has.
     public func event(now: Date) -> WalkEvent {
-        WalkEvent(id: id, state: state.rawValue, startedAt: (startedAt.timeIntervalSince1970 * 1000).rounded(),
-                  movingSeconds: Int(moving(at: now).rounded()), meters: Int(min(Self.maxMeters, max(0, meters)).rounded()),
-                  paceSecPerKm: paceSecPerKm, steps: steps, accuracy: accuracy(now: now), reason: endReason)
+        var e = WalkEvent(id: id, state: state.rawValue, startedAt: (startedAt.timeIntervalSince1970 * 1000).rounded(),
+                          movingSeconds: Int(moving(at: now).rounded()), meters: Int(min(Self.maxMeters, max(0, meters)).rounded()),
+                          paceSecPerKm: paceSecPerKm, steps: steps, accuracy: accuracy(now: now), reason: endReason)
+        guard let u = unit else { return e }
+        e.unit = u.rawValue
+        e.seconds = e.movingSeconds
+        e.paceSecPerUnit = averagePace(now: now)
+        e.splits = splits
+        if state == .stopped {
+            e.state = "finished"
+            e.endedAt = endedAt.map { ($0.timeIntervalSince1970 * 1000).rounded() }
+            e.last = last(now: now)
+            e.fastest = fastest
+        }
+        return e
     }
 
     // MARK: - Kept on the phone
@@ -279,7 +440,15 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         if let s = steps, s < 0 || s > Self.maxSteps { return false }
         if let a = lastAccuracy, !a.isFinite { return false }
         if let a = anchor, !a.plausible { return false }
+        if let k = filter, !k.sane { return false }
+        if let m = lastRaw, !m.plausible { return false }
         guard pace.count <= 2_000 else { return false }
+        if let m = marks {
+            guard m.count <= Self.maxMarks, m.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= Self.maxLength }),
+                  zip(m, m.dropFirst()).allSatisfy({ $0 <= $1 }) else { return false }
+        }
+        if let f = weekFraction, !(f.isFinite && f >= 0 && f <= 1) { return false }
+        if let p = part, !p.sane { return false }
         return pace.allSatisfy { $0.meters.isFinite && $0.moving.isFinite && $0.meters >= 0 && $0.meters <= Self.maxMeters }
     }
 
@@ -312,8 +481,27 @@ public struct WalkEvent: Codable, Equatable, Sendable {
     public var steps: Int?
     /// "good", "weak", "none".
     public var accuracy: String
-    /// Why it stopped on its own ("quiet", "denied"), or why it didn't start ("workout").
+    /// Why it stopped on its own ("quiet", "denied"), or why it didn't start ("workout": a countdown is running).
     public var reason: String?
+    /// Walk or run (Dec 18, 2026), added and optional: only for a walk whose page sent `unit`, so an older page hears
+    /// exactly what it always has. Numbers only, never a place.
+    /// "mi" or "km", as the page asked.
+    public var unit: String?
+    /// The same number as `movingSeconds` (the contract's name for it).
+    public var seconds: Int?
+    /// The average pace, in seconds per unit; left out before 200 m or outside a walking or running pace.
+    public var paceSecPerUnit: Int?
+    /// Each full unit and its moving time, in order.
+    public var splits: [WalkSplit]?
+    /// Once it's over (`finished`): when it ended (epoch ms), the leftover part, the fastest full unit (with two or
+    /// more), and whether Virt kept a route it can draw for the picture.
+    public var endedAt: Double?
+    public var last: WalkLast?
+    public var fastest: Int?
+    public var route: Bool?
+    /// Added Dec 18, optional: false while Precise Location is off for Virt (iOS gives only a rough area, so distance
+    /// can't be measured; the time still runs). Left out otherwise.
+    public var precise: Bool?
 
     public static func refused(id: String, state: String, reason: String, now: Date) -> WalkEvent {
         WalkEvent(id: id, state: state, startedAt: (now.timeIntervalSince1970 * 1000).rounded(), movingSeconds: 0, meters: 0,
@@ -329,13 +517,25 @@ public struct WalkEvent: Codable, Equatable, Sendable {
     }
 }
 
-/// What the page asks (docs/walk-bridge.md): start, pause, resume, stop.
+/// What the page asks (docs/walk-bridge.md): start, pause, resume, stop; and for walk or run (Dec 18, 2026): keep
+/// or discard the finished route, delete a kept one, show its map, and bring the live map back.
 public enum WalkMessage: Equatable, Sendable {
-    case start(id: String, title: String?)
+    /// `options`: what a walk-or-run page adds (unit, the week's line, a part of a workout). Left out: an older page.
+    case start(id: String, title: String?, options: WalkStartOptions = WalkStartOptions())
     case pause(id: String)
     case resume(id: String)
     /// `keep: false` discards. Left out, it's kept (a walk is never lost by a missing field).
     case stop(id: String, keep: Bool)
+    /// The person tapped Save walk: the finished route is kept on this phone.
+    case keep(id: String)
+    /// The person tapped Discard: the finished route goes.
+    case discard(id: String)
+    /// The person deleted the walk in History: its kept route goes.
+    case delete(id: String)
+    /// The kept route on a full-screen map, read-only.
+    case map(id: String)
+    /// The live map again, after the chevron minimized it.
+    case show
 
     /// True for a `walk.*` message, valid or not (so it never goes to the timer's Engine path).
     public static func isWalk(object: Any) -> Bool {
@@ -344,12 +544,29 @@ public enum WalkMessage: Equatable, Sendable {
     }
 
     public static func decode(object: Any) -> WalkMessage? {
-        guard let d = object as? [String: Any], let t = d["type"] as? String,
-              let id = Limits.checkedID(d["id"] as? String) else { return nil }
+        guard let d = object as? [String: Any], let t = d["type"] as? String else { return nil }
+        switch t {
+        case "walk.show":
+            return .show
+        case "walk.keep", "walk.discard", "walk.delete", "walk.map":
+            // a route's id names its file: 8 to 40 of A-Za-z0-9_- (Limits.routeID), nothing else
+            guard let id = Limits.routeID(d["id"] as? String) else { return nil }
+            switch t {
+            case "walk.keep": return .keep(id: id)
+            case "walk.discard": return .discard(id: id)
+            case "walk.delete": return .delete(id: id)
+            default: return .map(id: id)
+            }
+        default:
+            break
+        }
+        guard let id = Limits.checkedID(d["id"] as? String) else { return nil }
         switch t {
         case "walk.start":
             let title = (d["title"] as? String).map(Limits.cut)
-            return .start(id: id, title: title)
+            // a number out of range in what the page added makes the whole message invalid (Limits)
+            guard let options = WalkStartOptions.read(d) else { return nil }
+            return .start(id: id, title: title, options: options)
         case "walk.pause": return .pause(id: id)
         case "walk.resume": return .resume(id: id)
         case "walk.stop": return .stop(id: id, keep: (d["keep"] as? Bool) ?? true)
@@ -365,21 +582,28 @@ public enum WalkCommand: String, CaseIterable, Codable, Sendable {
     case stop = "walk.stop"
 }
 
-/// A walk and a workout timer never run at once (Dec 2026): the simplest rule that's safe for the sound keeper, the
-/// one Live Activity and the screen-awake rule. A walk can't start during a live workout (the page hears `busy`), and
-/// while a walk is going the page's workout and timer starts (and Siri's rests) are ignored.
+/// A walk and a workout timer never run at once (Dec 2026), and since walk or run (Dec 18, 2026) a walk may be a
+/// part of a workout: it may start while a workout is open on the page, but never while a countdown is running (the
+/// page hears `busy`, reason "workout"). While a walk is going the page's workout and timer starts (and Siri's rests)
+/// are ignored, so there's still only ever one clock, one Live Activity and one screen-awake rule.
 public enum WalkRule {
-    public static func canStartWalk(board: TimerBoard, live: Bool, now: Date) -> Bool {
-        !live && !board.midWorkout(now: now)
+    /// Never over a countdown, running or paused (a paused rest would come back as a second clock).
+    public static func canStartWalk(board: TimerBoard, now: Date) -> Bool {
+        !board.countdownRunning(now: now) && board.countdown?.paused != true
     }
 
+    /// The page's messages during a walk: no workout start, timer start or resume (endings and the rest still count).
     public static func acceptsTimer(_ m: BridgeMessage, walk: WalkBoard?) -> Bool {
         guard let w = walk, w.active else { return true }
         switch m {
-        case .workoutStart, .timerStart: return false
+        case .workoutStart, .timerStart, .timerResume: return false
         default: return true
         }
     }
+
+    /// A timer button (the Live Activity's, Control Center's Log set, the test build's) or a rest from Siri during a
+    /// walk: none. The walk's own Pause, Resume and Finish are `WalkCommand`s, not these.
+    public static func acceptsTimerCommand(walk: WalkBoard?) -> Bool { !(walk?.active ?? false) }
 }
 
 /// How the Live Activity writes a walk's numbers (the page formats its own). Miles where the phone uses them.

@@ -46,6 +46,11 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   `ScannerController`: Virt's own QR scanner, `ViewfinderView`). The universal links are project.yml's Associated
   Domains, on the app target only (`applinks:app.virtstrength.com`, `applinks:virtstrength.com`); `asc.py ready` turns
   the App ID's capability on, and only a signed build carries it. See "Friends" in the bridge section.
+- Walk or run (Tyler, Dec 18, 2026; `docs/walk-bridge.md`, "Walk or run"; VirtCore's `WalkSplits.swift` and
+  `KeptRoutes.swift`, `WalkOrRunTests`): `App/WalkMap.swift` (`WalkLive`, the live map `WalkMapScreen` over Training,
+  and `RouteMapScreen`, the read-only full-screen map), `App/RouteStyle.swift` (how a route is drawn: one line, a small
+  plain dot at each end, the position dot; Tyler, Dec 18, 12:40 PM: "just simple"; the one place to change it) and
+  `App/Routes.swift` (`RouteStore`: kept routes per account; `RoutePictures`: the route's picture).
 - Friends' push (Tyler, Dec 18, 2026; `docs/push-2026-12.md`; VirtCore's `Push.swift`, `PushTests`): `App/Push.swift`
   (`PushHub`: the ask, registering, the token sent and deleted, a tapped push, clearing; `SentMemory`). project.yml's
   `aps-environment: $(VIRT_APS_ENVIRONMENT)` on the app target only (development in Debug, production in Release), the
@@ -56,6 +61,9 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   app's collected data types are the App Privacy answers as published (the website's docs/virt/app-store/listing.md):
   Name, Email Address, Health, Fitness, Customer Support, Other User Content, User ID, Other Diagnostic Data, each
   linked, App Functionality, not tracking. Change both together. The widget declares none (it sends nothing).
+  Walk or run (Dec 18, 2026) changes nothing here: the route and location are processed and kept on the phone only
+  (not "collected"). The map's tiles come from Apple through MapKit: to draw a map, the phone asks Apple's map service
+  for the area on screen, as every app with an Apple map does; Virt sends Apple nothing else.
   Friends' push token (Dec 18, 2026) isn't declared yet: whether to add Identifiers → Device ID is Tyler's call, in
   `docs/push-2026-12.md` ("For Tyler to review").
 - The web view is bound to Training's domains (Info.plist `WKAppBoundDomains`, the same list as
@@ -218,14 +226,36 @@ to its next phase; on a hold or rest it ends it, as the page does. Live Activity
 `docs/next-native.md` (not built); push itself is built for Friends (below).
 Walks (Dec 2026, built; the page's contract is `docs/walk-bridge.md`): the page posts `walk.start/pause/resume/stop`
 and `openLocationSettings`, Virt answers `kinetic:walk` (meters, seconds, steps, never a place) and sets
-`kineticApp.walks = true`. The rules are VirtCore's `WalkBoard` (fix filter, Haversine, moving time, pace over the last
-200 m, the 30-minute quiet rule, restore; `WalkTests`); the sensors are `App/Walks.swift` (`CLLocationManager` When In
+`kineticApp.walks = true`. The rules are VirtCore's `WalkBoard` and `WalkFilter` (five plain rules, docs/walk-bridge.md "Measuring": drop fixes
+worse than 30 m, drop jumps, one Kalman smoother with iOS's Doppler speed, moving or not by iOS's speed when it
+gives one, else by steps in the last 5 s, count only past the smoothed position's own noise; moving time from the clock, pace over the last 200 m,
+the 30-minute quiet rule, restore; `WalkTests`, `WalkAccuracyTests` with noise at the stated accuracy, whose numbers
+core.yml prints; the walk file is written at least every 5 s); the sensors are `App/Walks.swift` (`CLLocationManager` When In
 Use, `allowsBackgroundLocationUpdates`, `CLBackgroundActivitySession`, `CMPedometer`), the route and board are kept in
 `Application Support/Walks/current.json` (`completeUntilFirstUserAuthentication`), deleted on save or discard, never
-logged or sent. A walk and a workout never run at once (`WalkRule`: `busy`, and timer starts ignored during a walk).
+logged or sent. A walk and a workout timer never run at once (`WalkRule`: `busy` while a countdown runs or is paused, and timer
+starts, resumes, buttons and Siri's rests ignored during a walk; since Dec 18 a walk may start with a workout open, as a part of it).
 The Live Activity shows a walk through an added optional `TimerDisplay.walk` (no new `kind`, so the build before reads
 it as a stopwatch labeled "Walk"), with Pause/Resume and Finish (`WalkCommandIntent`, the same lock-screen rules as
-`TimerCommandIntent`). The test build's `-uitest-walk` feeds made-up fixes (1.4 m/s north) with no permission ask.
+`TimerCommandIntent`). The test build's `-uitest-walk` feeds made-up fixes (1.4 m/s north, or `VIRT_WALK_SPEED`) with
+no permission ask.
+Walk or run (Tyler, Dec 18, 2026; one activity, no run mode, no auto-pause; the contract is `docs/walk-bridge.md`,
+"Walk or run"): Virt sets `kineticApp.walkMap = true`. A `walk.start` with `unit` ('mi' or 'km'; added optional
+`weekLine`, `weekFraction`, `part`, checked by `Limits`) is a walk or run: the board keeps the moving time at each full
+unit (`WalkBoard.marks`), the page hears `splits`, `paceSecPerUnit` and, once it's over, `finished` with `last`,
+`fastest` and `route`; Virt's own map comes up over the page (`WalkMapScreen`, Tyler, Dec 18, 12:40 PM: "a simple map
+no extr bubbles ... incredibly intuitive": Apple's own map following you with one route line, a small dot where you
+started and your position dot, nothing else; a small "Paused"; the way back to you only after you've moved the map;
+the card is Time and Distance, big, side by side, the average mile under them, Pause or Resume and Finish, which asks
+once; Light or Dark as the phone is, this screen only; the chevron minimizes, `walk.show` brings it back). `WalkRule`: a walk may start with a workout open, never while a countdown runs. The route is kept for
+the page's answer (`walk.keep`, `walk.discard`, `walk.delete`; 24 hours unanswered; Delete account) under the account's
+mark (`RouteOwner`: a salted hash of the server's own account id from sign-in, exchange or `me`, kept on the session as
+`FriendSession.accountMark`, a fixed mark for the owner; until the id is known the Apple ID's mark or the session's
+own line, and earlier marks' routes move under it, `marksBefore`, `RouteStore.adopt`; never a token), and served as
+`virt-app://route/<id>.png?theme=&w=` (the same plain map, one line, a small dot at each end; it holds up at w=320 for
+History's rows) by the bundle's scheme handler (its `train` host untouched); `walk.map` shows it full screen. An older page's walk (no `unit`) is exactly as before. The test build's `VIRT_WALK_THEME` (light or dark)
+stands in for the phone's setting; the status line says `units <n>`, `routes kept <n> finished <n>`, `pictures
+<served>/<refused>` and `walkmap up|down`, and goes see-through over the map (still readable by the UI tests).
 Fasting (Tyler, Dec 15, 2026; `docs/fasting-2026-12.md`; VirtCore's `Fasting.swift`, `FastingTests`; the app's
 `App/Fasting.swift`): Virt sets `kineticApp.fasting = true` before every load, and the page posts `{ type: 'fasting',
 now: { start, end } | null, next: { start, end } | null, later?: [{ start, end }], alerts: [{ id, at, title, body }] }`
@@ -562,8 +592,11 @@ the same contract in its docs/kinetic/bridge.md). All additive:
   to the page that asked.
 - **No silent pushes** (Dec 18, 2026): no remote-notification background mode, no `didReceiveRemoteNotification`. The
   push token goes only to app.virtstrength.com with the session, and push asks iOS only on the page's `pushAsk`.
-- **The route never leaves the phone.** A walk's fixes go only to its file on the phone, deleted when the walk ends;
-  the page and the Live Activity get numbers only.
+- **The route never leaves the phone.** A walk's fixes go only to its file on the phone. Since walk or run (Tyler,
+  Dec 18, 2026: "I want the route kept") a walk-or-run route is kept on the phone after the walk, per account
+  (`Walks/finished/`, then `kept/` after Save walk), and deleted on Discard, after 24 hours unanswered, on History's
+  delete or with the account; never sent, logged or put in the page's storage. The page and the Live Activity get
+  numbers only, plus a picture the page can show in an <img> but not read.
 - **Keys only in GitHub secrets**, never in the repo, an issue, a comment or a log.
 - **Saved data stays readable by the previous version:** add fields (optional ones), never rename or remove them in
   the same release. That includes the Live Activity's content (`TimerDisplay`) and the Keychain sign-in copy.

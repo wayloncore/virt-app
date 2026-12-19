@@ -22,6 +22,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             UserDefaults.standard.removeObject(forKey: AccountsServer.key)
             for k in [HostMove.doneKey, HostMove.triesKey, HostMove.missesKey, SessionItems.handedKey] { UserDefaults.standard.removeObject(forKey: k) }
             CookieKeeper.forget()
+            // walk or run: the walk going and every route kept on this simulator
+            WalkStore.delete()
+            RouteStore.shared.forgetAll()
         }
         // the test build's doors: `-uitest-door-none` (the first screen), `-uitest-door-friend` (a friend signed in with
         // VIRT_FRIEND_TOKEN, a made-up old-path session in the old item, or VIRT_ACCOUNT_TOKEN, a made-up Virt session

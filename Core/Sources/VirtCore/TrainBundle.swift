@@ -382,7 +382,8 @@ public enum PageStart {
     /// sheet, which app build this is (for the page's "Update Virt" card), and `bundled: true` when the page was
     /// served from inside the app. Also asks WebKit to mix the page's own sounds with his music.
     /// `walks` and `fasting` (Dec 15, 2026: the fasting notifications and widget, docs/fasting-2026-12.md) say what
-    /// this Virt can do; every door gets both (a guest's page never needs fasting, and it's harmless there).
+    /// this Virt can do; `walkMap` (Dec 18, 2026, walk or run: docs/walk-bridge.md) says it has the native map screen,
+    /// keeps routes on the phone and serves their pictures; every door gets both (a guest's page never needs fasting, and it's harmless there).
     /// `prefs`: Virt's settings for the You tab (`AppPrefs`), as `kineticApp.prefs`. That object itself isn't frozen:
     /// each `kinetic:prefs` event brings it up to date in place. Without it, the script is exactly as before.
     /// `links` (Dec 17, 2026, FriendLink.swift): this Virt hands a friend's link to the page as `kinetic:link`; every
@@ -398,6 +399,7 @@ public enum PageStart {
           try {
             const app = { app: 'virt', version: 2, sounds: ['lead-in', 'zero', 'set', 'finish'], settings: true, build: \(build) };
             app.walks = true;
+            app.walkMap = true;
             app.fasting = true;
             app.links = true;\(scanLine)\(pushLine)
             if (location.protocol === '\(Navigation.bundleScheme):') app.bundled = true;\(prefsLine)

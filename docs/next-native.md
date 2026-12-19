@@ -1,6 +1,7 @@
 # Walks and push: the native plan (not built yet)
 
-Status: section 1 (walks) is **built** on `virt-next` (Dec 2026), as planned here, and the page's contract is
+Status: section 1 (walks) is **built** on `virt-next` (Dec 2026), as planned here, and walk or run (the native map,
+splits and kept routes, Dec 18, 2026) on `walk-or-run`; the page's contract for both is
 `docs/walk-bridge.md` (where they differ, that file wins: `busy` and `stopped`/`quiet` were added there). Section 2
 (Live Activity push) is still a plan. Push itself came first for Friends instead (Dec 18, 2026, `docs/push-2026-12.md`:
 the entitlement, asc.py's capability step, the token sent to `push-token` with `{ token, env, build }`); a Live

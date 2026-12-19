@@ -16,6 +16,10 @@ import WidgetKit
     func goToToday(midWorkout: Bool)
     /// The first-time reminders ask.
     func askAboutReminders()
+    /// Walk or run (Dec 18, 2026): the live map over Training, taken away, and a kept route's full-screen map.
+    func showWalkMap()
+    func hideWalkMap()
+    func showRouteMap(id: String)
 }
 
 /// The native side of Training: it hears the page's messages, keeps the timer state (VirtCore's TimerBoard), and
@@ -51,7 +55,17 @@ import WidgetKit
     var walkRoute: [[Double]] = []
     let walkTracker = WalkTracker()
     var walkFixesSinceSave = 0
+    /// When the walk file was last written: at least every 5 s while fixes come in (a kill loses at most that much).
+    var walkSavedAt: Date?
+    /// Precise Location is off for Virt (`walkPrecise`).
+    var walkRough = false
     var walkEventTimer: Timer?
+    /// Whether the finished walk's route was kept on the phone for the page's answer (nil: not finished yet).
+    var walkRouteKept: Bool?
+    /// A walk found going at launch: the live map comes up once Training does.
+    var walkMapAtLaunch = false
+    /// The map's Finish is showing the whole route for a moment (the shell lets go of it).
+    var mapHeld = false
     /// When the Live Activity was last given the walk (at most every 5 s from fixes).
     var walkActivityAt: Date?
     /// Looks again when the sound keeper's rule lapses by itself (SoundKeeper.nextCheck).
@@ -119,6 +133,8 @@ import WidgetKit
         for extra in left.dropFirst() { Task { await extra.end(nil, dismissalPolicy: .immediate) } }
         // a walk that was going when iOS ended Virt: it carries on (or its file goes, if it can't be one any more)
         restoreWalk(now: now)
+        // walk or run's routes: a finished one nobody answered for 24 hours, and anything damaged, goes
+        RouteStore.shared.cleanUp(now: now)
         // the workout timer never schedules a notification (Tyler, Nov 27: "I don't want all those notifications"):
         // any left waiting from an earlier build go
         UNUserNotificationCenter.current().getPendingNotificationRequests { reqs in
@@ -189,6 +205,7 @@ import WidgetKit
     /// again for whoever signs in next.
     func startFresh() {
         endWalk()
+        page?.hideWalkMap()
         board = TimerBoard()
         queue = CommandQueue()
         pendingLogs = PendingLogs()
@@ -250,7 +267,7 @@ import WidgetKit
     /// takes it over when it hears.
     func startRest(seconds: Int) {
         let now = Date()
-        if walk?.active == true { return }  // never a rest during a walk (WalkRule)
+        guard WalkRule.acceptsTimerCommand(walk: walk) else { return }  // never a rest during a walk
         board.startNativeRest(seconds: seconds, now: now)
         refresh()
         flush(queue.add(.rest(endsAt: now.addingTimeInterval(TimeInterval(seconds))), now: now))
@@ -274,6 +291,11 @@ import WidgetKit
         for c in held { deliver(c) }
         // a walk found running at page load: the page hears it straight away
         if walk != nil { sendWalkEvent() }
+        // and a walk or run iOS ended Virt during comes back on its map
+        if walkMapAtLaunch, let w = walk, w.active, w.walkOrRun {
+            walkMapAtLaunch = false
+            page?.showWalkMap()
+        }
     }
 
     /// A Log set press for the page: handed over now when Training is up, otherwise held (on the phone) until it is.
@@ -326,6 +348,8 @@ import WidgetKit
     /// Virt's process with the phone locked, so nothing here asks iOS for anything or needs the phone unlocked.
     func command(_ c: TimerCommand) {
         let now = Date()
+        // one clock: no timer button or Log set during a walk (WalkRule)
+        guard WalkRule.acceptsTimerCommand(walk: walk) else { return }
         if c == .log {
             // one press, one set: a burst counts once, and nothing goes with no set left to log (#573). It goes with the
             // moment it was pressed and its own id, so the page's rest lines up and a repeat is dropped.
@@ -370,6 +394,8 @@ import WidgetKit
         PrefsHub.shared.cameForward()
         // and fasting's notifications go in place again (none while iOS has them off)
         FastingHub.shared.cameForward()
+        // a finished route nobody answered for 24 hours goes (at most hourly)
+        RouteStore.shared.cleanUp()
         // Friends' push: registered again if iOS allows it (never asked here), and Friends' delivered notifications go if
         // the page is on Friends (App/Push.swift)
         PushHub.shared.cameForward()
@@ -682,6 +708,10 @@ import WidgetKit
         parts.append("keeper-seen \(keeper.history.isEmpty ? "none" : keeper.history.joined(separator: ">"))")
         parts.append("held \(pendingLogs.count)")
         parts.append(walk.map { "walk \($0.state.rawValue) \(Int($0.meters.rounded())) m" } ?? "walk none")
+        // walk or run: full units so far, and the kept routes (App/Routes.swift)
+        parts.append("units \(walk?.fullUnits ?? 0)")
+        parts.append(RouteStore.shared.status)
+        parts.append("pictures \(RoutePictures.shared.served)/\(RoutePictures.shared.refused)")
         #if DEBUG
         parts.append("locked-read \(LockedRead.summary)")
         parts.append("intents \(IntentAudit.summary)")
@@ -699,19 +729,29 @@ extension Engine {
     func receiveWalk(_ m: WalkMessage) {
         let now = Date()
         switch m {
-        case .start(let id, let title):
-            // one walk at a time: a start while one goes just says what's going
-            if let w = walk, w.active { return sendWalkEvent() }
-            guard WalkRule.canStartWalk(board: board, live: liveWorkout(now: now), now: now) else {
+        case .start(let id, let title, let options):
+            // one walk at a time: a start while one goes just says what's going (and a walk or run shows its map)
+            if let w = walk, w.active {
+                if w.walkOrRun { page?.showWalkMap() }
+                return sendWalkEvent()
+            }
+            // a walk may be a part of an open workout, never while a countdown runs (VirtCore's WalkRule)
+            guard WalkRule.canStartWalk(board: board, now: now) else {
                 return sendWalk(WalkEvent.refused(id: id, state: "busy", reason: "workout", now: now))
             }
             guard walkTracker.permission != .denied else {
                 return sendWalk(WalkEvent.refused(id: id, state: "denied", reason: "location", now: now))
             }
-            walk = WalkBoard(id: id, title: title ?? "Walk", now: now)
+            // a finished walk the page hasn't answered yet goes from the board; its route waits in finished/
+            if walk != nil { endWalk() }
+            walk = WalkBoard(id: id, title: title ?? "Walk", now: now, options: options)
             walkRoute = []
+            walkRouteKept = nil
             walkTracker.start(since: now)
+            walkPrecise(walkTracker.precise)
             walkChanged(now: now, save: true)
+            // a walk-or-run page (it sent `unit`): the native map over the page, at once
+            if walk?.walkOrRun == true { page?.showWalkMap() }
         case .pause(let id):
             guard var w = walk, w.id == id else { return }
             w.pause(now: now)
@@ -722,14 +762,38 @@ extension Engine {
             w.resume(now: now)
             walk = w
             walkChanged(now: now, save: true)
-        case .stop(let id, _):
-            // kept or discarded, the page decides what to save; the route goes either way
+        case .stop(let id, let keep):
+            // the page's Finish: the last numbers, then the board goes. A walk or run's route waits on the phone for
+            // Save walk or Discard (`keep: false` discards it now).
             guard var w = walk, w.id == id else { return }
             w.stop(now: now)
             walk = w
+            walkTracker.stop()
+            if keep { finishRoute(w, now: now) } else { dropRoute(id) }
+            page?.hideWalkMap()
             sendWalkEvent()
             endWalk()
+        case .keep(let id):
+            RouteStore.shared.keep(id: id)
+            walkAnswered(id)
+        case .discard(let id):
+            RouteStore.shared.remove(id: id)
+            walkAnswered(id)
+        case .delete(let id):
+            RouteStore.shared.remove(id: id)
+            walkAnswered(id)
+        case .map(let id):
+            page?.showRouteMap(id: id)
+        case .show:
+            if let w = walk, w.active, w.walkOrRun { page?.showWalkMap() }
         }
+        onChange?()
+    }
+
+    /// The page answered a finished walk (Save walk, Discard, or deleted it): the board waiting for it goes.
+    private func walkAnswered(_ id: String) {
+        guard let w = walk, w.id == id, w.state == .stopped else { return }
+        endWalk()
     }
 
     /// The walk's lock-screen buttons (WalkCommandIntent runs in the app): applied at once, then handed to the page
@@ -745,90 +809,185 @@ extension Engine {
         walk = w
         page?.send(page: .walkButton(c, at: now))
         if c == .stop {
-            // the page saves it when it hears; the summary waits in the board until then
-            walkChanged(now: now, save: true)
+            // the page saves it when it hears; the summary waits in the board until then, and a walk or run's route
+            // waits on the phone for its answer
             walkTracker.stop()
+            finishRoute(w, now: now)
+            page?.hideWalkMap()
+            walkChanged(now: now, save: true)
         } else {
             walkChanged(now: now, save: true)
+        }
+    }
+
+    /// The live map's own Pause, Resume and Finish: exactly what the page's own buttons do, and the page hears the
+    /// same `kinetic:walk` events (no `kinetic:command`: the page didn't press anything).
+    func walkFromMap(_ c: WalkCommand, holdMap: Bool = false) {
+        let now = Date()
+        guard var w = walk, w.active else { return }
+        switch c {
+        case .pause:
+            w.pause(now: now)
+            walk = w
+            walkChanged(now: now, save: true)
+        case .resume:
+            w.resume(now: now)
+            walk = w
+            walkChanged(now: now, save: true)
+        case .stop:
+            w.stop(now: now)
+            walk = w
+            walkTracker.stop()
+            finishRoute(w, now: now)
+            // the map shows the whole route for a moment first (the shell takes it away; 1:46 PM)
+            mapHeld = holdMap
+            if !holdMap { page?.hideWalkMap() }
+            refresh()
+            WalkLive.shared.update(board: w, route: walkRoute)
+            // the page under the map hears `finished` now; if it couldn't (its page wasn't there), the finished board
+            // waits on the phone and goes to the page when it's up, as after a lock-screen Finish
+            var e = w.event(now: now)
+            e.route = walkRouteKept
+            page?.send(page: .walk(e)) { [weak self] took in
+                guard let self else { return }
+                if took, self.walk?.id == w.id, self.walk?.state == .stopped { self.endWalk() } else { self.walkChanged(now: Date(), save: true) }
+            }
         }
     }
 
     func walkFixes(_ fixes: [WalkFix]) {
         guard var w = walk, w.active else { return }
         let now = Date()
+        let units = w.fullUnits
         var kept = 0
         for f in fixes {
+            let before = w.meters
             guard w.add(f, now: now) else { continue }
             kept += 1
-            if walkRoute.count < WalkStore.maxPoints { walkRoute.append([f.latitude, f.longitude, f.at.timeIntervalSince1970]) }
+            // the route: each point the distance moved on to (on the smoothed line), with the meters there, and the
+            // first one; standing still draws nothing
+            if let a = w.anchor, w.meters > before || walkRoute.isEmpty, walkRoute.count < WalkStore.maxPoints {
+                walkRoute.append([a.latitude, a.longitude, a.at.timeIntervalSince1970, w.meters])
+            }
         }
         walk = w
         walkFixesSinceSave += kept
-        let save = walkFixesSinceSave >= 10
-        if save { walkFixesSinceSave = 0 }
+        // a full mile or kilometer passed: kept on the phone and told to the page now
+        let save = kept > 0 && (walkSavedAt.map { now.timeIntervalSince($0) >= 5 } ?? true) || w.fullUnits != units
+        if save { walkFixesSinceSave = 0; walkSavedAt = now }
+        if kept > 0 { WalkLive.shared.update(board: w, route: walkRoute) }
         // the activity at most every 5 s (iOS budgets its updates), the page every second while Virt is open
         let due = walkActivityAt.map { now.timeIntervalSince($0) >= 5 } ?? true
         if due || save { walkChanged(now: now, save: save) }
     }
 
-    func walkSteps(_ n: Int) {
+    func walkSteps(_ n: Int, at: Date = Date()) {
         guard var w = walk, w.active else { return }
-        w.setSteps(n)
+        w.setSteps(n, at: at)
         walk = w
     }
 
     /// Location turned off for Virt (asked and refused, or changed in Settings mid-walk): the page hears `denied`,
-    /// and the walk stops with what it had.
+    /// and the walk stops with what it had (a walk or run's route waits for its answer, as after any finish).
     func walkPermission(denied: Bool) {
         guard denied, var w = walk, w.active else { return }
         w.stop(now: Date(), reason: "denied")
         walk = w
+        finishRoute(w, now: Date())
         var e = w.event(now: Date())
         e.state = "denied"
         e.reason = "location"
         e.accuracy = "none"
+        if w.walkOrRun { e.route = walkRouteKept }
+        page?.hideWalkMap()
         sendWalk(e)
         endWalk()
     }
 
-    /// No fix and no button for 30 minutes: it ends (the page hears `stopped`, reason `quiet`).
+    /// No fix and no button for 30 minutes: it ends (the page hears `stopped`, or `finished` for a walk or run, with
+    /// reason `quiet`).
     func checkWalkQuiet(now: Date) {
         // finished from the lock screen and never saved by the page (it stayed asleep): gone after the same 30 minutes
+        // (a walk or run's route still waits its 24 hours)
         if let w = walk, w.state == .stopped, let e = w.endedAt, now.timeIntervalSince(e) > WalkBoard.quietLimit { return endWalk() }
         guard var w = walk, w.isQuiet(now: now) else { return }
         w.stop(now: now, reason: "quiet")
         walk = w
+        finishRoute(w, now: now)
+        page?.hideWalkMap()
         sendWalkEvent()
         endWalk()
+    }
+
+    /// A walk or run that just ended: its route is written for the page's answer (Save walk or Discard), under the
+    /// signed-in account's mark (VirtCore's RoutePlan). Only once per walk. False when there's nothing to draw, nobody
+    /// to keep it for (a guest), or an older page's walk.
+    @discardableResult
+    func finishRoute(_ w: WalkBoard, now: Date) -> Bool {
+        if let k = walkRouteKept { return k }
+        guard w.walkOrRun, let mark = RouteStore.shared.owner, let r = KeptRoute.make(board: w, route: walkRoute, now: now), r.drawable else {
+            walkRouteKept = false
+            return false
+        }
+        let ok = RouteStore.shared.writeFinished(r, mark: mark)
+        walkRouteKept = ok
+        return ok
+    }
+
+    /// The page's Finish with `keep: false`: nothing of the route stays.
+    private func dropRoute(_ id: String) {
+        walkRouteKept = false
+        if Limits.routeID(id) != nil { RouteStore.shared.remove(id: id) }
     }
 
     /// The walk as it stands, to the page (`kinetic:walk`).
     func sendWalkEvent() {
         guard let w = walk else { return }
-        sendWalk(w.event(now: Date()))
+        var e = w.event(now: Date())
+        if w.walkOrRun, w.state == .stopped { e.route = walkRouteKept ?? false }
+        sendWalk(e)
     }
 
     func sendWalk(_ e: WalkEvent) {
+        var e = e
+        if walkRough { e.precise = false }
         page?.send(page: .walk(e))
     }
 
-    /// After a change: kept on the phone (when `save`), the Live Activity, the page.
+    /// Precise Location off for Virt (`walkRough`): iOS sends only a rough area, which the board drops (rule 1), so
+    /// the distance waits. The walk never stops for it: the time runs, the map says so plainly with the way to
+    /// Settings, and the distance reads "--" rather than a 0.00 that looks measured. Turned back on, it counts on.
+    func walkPrecise(_ precise: Bool) {
+        guard walkRough == precise else { return }
+        walkRough = !precise
+        WalkLive.shared.rough = walkRough
+        if walk != nil { sendWalkEvent() }
+    }
+
+    /// After a change: kept on the phone (when `save`), the Live Activity, the live map, the page.
     func walkChanged(now: Date, save: Bool) {
         if save, let w = walk { WalkStore.save(WalkStore.File(board: w, route: walkRoute)) }
         refresh()
+        WalkLive.shared.update(board: walk, route: walkRoute)
         sendWalkEvent()
         armWalkEvents()
     }
 
     /// The walk's over (saved, discarded, quiet, denied, signed out): the sensors stop, the file goes, the activity ends.
+    /// A walk or run's route, if it was kept for the page's answer, stays in finished/ (App/Routes.swift).
     func endWalk() {
         walkTracker.stop()
         WalkStore.delete()
         walk = nil
         walkRoute = []
+        walkRouteKept = nil
+        walkMapAtLaunch = false
         walkFixesSinceSave = 0
+        walkSavedAt = nil
         walkEventTimer?.invalidate()
         walkEventTimer = nil
+        // a map held on the whole route keeps its line until the shell takes it away
+        if !mapHeld { WalkLive.shared.clear() }
         refresh()
     }
 
@@ -853,7 +1012,10 @@ extension Engine {
         guard let w = WalkBoard.restored(f.board, now: now) else { return WalkStore.delete() }
         walk = w
         walkRoute = f.route
+        walkMapAtLaunch = w.walkOrRun
+        WalkLive.shared.update(board: w, route: walkRoute)
         walkTracker.start(since: w.startedAt)
+        walkPrecise(walkTracker.precise)
         armWalkEvents()
     }
 }

@@ -157,6 +157,10 @@ enum FriendKeeper {
         guard s.isVirt else { return false }
         var kept = s
         kept.from = SessionItems.swapMark(of: old.token)
+        // the same account: what Virt keeps on this phone for it (walk or run's routes) stays under its mark
+        kept.accountMark = kept.accountMark ?? old.accountMark
+        // and the old session's marks, so its routes move under the new one's whenever it opens (RouteOwner.marks)
+        kept.marksBefore = RouteOwner.before(kept, adding: RouteOwner.marks(of: old))
         return virt.save(kept)
     }
 
@@ -258,9 +262,14 @@ enum FriendAPI {
     /// Virt's accounts path (asked only once the server has said it has them: VirtCore's `AccountPlan`), an old one on
     /// the old path.
     static func check(_ s: FriendSession) async -> Bool? {
+        await me(s).signedIn
+    }
+
+    /// `me`, with the account's id when the server names it (for the mark Virt keeps routes under).
+    static func me(_ s: FriendSession) async -> (signedIn: Bool?, answer: Data) {
         let url = s.isOwner ? OwnerSignIn.url("me") : s.isVirt ? VirtAccount.url("me") : FriendSignIn.url("me")
         let (status, data) = await send(url, method: "GET", token: s.token)
-        return FriendSignIn.stillSignedIn(status: status, body: data)
+        return (FriendSignIn.stillSignedIn(status: status, body: data), (200..<300).contains(status) ? data : Data())
     }
 
     /// Ends a session on the server, on its own path. Best-effort: nothing waits on it.
@@ -355,6 +364,8 @@ struct DoorsView: View {
     @State private var busy = false
     @State private var problem: String?
     @State private var pendingToken: String?
+    /// The Apple ID's account mark from the last Sign in with Apple here (VirtCore's `RouteOwner.appleMark`).
+    @State private var appleMark: String?
     @State private var typedName = ""
 
     var body: some View {
@@ -451,6 +462,9 @@ struct DoorsView: View {
                     return
                 }
                 typedName = c.fullName?.givenName ?? ""
+                // the account's mark for what Virt keeps on this phone for it (VirtCore's RouteOwner.appleMark: a
+                // salted hash of Apple's user identifier, never a token), kept on the session it makes
+                appleMark = RouteOwner.appleMark(user: c.user)
                 send(token: t, name: typedName, askOwner: true)
             case .failure(let e):
                 if (e as? ASAuthorizationError)?.code == .canceled { return }
@@ -531,7 +545,7 @@ struct DoorsView: View {
                 let answer = await FriendAPI.ownerSignIn(identityToken: token)
                 var session: FriendSession?
                 var code: String?
-                if case .owner(let s) = answer { session = s }
+                if case .owner(var s) = answer { s.accountMark = s.accountMark ?? appleMark; session = s }
                 if case .notLinked(let c) = answer { code = c }
                 switch Door.ownerStep(owner: session != nil, notLinked: code != nil, studioUsed: studioUsed,
                                       ownerOpened: DoorStore.ownerOpened) {
@@ -561,7 +575,9 @@ struct DoorsView: View {
             let r = await FriendAPI.signIn(identityToken: token, name: name, over13: true, path: path)
             busy = false
             switch r {
-            case .signedIn(let s):
+            case .signedIn(var s):
+                // the server's account id when it named it (RouteOwner.marked), else the Apple ID's
+                s.accountMark = s.accountMark ?? appleMark
                 FriendKeeper.signedIn(s)
                 pendingToken = nil
                 opened(.friend)

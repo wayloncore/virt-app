@@ -1195,6 +1195,271 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(waitStatus(app, contains: "activity off"), status(app))
     }
 
+    // MARK: - Walk or run (Tyler, Dec 18, 2026; docs/walk-bridge.md, "Walk or run")
+
+    /// Any element by its accessibility identifier (SwiftUI's combined elements come through as different types).
+    func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+
+    /// The live map's Finish, then its "Finish" in the question that follows (an action sheet, or a popover on newer
+    /// iOS), whichever way the system shows it.
+    func finishOnTheMap(_ app: XCUIApplication) {
+        element(app, "walk-finish").tap()
+        let confirm = app.buttons.matching(identifier: "walk-finish-confirm").firstMatch
+        if confirm.waitForExistence(timeout: 5) { return confirm.tap() }
+        let other = app.buttons.matching(NSPredicate(format: "label == 'Finish' AND identifier != 'walk-finish'")).firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 5), "the Finish question")
+        other.tap()
+    }
+
+    /// The sheet's two states (1:49 and 1:52 PM): it opens Small; the slim row's numbers stay put as they tick (tabular
+    /// digits in fixed slots); the one toggle opens it to 80 percent with everything, and closes it again.
+    func sheetStates(_ app: XCUIApplication, _ tone: String) {
+        let toggle = element(app, "walk-sheet")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "small", "it opens Small: the map is the screen")
+        XCTAssertEqual(toggle.label, "Open the numbers")
+        sleep(1)
+        shot("sheet-small-\(tone)")
+        let time = element(app, "walk-time"), distance = element(app, "walk-distance")
+        var frames: Set<String> = []
+        for _ in 0..<4 {
+            frames.insert("\(Int(time.frame.width)) \(Int(time.frame.minX)) \(Int(distance.frame.width)) \(Int(distance.frame.minX))")
+            sleep(1)
+        }
+        XCTAssertEqual(frames.count, 1, "the numbers never move as they tick: \(frames)")
+        toggle.tap()
+        XCTAssertTrue(waitValue(toggle, "open"), "Open: everything")
+        XCTAssertTrue(element(app, "walk-pace").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "walk-details").exists)
+        XCTAssertTrue(element(app, "walk-finish").isHittable, "Finish stays at the top: the map's top always shows")
+        sleep(1)
+        shot("sheet-open-\(tone)")
+        toggle.tap()
+        XCTAssertTrue(waitValue(toggle, "small"))
+    }
+
+    func waitValue(_ e: XCUIElement, _ v: String, _ timeout: TimeInterval = 5) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end { if (e.value as? String) == v { return true }; usleep(200_000) }
+        return false
+    }
+
+    /// The native map end to end in bundled mode with made-up fixes (`-uitest-walk` at 6.9 m/s, kilometers, so the
+    /// first split comes in about two and a half minutes): a walk can't start during a countdown but can with a
+    /// workout open; the map comes up on walk.start with nothing over it, the numbers move, the way back to you shows
+    /// only after the map is moved, Pause shows a small "Paused" and reaches the page, the chevron minimizes and
+    /// walk.show brings it back, a full kilometer reaches the page as a split, Finish sends `finished` with the
+    /// splits and the route, Save walk keeps the route and its picture loads (and can't be read by the page's
+    /// scripts), walk.map shows it full screen, Discard removes a second walk's file, and History's delete the first.
+    func testWalkOrRunOnTheNativeMap() {
+        let token = "uitestfriendsession0123456789"
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "km").replacingOccurrences(of: "__THEME__", with: "dark")
+        let app = launch(env: ["VIRT_TEST_HTML": page, "VIRT_FRIEND_TOKEN": token, "VIRT_WALK_SPEED": "6.9", "VIRT_WALK_THEME": "dark"],
+                         args: ["-uitest-door-friend", "-uitest-bundle", "-uitest-walk"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), status(app))
+        XCTAssertTrue(web.staticTexts["map: yes"].exists, "kineticApp.walkMap")
+
+        // a countdown running: busy, and no map
+        web.buttons["Start rest"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "timer rest:"), status(app))
+        web.buttons["Start walk or run"].tap()
+        XCTAssertTrue(web.staticTexts["walk: busy"].waitForExistence(timeout: 10), status(app))
+        XCTAssertTrue(status(app).contains("walkmap down"), status(app))
+        web.buttons["Finish rest"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "timer none"), status(app))
+
+        // a workout open, no countdown: the walk is a part of it, and the map comes up at once
+        web.buttons["Open workout"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "workout Dumbbells"), status(app))
+        web.buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "walk running"), status(app))
+        let time = element(app, "walk-time"), distance = element(app, "walk-distance")
+        XCTAssertTrue(time.waitForExistence(timeout: 10), status(app))
+        XCTAssertFalse(element(app, "walk-paused").exists, "nothing over the map while it runs")
+        XCTAssertFalse(element(app, "walk-recenter").exists, "the way back to you only after you've moved the map")
+        let t1 = time.label, d1 = distance.label
+        sleep(3)
+        XCTAssertNotEqual(time.label, t1, "the time moves")
+        XCTAssertNotEqual(distance.label, d1, "the distance moves")
+        XCTAssertTrue(distance.label.contains("kilometers"), distance.label)
+        shot("walk-or-run-live-dark")
+        sheetStates(app, "dark")
+
+        // moving the map brings the way back to you; it goes once you're followed again
+        let map = app.maps.firstMatch
+        if map.waitForExistence(timeout: 5) {
+            map.swipeLeft()
+            let back = element(app, "walk-recenter")
+            XCTAssertTrue(back.waitForExistence(timeout: 5), "moved the map: the way back")
+            back.tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+        }
+
+        // Pause reaches the page; the chevron minimizes; walk.show brings the map back
+        element(app, "walk-pause").tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk paused"), status(app))
+        XCTAssertTrue(element(app, "walk-paused").waitForExistence(timeout: 5), "a small Paused")
+        sleep(1)
+        shot("walk-or-run-paused-dark")
+        element(app, "walk-minimize").tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        XCTAssertTrue(web.staticTexts["walk: paused"].waitForExistence(timeout: 10), "the page heard the map's Pause")
+        web.buttons["Show map"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        element(app, "walk-resume").tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk running"), status(app))
+
+        // a full kilometer (a split for the page; nothing new on the map)
+        XCTAssertTrue(waitStatus(app, contains: "units 1", 240), status(app))
+        XCTAssertFalse(element(app, "walk-paused").exists)
+        shot("walk-or-run-first-km-dark")
+        sleep(3)  // past the kilometer, so the last part is more than a hundredth of one
+
+        // Finish: the map closes and the page hears `finished` with the splits and a kept route
+        finishOnTheMap(app)
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 10), status(app))
+        XCTAssertTrue(web.staticTexts["final: 1 splits, last yes, route true"].waitForExistence(timeout: 5), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "routes kept 0 finished 1"), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "walk none"), "the page heard it, so the board goes: \(status(app))")
+
+        // Save walk: kept; its picture loads in an <img>, and the page's scripts can't read its pixels
+        web.buttons["Save walk"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "routes kept 1 finished 0"), status(app))
+        XCTAssertTrue(web.staticTexts["picture: loaded"].waitForExistence(timeout: 30), "the picture address answers: \(status(app))")
+        XCTAssertTrue(web.staticTexts["pixels: blocked"].waitForExistence(timeout: 5), "no CORS: the page can show it, not read it")
+        XCTAssertTrue(web.staticTexts["other: error"].waitForExistence(timeout: 10), "a route that isn't there is a 404")
+        sleep(1)
+        shot("walk-or-run-picture-bundled")
+
+        // walk.map: the route full screen, read-only, with Done
+        web.buttons["Full map"].tap()
+        let done = element(app, "route-map-done")
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "the full-screen map: \(status(app))")
+        sleep(3)
+        shot("walk-or-run-full-map-dark")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(waitStatus(app, contains: "routemap down"), status(app))
+
+        // a second walk, finished and discarded: its file goes; the kept one stays
+        web.buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        sleep(4)
+        finishOnTheMap(app)
+        XCTAssertTrue(waitStatus(app, contains: "routes kept 1 finished 1"), status(app))
+        // the map holds the whole route for a moment, then the page shows through
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        web.buttons["Discard"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "routes kept 1 finished 0"), status(app))
+        // History's delete: the kept one goes too
+        web.buttons["Delete walk"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "routes kept 0 finished 0"), status(app))
+    }
+
+    /// The same screen with the phone in Light (VIRT_WALK_THEME stands in for the setting), on the website path
+    /// (Tyler's test door), miles: live and paused screenshots, and whether the picture loads when Training comes from
+    /// the website instead of the bundle (WebKit may refuse another scheme on an https page; the page then shows its
+    /// "No map on this phone" card). The answer is in the last screenshot's name.
+    func testWalkOrRunInLightOnTheWebsitePath() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "light"),
+                               "VIRT_WALK_THEME": "light"],
+                         args: ["-uitest-walk"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), status(app))
+        web.buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        XCTAssertTrue(element(app, "walk-time").waitForExistence(timeout: 10))
+        sleep(8)
+        XCTAssertTrue(element(app, "walk-distance").label.contains("miles"), element(app, "walk-distance").label)
+        shot("walk-or-run-live-light")
+        sheetStates(app, "light")
+        element(app, "walk-pause").tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk paused"), status(app))
+        sleep(1)
+        shot("walk-or-run-paused-light")
+        element(app, "walk-resume").tap()
+        finishOnTheMap(app)
+        XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 10), status(app))
+        // the map holds the whole route for a moment first; the page's Save is under it until then
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        web.buttons["Save walk"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "routes kept 1"), status(app))
+        let loaded = web.staticTexts["picture: loaded"], failed = web.staticTexts["picture: error"]
+        let end = Date().addingTimeInterval(30)
+        while Date() < end, !loaded.exists, !failed.exists { usleep(300_000) }
+        shot(loaded.exists ? "website-picture-loads" : failed.exists ? "website-picture-refused" : "website-picture-no-answer")
+        web.buttons["Full map"].tap()
+        let done = element(app, "route-map-done")
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "the full-screen map: \(status(app))")
+        sleep(3)
+        shot("walk-or-run-full-map-light")
+        done.tap()
+    }
+
+    /// The meters in the status line's "walk running 123 m".
+    func walkMeters(_ app: XCUIApplication) -> Int? {
+        let s = status(app)
+        guard let r = s.range(of: #"walk (running|paused) (\d+) m"#, options: .regularExpression) else { return nil }
+        return Int(s[r].split(separator: " ")[2])
+    }
+
+    /// Virt killed mid-walk (iOS, the person swiping it away, a restart, a dead battery): opened again, the walk is
+    /// there from its file (written at least every 5 s), still running, its distance kept and its time counted from
+    /// the start, the map back over Training, and it carries on to Finish.
+    func testAWalkComesBackAfterVirtIsKilled() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "dark")
+        let env = ["VIRT_TEST_HTML": page, "VIRT_WALK_SPEED": "3", "VIRT_WALK_THEME": "dark"]
+        let app = launch(env: env, args: ["-uitest-walk"])
+        XCTAssertTrue(pageUp(app), status(app))
+        let started = Date()
+        app.webViews["studio"].buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        sleep(14)
+        let before = walkMeters(app) ?? 0
+        XCTAssertGreaterThan(before, 20, status(app))
+        app.terminate()
+        sleep(3)
+        let again = launch(env: env, args: ["-uitest-walk"], reset: false)
+        XCTAssertTrue(waitStatus(again, contains: "walk running", 20), "the walk came back: \(status(again))")
+        XCTAssertGreaterThanOrEqual(walkMeters(again) ?? 0, before - 40, "its distance kept (up to 5 s of it may be lost): \(status(again))")
+        XCTAssertTrue(waitStatus(again, contains: "walkmap up", 20), "the map comes back: \(status(again))")
+        let time = element(again, "walk-time")
+        XCTAssertTrue(time.waitForExistence(timeout: 10))
+        // "Time, 1 minute 4 seconds": counted from the walk's start, the time Virt was gone included
+        let words = time.label.split(separator: " ")
+        var shown = 0
+        for (i, w) in words.enumerated() where i > 0 {
+            if w.hasPrefix("minute"), let n = Int(words[i - 1]) { shown += 60 * n }
+            if w.hasPrefix("second"), let n = Int(words[i - 1]) { shown += n }
+        }
+        XCTAssertGreaterThanOrEqual(shown, Int(Date().timeIntervalSince(started)) - 4, "time from the start: \(time.label)")
+        sleep(3)
+        XCTAssertGreaterThan(walkMeters(again) ?? 0, before, "and it carries on: \(status(again))")
+        shot("walk-back-after-a-kill")
+        finishOnTheMap(again)
+        XCTAssertTrue(again.webViews["studio"].staticTexts["walk: finished"].waitForExistence(timeout: 10), status(again))
+    }
+
+    /// Precise Location off: the walk goes on (the time counts), the map says so plainly with the way to Settings,
+    /// and the distance reads "--", never a 0.00 that looks measured.
+    func testPreciseLocationOffIsSaidPlainly() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "light")
+        let app = launch(env: ["VIRT_TEST_HTML": page, "VIRT_WALK_THEME": "light"], args: ["-uitest-walk", "-uitest-walk-rough"])
+        XCTAssertTrue(pageUp(app), status(app))
+        app.webViews["studio"].buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        XCTAssertTrue(element(app, "walk-rough").waitForExistence(timeout: 10), "said plainly: \(status(app))")
+        XCTAssertTrue(element(app, "walk-precise-settings").exists, "with the way to Settings")
+        sleep(5)
+        XCTAssertTrue(waitStatus(app, contains: "walk running 0 m"), status(app))
+        XCTAssertTrue(element(app, "walk-distance").label.contains("not measured"), element(app, "walk-distance").label)
+        shot("walk-precise-off-light")
+        finishOnTheMap(app)
+    }
+
     // MARK: - Fasting (Dec 15, 2026; docs/fasting-2026-12.md)
 
     /// The page's fasting message: posting it never asks iOS, and nothing is scheduled until iOS allows it. The page's
@@ -1343,6 +1608,90 @@ final class VirtUITests: XCTestCase {
       document.getElementById('state').textContent = 'walk: ' + d.state;
       document.getElementById('meters').textContent = 'meters: ' + d.meters;
       if (d.meters > 0) document.getElementById('moved').textContent = 'moved: yes';
+    });
+    </script></body></html>
+    """
+
+    /// Stands in for Training's walk or run (docs/walk-bridge.md, "Walk or run"): starts one with the added fields (the
+    /// unit the test puts in for __UNIT__; a part of a workout once one is open), shows each
+    /// kinetic:walk, answers Save walk, Discard and History's delete, asks for the full map and walk.show, and shows
+    /// the route's picture in an <img> (and tries to read its pixels, which must fail).
+    static let walkOrRunPage = """
+    <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#09090a"></head>
+    <body style="font: 16px -apple-system; margin: 0; padding: 16px 16px; background: #09090a; color: #f4eee2">
+    <h2 style="margin: 0 0 8px">Walk or run</h2>
+    <p id="has">handler: no</p>
+    <p id="map">map: no</p>
+    <p><button onclick="start()" style="font-size: 17px">Start walk or run</button>
+    <button onclick="show()" style="font-size: 17px">Show map</button></p>
+    <p><button onclick="keep()" style="font-size: 17px">Save walk</button>
+    <button onclick="discard()" style="font-size: 17px">Discard</button>
+    <button onclick="del()" style="font-size: 17px">Delete walk</button>
+    <button onclick="full()" style="font-size: 17px">Full map</button></p>
+    <p><button onclick="rest()" style="font-size: 17px">Start rest</button>
+    <button onclick="finRest()" style="font-size: 17px">Finish rest</button>
+    <button onclick="openWorkout()" style="font-size: 17px">Open workout</button></p>
+    <p id="state">walk: none</p>
+    <p id="splits">splits: none</p>
+    <p id="final">final: none</p>
+    <p id="pic">picture: none</p>
+    <p id="size">size: none</p>
+    <p id="px">pixels: none</p>
+    <p id="other">other: none</p>
+    <img id="img" alt="" style="width: 100%; border-radius: 12px">
+    <p style="display: flex; gap: 10px; align-items: center"><img id="thumb" alt="" style="width: 72px; height: 72px; object-fit: cover; border-radius: 10px">
+    <span id="row">History row</span></p>
+    <script>
+    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
+    document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
+    document.getElementById('map').textContent = (window.kineticApp || {}).walkMap === true ? 'map: yes' : 'map: no';
+    const post = (m) => h && h.postMessage(m);
+    const text = (id, t) => { document.getElementById(id).textContent = t; };
+    const unit = '__UNIT__', theme = '__THEME__';
+    // as Training does: its first word, then a real message (the bundle's start and health watches)
+    post({ type: 'ready' });
+    post({ type: 'set.next', next: null });
+    let walkId = '', keptId = '', rs = 0, workout = false;
+    function start() {
+      walkId = 'walk_' + Date.now();
+      const m = { type: 'walk.start', id: walkId, title: 'Evening walk', unit,
+                  weekLine: '24 of 30 min toward your week', weekFraction: 0.8 };
+      if (workout) { m.part = { title: 'Run', index: 2, of: 2 }; m.weekLine = 'Workout 12 min'; }
+      post(m);
+    }
+    function show() { post({ type: 'walk.show' }); }
+    function keep() { keptId = walkId; post({ type: 'walk.keep', id: walkId }); setTimeout(picture, 600); }
+    function discard() { post({ type: 'walk.discard', id: walkId }); }
+    function del() { post({ type: 'walk.delete', id: keptId }); }
+    function full() { post({ type: 'walk.map', id: keptId }); }
+    function rest() { rs = Date.now(); post({ type: 'workout.start', title: 'Bridge test' });
+      post({ type: 'timer.start', id: 'rest:' + rs, kind: 'rest', label: 'Rest', endsAt: rs + 90000, startedAt: rs }); }
+    function finRest() { post({ type: 'timer.cancel', id: 'rest:' + rs }); post({ type: 'workout.finish', summary: { mins: 1, exercises: 1, sets: 1, steps: 0 } }); }
+    function openWorkout() { workout = true; post({ type: 'workout.start', title: 'Dumbbells' }); }
+    function picture() {
+      const img = document.getElementById('img');
+      img.onload = () => {
+        text('pic', 'picture: loaded');
+        text('size', 'size: ' + img.naturalWidth + 'x' + img.naturalHeight);
+        try { const c = document.createElement('canvas'); c.width = 4; c.height = 4; const x = c.getContext('2d');
+          x.drawImage(img, 0, 0); x.getImageData(0, 0, 1, 1); text('px', 'pixels: readable'); } catch (e) { text('px', 'pixels: blocked'); }
+      };
+      img.onerror = () => text('pic', 'picture: error');
+      img.src = 'virt-app://route/' + walkId + '.png?theme=' + theme + '&w=780';
+      const t = document.getElementById('thumb');
+      t.onload = () => text('row', 'Evening walk · thumbnail ' + t.naturalWidth + 'x' + t.naturalHeight);
+      t.src = 'virt-app://route/' + walkId + '.png?theme=' + theme + '&w=320&h=320';
+      const o = new Image();
+      o.onload = () => text('other', 'other: loaded');
+      o.onerror = () => text('other', 'other: error');
+      o.src = 'virt-app://route/walk_0000000000.png?w=780';
+    }
+    addEventListener('kinetic:walk', (e) => {
+      const d = e.detail || {};
+      text('state', 'walk: ' + d.state);
+      if (d.splits) text('splits', 'splits: ' + d.splits.map((s) => s.n + ':' + s.seconds).join(',') || 'splits: none');
+      if (d.state === 'finished') text('final', 'final: ' + (d.splits || []).length + ' splits, last ' + (d.last ? 'yes' : 'no') + ', route ' + d.route);
     });
     </script></body></html>
     """

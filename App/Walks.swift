@@ -20,21 +20,29 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private let pedometer = CMPedometer()
     private var session: CLBackgroundActivitySession?
+    private var counting = false
     private var fixture: Timer?
     private var fixtureStart = Date()
     private let testing: Bool
+    /// The made-up walk's speed in meters a second: 1.4, or VIRT_WALK_SPEED (the walk-or-run test runs faster, so a
+    /// mile and its marker come in seconds).
+    private let speed: Double
 
     override init() {
         #if DEBUG
         testing = ProcessInfo.processInfo.arguments.contains("-uitest-walk")
+        speed = ProcessInfo.processInfo.environment["VIRT_WALK_SPEED"].flatMap(Double.init).map { min(max($0, 0.5), 6.9) } ?? 1.4
         #else
         testing = false
+        speed = 1.4
         #endif
         super.init()
         manager.delegate = self
         manager.activityType = .fitness
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = 5
+        // every fix, unfiltered: the board's own rules decide what counts (a distance filter here would hide the
+        // noise the smoother needs to see, and cut corners)
+        manager.distanceFilter = kCLDistanceFilterNone
         manager.pausesLocationUpdatesAutomatically = false
     }
 
@@ -52,7 +60,8 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
     func start(since: Date) {
         stop()
         if testing {
-            fixtureStart = Date()
+            // from the walk's own start, so a relaunch mid-walk carries on from where it was
+            fixtureStart = since
             fixture = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.fixtureTick() }
             return
         }
@@ -62,9 +71,11 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         session = CLBackgroundActivitySession()
         manager.startUpdatingLocation()
         if CMPedometer.isStepCountingAvailable() {
+            counting = true
             pedometer.startUpdates(from: since) { data, _ in
-                guard let n = data?.numberOfSteps.intValue else { return }
-                Task { @MainActor in Engine.shared.walkSteps(n) }
+                guard let data else { return }
+                let n = data.numberOfSteps.intValue, at = data.endDate
+                Task { @MainActor in Engine.shared.walkSteps(n, at: at) }
             }
         }
     }
@@ -76,12 +87,17 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         manager.allowsBackgroundLocationUpdates = false
         session?.invalidate()
         session = nil
-        pedometer.stopUpdates()
+        // only a pedometer this started: touching one that never started can bring up iOS's Motion question
+        if counting { pedometer.stopUpdates() }
+        counting = false
     }
 
     private func fixtureTick() {
         let t = Date().timeIntervalSince(fixtureStart)
-        let fix = WalkFix(latitude: 26.5 + 1.4 * t / 111_195.08, longitude: -80.07, accuracy: 5, at: Date())
+        // -uitest-walk-rough stands in for Precise Location off: iOS's rough area only
+        let rough = !precise
+        let fix = WalkFix(latitude: 37.3349 + speed * t / 111_195.08, longitude: -122.0090, accuracy: rough ? 1_500 : 5, at: Date(),
+                          speed: speed, speedAccuracy: 0.5, course: 0)
         let steps = Int(t * 2)
         Task { @MainActor in
             Engine.shared.walkFixes([fix])
@@ -93,14 +109,24 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let fixes = locations.map { l in
-            WalkFix(latitude: l.coordinate.latitude, longitude: l.coordinate.longitude, accuracy: l.horizontalAccuracy, at: l.timestamp)
+            // iOS's Doppler speed and course, when it has them (negative means not known)
+            WalkFix(latitude: l.coordinate.latitude, longitude: l.coordinate.longitude, accuracy: l.horizontalAccuracy, at: l.timestamp,
+                    speed: l.speed >= 0 && l.speedAccuracy >= 0 ? l.speed : nil,
+                    speedAccuracy: l.speed >= 0 && l.speedAccuracy >= 0 ? l.speedAccuracy : nil,
+                    course: l.course >= 0 && l.courseAccuracy >= 0 && l.courseAccuracy < 45 ? l.course : nil)
         }
         Task { @MainActor in Engine.shared.walkFixes(fixes) }
     }
 
+    /// Precise Location on for Virt. Off, iOS gives only a rough area (about 1 to 3 km), which can't measure a walk.
+    var precise: Bool { testing ? !ProcessInfo.processInfo.arguments.contains("-uitest-walk-rough") : manager.accuracyAuthorization == .fullAccuracy }
+
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let denied = permission == .denied
-        Task { @MainActor in Engine.shared.walkPermission(denied: denied) }
+        let denied = permission == .denied, precise = self.precise
+        Task { @MainActor in
+            Engine.shared.walkPermission(denied: denied)
+            Engine.shared.walkPrecise(precise)
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -112,12 +138,14 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
 
 /// The walk kept on this phone while it runs (iOS may end Virt mid-walk and launch it again for a fix): the board and
 /// the route, in one file in Application Support, readable with the phone locked after its first unlock
-/// (`completeUntilFirstUserAuthentication`), so it records while locked. Deleted when the walk is saved or discarded.
+/// (`completeUntilFirstUserAuthentication`), so it records while locked. Deleted when the walk is over; a walk or
+/// run's route is written on for the page's answer first (App/Routes.swift: kept after Save walk, Tyler, Dec 18).
 /// Never sent anywhere, never in UserDefaults, never logged.
 enum WalkStore {
     struct File: Codable {
         var board: WalkBoard
-        /// [latitude, longitude, epoch seconds] for each fix the board kept.
+        /// [latitude, longitude, epoch seconds, meters so far] for each fix the distance was measured from (builds up
+        /// to 122 wrote three numbers, for every fix the board kept).
         var route: [[Double]]
     }
 
@@ -134,9 +162,12 @@ enum WalkStore {
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
+    /// The kept walk, if the file holds one. A damaged or half-written file (a dead battery mid-write can't make one:
+    /// writes are atomic, but just in case) is deleted, never a crash.
     static func load() -> File? {
         guard let url, let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(File.self, from: data)
+        guard let f = try? JSONDecoder().decode(File.self, from: data) else { delete(); return nil }
+        return f
     }
 
     static func delete() {
