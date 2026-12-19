@@ -1268,7 +1268,7 @@ final class VirtUITests: XCTestCase {
         // Finish, at its edge, asks once in an alert; Keep going leaves the walk going with the back arrow clear
         tapEdge(element(app, "walk-finish"), x: 0.08, y: 0.5)
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5), "Finish at its edge asks: \(status(app))")
-        app.alerts.firstMatch.buttons["Keep going"].tap()
+        app.alerts.firstMatch.buttons["Keep going"].firstMatch.tap()
         XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(status(app).contains("walk running"), status(app))
         XCTAssertTrue(element(app, "walk-minimize").isHittable, "nothing sits over the back arrow")
@@ -1313,13 +1313,14 @@ final class VirtUITests: XCTestCase {
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 5), "Finish asks once, in an alert: \(status(app))")
         XCTAssertTrue(alert.buttons["Keep going"].exists, "both answers show")
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Finish' AND identifier != 'walk-finish'")).count, 1, "one Finish to answer with")
+        XCTAssertTrue(alert.buttons["Finish"].firstMatch.exists, "and Finish")
         if !Self.finishAskShot {
             Self.finishAskShot = true
             sleep(1)
             shot("walk-finish-ask")
         }
-        alert.buttons["Finish"].tap()
+        // (iOS 26 lists an alert's button twice in its tree: the first is the one to tap)
+        alert.buttons["Finish"].firstMatch.tap()
     }
 
     /// A tap just inside an element's edge (x and y as fractions of its box): the whole shape must take it.
