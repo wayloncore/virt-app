@@ -1195,6 +1195,73 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(waitStatus(app, contains: "activity off"), status(app))
     }
 
+    // MARK: - A walk's first start: iOS's location question (Dec 19, 2026, build 123's first-walk bug)
+
+    /// A number after a word in the status line ("walk-time 2").
+    func statusNumber(_ app: XCUIApplication, _ word: String) -> Int? {
+        guard let r = status(app).range(of: word + " ") else { return nil }
+        return Int(status(app)[r.upperBound...].prefix { $0.isNumber })
+    }
+
+    /// Location never asked (`VIRT_WALK_PERMISSION=ask` stands in for iOS; its answer, Allow, comes 5 s after the
+    /// ask): Start asks and nothing starts while the question is up (no walk, no map, no Live Activity, no event), then
+    /// the walk or run starts at the answer, with its time near 0.
+    func testAWalkWaitsForTheLocationAnswerThenStarts() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "dark")
+        let app = launch(env: ["VIRT_TEST_HTML": page, "VIRT_WALK_THEME": "dark", "VIRT_WALK_PERMISSION": "ask", "VIRT_WALK_PERMISSION_AFTER": "5"],
+                         args: ["-uitest-walk"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), status(app))
+        web.buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk asking", 4), status(app))
+        // while iOS asks: nothing of the walk exists, so nothing can end
+        for _ in 0..<4 {
+            let s = status(app)
+            if !s.contains("walk asking") { break }
+            XCTAssertTrue(s.contains("walkmap down"), "no map under the question: \(s)")
+            XCTAssertTrue(s.contains("activity off"), "no Live Activity under the question: \(s)")
+            XCTAssertTrue(web.staticTexts["walk: none"].exists, "the page has heard nothing yet")
+            usleep(500_000)
+        }
+        // Allow: the walk starts now
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up", 10), status(app))
+        let time = statusNumber(app, "walk-time")
+        XCTAssertNotNil(time, status(app))
+        XCTAssertLessThanOrEqual(time ?? 99, 3, "its time counts from the answer, not the tap: \(status(app))")
+        XCTAssertTrue(status(app).contains("walk running"), status(app))
+        XCTAssertTrue(status(app).contains("walk-asks 1"), status(app))
+        XCTAssertTrue(element(app, "walk-time").waitForExistence(timeout: 10))
+        // and it keeps going: nothing ends it after the answer
+        sleep(6)
+        XCTAssertTrue(status(app).contains("walk running"), status(app))
+        XCTAssertTrue(status(app).contains("walkmap up"), status(app))
+        shot("walk-after-the-location-answer")
+        finishOnTheMap(app)
+        XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 10), status(app))
+    }
+
+    /// Don't Allow (the stand-in's answer 3 s after the ask): the page hears one `denied` with no time and nothing
+    /// measured (its "Location is off" screen), no walk ever existed, and a second Start is refused at once without
+    /// asking again.
+    func testDontAllowIsAZeroSecondDenied() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.walkPage, "VIRT_WALK_PERMISSION": "ask", "VIRT_WALK_ANSWER": "deny"], args: ["-uitest-walk"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
+        web.buttons["Start walk"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk asking", 4), status(app))
+        XCTAssertTrue(web.staticTexts["events: 0"].exists, "nothing is said while iOS asks")
+        XCTAssertTrue(status(app).contains("activity off"), status(app))
+        XCTAssertTrue(web.staticTexts["last: denied 0 s 0 m location"].waitForExistence(timeout: 10), status(app))
+        XCTAssertTrue(web.staticTexts["events: 1"].exists, "one answer")
+        XCTAssertTrue(waitStatus(app, contains: "walk none", 5), status(app))
+        XCTAssertTrue(status(app).contains("activity off"), status(app))
+        web.buttons["Start walk"].tap()
+        XCTAssertTrue(web.staticTexts["events: 2"].waitForExistence(timeout: 5), "refused at once: \(status(app))")
+        XCTAssertTrue(web.staticTexts["last: denied 0 s 0 m location"].exists)
+        XCTAssertTrue(status(app).contains("walk-asks 1"), "iOS is asked once: \(status(app))")
+        XCTAssertTrue(status(app).contains("walk none"), status(app))
+    }
+
     // MARK: - Walk or run (Tyler, Dec 18, 2026; docs/walk-bridge.md, "Walk or run")
 
     /// Any element by its accessibility identifier (SwiftUI's combined elements come through as different types).
@@ -1589,7 +1656,10 @@ final class VirtUITests: XCTestCase {
     <p id="state">walk: none</p>
     <p id="meters">meters: 0</p>
     <p id="moved">moved: no</p>
+    <p id="events">events: 0</p>
+    <p id="last">last: none</p>
     <script>
+    let events = 0;
     const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
     document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
     document.getElementById('walks').textContent = (window.kineticApp || {}).walks === true ? 'walks: yes' : 'walks: no';
@@ -1605,6 +1675,9 @@ final class VirtUITests: XCTestCase {
     function finRest() { post({ type: 'timer.cancel', id: 'rest:' + rs }); post({ type: 'workout.finish', summary: { mins: 1, exercises: 1, sets: 1, steps: 0 } }); }
     addEventListener('kinetic:walk', (e) => {
       const d = e.detail || {};
+      events += 1;
+      document.getElementById('events').textContent = 'events: ' + events;
+      document.getElementById('last').textContent = 'last: ' + d.state + ' ' + d.movingSeconds + ' s ' + d.meters + ' m ' + (d.reason || '');
       document.getElementById('state').textContent = 'walk: ' + d.state;
       document.getElementById('meters').textContent = 'meters: ' + d.meters;
       if (d.meters > 0) document.getElementById('moved').textContent = 'moved: yes';
