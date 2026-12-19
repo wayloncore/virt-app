@@ -93,6 +93,8 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public static let stillSpeed: Double = 0.35
     /// With no speed from iOS, steps this recent (s) say moving (the pedometer speaks about every 2.5 s while walking).
     public static let stepWindow: TimeInterval = 5
+    /// With no speed, how long after the last steps a stop keeps its place for a late pedometer update (s).
+    public static let lateSteps: TimeInterval = 15
 
 
     public struct PaceSample: Codable, Equatable, Sendable {
@@ -208,7 +210,10 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         if (lows ?? 0) >= 3 {
             k.stop()
             filter = k
-            anchor = here
+            // with no speed, a pedometer update can come late: while the last step is 15 s old or less, the anchor
+            // stays, so the way walked meanwhile is counted once the steps land
+            let late = fix.speed == nil && (lastStepAt(before: fix.at).map { fix.at.timeIntervalSince($0) <= Self.lateSteps } ?? false)
+            if !late { anchor = here }
             return true
         }
         // rule 5: the path moves on only once the smoothed position is past its own noise (twice its spread), so
@@ -227,6 +232,16 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         anchor = WalkFix(latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy, at: fix.at)
         lastRaw = fix
         lows = 0
+    }
+
+    /// When the pedometer last counted new steps, at or before `now`.
+    func lastStepAt(before now: Date) -> Date? {
+        guard let log = stepLog else { return nil }
+        for (i, m) in log.enumerated().reversed() where m.at <= now.addingTimeInterval(Self.clockSlack) {
+            guard i > 0 || log.count < 30 else { return nil }
+            if m.count > (i > 0 ? log[i - 1].count : 0) { return m.at }
+        }
+        return nil
     }
 
     /// Steps counted in the `stepWindow` before `now` (the pedometer only speaks when there are new steps, so silence is
