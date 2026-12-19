@@ -115,14 +115,15 @@ Time is the clock's (start to now, less pauses), never a count of fixes. Steps: 
 walk's start.
 
 Made-up walks with noise as large as iOS's stated accuracy, fed as phones give it (speed only while moving outdoors,
-the pedometer silent with no new steps); VirtCore's `WalkAccuracyTests`, the lowest and highest of 40 seeds, percent
-(negative is short), at 5 / 10 / 20 m accuracy: 400 m laps walked -0.7..+3.3 / -1.1..+5.4 / -3.0..+8.6; run
--1.6..+1.4 / -3.5..+1.8 / -5.0..+1.9; a four-corner block -2.9..+2.6 / -5.1..+4.7 / -5.8..+8.5; a 60 m pond
--3.9..+4.9 / -6.2..+10.4 / -8.2..+20.8; out and back +0.4..+2.0 / +0.4..+3.2 / 0..+4.1; stop and go -1.3..+4.5 /
--4.3..+7.8 / -7.3..+11.4; a slow 15 m yard -17.7..+2.0 / -22.6..+4.8 / -30.1..+5.5; a stroller (a step every 8 s)
-+0.7..+2.4 / +1.1..+3.8 / +0.9..+6.0; walking indoors with no speed +0.8..+8.5 / +3.3..+18.2 / +4.5..+36.0;
+the pedometer silent with no new steps, updating every 1.5 to 3.5 s and now and then 10 to 13 s late); VirtCore's
+`WalkAccuracyTests`, the lowest and highest of 40 seeds, percent (negative is short), at 5 / 10 / 20 m accuracy:
+400 m laps walked -0.7..+3.3 / -1.1..+5.4 / -3.0..+8.6; run -1.6..+1.4 / -3.5..+1.8 / -5.0..+1.9; a four-corner block
+-2.9..+2.6 / -5.1..+4.7 / -5.8..+8.5; a 60 m pond -3.9..+4.9 / -6.2..+10.4 / -8.2..+20.8; out and back +0.4..+2.0 /
++0.4..+3.2 / 0..+4.1; stop and go -2.0..+5.3 / -5.6..+7.2 / -8.4..+10.9; a slow 15 m yard -17.7..+2.0 / -22.6..+4.8 /
+-30.1..+5.5; a stroller (a step every 8 s) +0.7..+2.4 / +1.1..+3.8 / +0.9..+6.0; laps with a fifth of fixes missing
+speed -0.4..+3.4 / -0.9..+5.8 / -2.4..+9.6; walking indoors with no speed -0.3..+7.0 / +0.4..+15.7 / +1.5..+34.6;
 standing 5 minutes and a phone on a table indoors for 20 minutes 0 m; a 30 s gap adds at most the straight line plus
-the fixes' noise. core.yml prints these. A real walk is still the proof that counts.
+the fixes' noise. core.yml prints these with medians. A real walk is still the proof that counts.
 
 - Caps: 200 km, 12 hours, 300,000 steps.
 - **Precise Location off** (iOS gives only a rough area): the walk goes on and the time counts, the map says
