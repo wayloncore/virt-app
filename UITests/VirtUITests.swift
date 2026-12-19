@@ -1319,7 +1319,7 @@ final class VirtUITests: XCTestCase {
             sleep(1)
             shot("walk-finish-ask")
         }
-        // (iOS 26 lists an alert's button twice in its tree: the first is the one to tap)
+        // (on iOS 26.2 two buttons labeled Finish matched besides the map's own; the alert's first is the one to tap)
         alert.buttons["Finish"].firstMatch.tap()
     }
 
