@@ -289,10 +289,8 @@ struct WalkLockScreen: View {
 struct WalkCompactTime: View {
     let d: TimerDisplay
 
-    var long: Bool {
-        if still { return (d.elapsed ?? 0) >= 6_000 }
-        return d.countsUpFrom.map { Date().timeIntervalSince($0) >= 3_540 } ?? false
-    }
+    /// Nearly an hour in: the counting text needs the wider slot ("1:02:33").
+    var long: Bool { d.countsUpFrom.map { Date().timeIntervalSince($0) >= 3_540 } ?? false }
 
     /// Paused or over: the time it stopped at.
     var still: Bool { d.paused || d.walk?.paused == true || d.countsUpFrom == nil }

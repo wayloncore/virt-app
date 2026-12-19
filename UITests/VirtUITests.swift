@@ -1299,6 +1299,28 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(status(app).contains("walk none"), status(app))
     }
 
+    /// iOS's question goes away with no answer (`VIRT_WALK_ANSWER=none`; he swiped home, or iOS showed none): once
+    /// Virt is back in front for 2 seconds the page hears the 0-second `denied`, so it never stays on "Starting", and
+    /// Virt doesn't ask again by itself.
+    func testAQuestionLeftUnansweredNeverLeavesAStartWaiting() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.walkPage, "VIRT_WALK_PERMISSION": "ask", "VIRT_WALK_ANSWER": "none"], args: ["-uitest-walk"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
+        web.buttons["Start walk"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk asking", 4), status(app))
+        sleep(4)
+        XCTAssertTrue(status(app).contains("walk asking"), "it waits while Virt stays in front: \(status(app))")
+        XCTAssertTrue(web.staticTexts["events: 0"].exists)
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        app.activate()
+        XCTAssertTrue(web.staticTexts["last: denied 0 s 0 m location"].waitForExistence(timeout: 12), status(app))
+        XCTAssertTrue(web.staticTexts["events: 1"].exists, "one answer")
+        XCTAssertTrue(waitStatus(app, contains: "walk none", 5), status(app))
+        XCTAssertTrue(status(app).contains("walk-asks 1"), "never asked again by itself: \(status(app))")
+        XCTAssertTrue(status(app).contains("activity off"), status(app))
+    }
+
     // MARK: - Walk or run (Tyler, Dec 18, 2026; docs/walk-bridge.md, "Walk or run")
 
     /// Any element by its accessibility identifier (SwiftUI's combined elements come through as different types).
@@ -1539,8 +1561,14 @@ final class VirtUITests: XCTestCase {
         XCTAssertGreaterThan(before, 20, status(app))
         app.terminate()
         sleep(3)
-        let again = launch(env: env, args: ["-uitest-walk"], reset: false)
+        // and iOS says "never asked" at the relaunch (an Allow Once that ran out while Virt was gone; the stand-in's
+        // answer, Allow, comes 3 s after the ask): Virt asks as it comes forward, once, and the walk carries on
+        let again = launch(env: env.merging(["VIRT_WALK_PERMISSION": "ask"]) { $1 }, args: ["-uitest-walk"], reset: false)
         XCTAssertTrue(waitStatus(again, contains: "walk running", 20), "the walk came back: \(status(again))")
+        XCTAssertTrue(waitStatus(again, contains: "walk-asks ", 10), status(again))
+        let askEnd = Date().addingTimeInterval(10)
+        while Date() < askEnd, (statusNumber(again, "walk-asks") ?? 0) < 1 { usleep(300_000) }
+        XCTAssertGreaterThanOrEqual(statusNumber(again, "walk-asks") ?? 0, 1, "asked as Virt came forward: \(status(again))")
         XCTAssertGreaterThanOrEqual(walkMeters(again) ?? 0, before - 40, "its distance kept (up to 5 s of it may be lost): \(status(again))")
         XCTAssertTrue(waitStatus(again, contains: "walkmap up", 20), "the map comes back: \(status(again))")
         let time = element(again, "walk-time")

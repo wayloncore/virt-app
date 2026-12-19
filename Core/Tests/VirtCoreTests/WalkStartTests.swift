@@ -86,6 +86,67 @@ final class WalkStartTests: XCTestCase {
         XCTAssertFalse(a.asking)
     }
 
+    /// He swiped home during the question, or iOS showed none (Location Services off for the whole phone): never
+    /// left on "Starting".
+    func testComingForwardUnansweredGivesUpAfterASecondLook() {
+        var a = WalkAsk()
+        XCTAssertEqual(a.start(id: "walk:1", auth: .notDetermined), .ask)
+        XCTAssertEqual(a.cameForward(auth: .notDetermined), .recheck)
+        XCTAssertTrue(a.asking, "it waits for the second look, and never asks again by itself")
+        XCTAssertEqual(a.recheck(auth: .notDetermined), .refuse)
+        XCTAssertFalse(a.asking)
+        XCTAssertEqual(a.recheck(auth: .notDetermined), .wait, "one denied")
+        XCTAssertEqual(a.cameForward(auth: .notDetermined), .wait)
+        // Try again asks again
+        XCTAssertEqual(a.start(id: "walk:2", auth: .notDetermined), .ask)
+        XCTAssertGreaterThan(WalkAsk.recheckAfter, 1)
+    }
+
+    func testComingForwardWithTheAnswerStartsOrRefuses() {
+        var a = WalkAsk()
+        _ = a.start(id: "walk:1", auth: .notDetermined)
+        XCTAssertEqual(a.cameForward(auth: .allowed), .start)
+        _ = a.start(id: "walk:2", auth: .notDetermined)
+        XCTAssertEqual(a.cameForward(auth: .denied), .refuse)
+        // the answer lands between coming forward and the second look
+        _ = a.start(id: "walk:3", auth: .notDetermined)
+        XCTAssertEqual(a.cameForward(auth: .notDetermined), .recheck)
+        XCTAssertEqual(a.recheck(auth: .allowed), .start)
+        // or through iOS's own callback first: the second look then finds nobody waiting
+        _ = a.start(id: "walk:4", auth: .notDetermined)
+        XCTAssertEqual(a.cameForward(auth: .notDetermined), .recheck)
+        XCTAssertEqual(a.answer(auth: .allowed), .start)
+        XCTAssertEqual(a.recheck(auth: .allowed), .wait)
+        // nobody waiting: coming forward does nothing
+        XCTAssertEqual(a.cameForward(auth: .notDetermined), .wait)
+    }
+
+    /// An Allow Once that ran out under a walk that's going: asked as Virt comes forward, only then.
+    func testAWalkGoingWithLocationUnansweredAsksOnReturn() {
+        XCTAssertTrue(WalkAsk.asksOnReturn(walkActive: true, auth: .notDetermined))
+        XCTAssertFalse(WalkAsk.asksOnReturn(walkActive: false, auth: .notDetermined), "never with no walk")
+        XCTAssertFalse(WalkAsk.asksOnReturn(walkActive: true, auth: .allowed))
+        XCTAssertFalse(WalkAsk.asksOnReturn(walkActive: true, auth: .denied))
+    }
+
+    /// A walk being over (an older finished walk answered, the 30-minute cleanup) never drops a start that's waiting
+    /// for iOS: only a sign-out does.
+    func testEndingAWalkKeepsAWaitingStart() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let engine = try String(contentsOf: root.appendingPathComponent("App/Engine.swift"), encoding: .utf8)
+        func body(_ name: String) throws -> Substring {
+            let start = try XCTUnwrap(engine.range(of: "func \(name)("))
+            let rest = engine[start.upperBound...]
+            let end = rest.range(of: "\n    }\n")?.lowerBound ?? rest.endIndex
+            return rest[..<end]
+        }
+        XCTAssertFalse(try body("endWalk").contains("walkAsk.cancel"), "endWalk leaves the wait alone")
+        XCTAssertFalse(try body("endWalk").contains("walkWaiting = nil"))
+        XCTAssertTrue(try body("startFresh").contains("walkAsk.cancel()"), "a sign-out ends the wait")
+        XCTAssertFalse(try body("restoreWalk").contains(".ask()"), "a background relaunch can't show iOS's question")
+        XCTAssertTrue(try body("becameActive").contains("walkCameForward()"))
+    }
+
     /// A Core Location error ends a walk only when iOS itself says location is off right now.
     func testAnErrorWhileAllowedNeverEndsTheWalk() {
         XCTAssertFalse(WalkAsk.endsWalk(auth: .allowed), "a GPS gap: the gap rules apply")

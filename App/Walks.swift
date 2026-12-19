@@ -16,7 +16,7 @@ import VirtCore
 /// The test build's `-uitest-walk` feeds made-up fixes instead (a straight walk north at 1.4 m/s), with no
 /// permission asked, unless `VIRT_WALK_PERMISSION` stands in for iOS: `ask` (never asked: the answer comes
 /// `VIRT_WALK_PERMISSION_AFTER` seconds after the ask, 3 unless said, and is Allow unless `VIRT_WALK_ANSWER` is
-/// `deny`), `deny` (off already), anything else allowed.
+/// `deny`, or `none`: the question goes away unanswered), `deny` (off already), anything else allowed.
 final class WalkTracker: NSObject, CLLocationManagerDelegate {
 
     private let manager = CLLocationManager()
@@ -83,6 +83,8 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
             let after = env["VIRT_WALK_PERMISSION_AFTER"].flatMap(Double.init).map { min(max($0, 0.1), 60) } ?? 3
             let answer: WalkAuth = env["VIRT_WALK_ANSWER"] == "deny" ? .denied : .allowed
             fakeAnswer?.invalidate()
+            fakeAnswer = nil
+            if env["VIRT_WALK_ANSWER"] == "none" { return }
             fakeAnswer = Timer.scheduledTimer(withTimeInterval: after, repeats: false) { [weak self] _ in
                 guard let self else { return }
                 self.fakeAuth = answer

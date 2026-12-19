@@ -242,10 +242,13 @@ RUN"; a "Paused" line only when paused), and the compact Dynamic Island shows th
 (`WalkCompactTime`, counted by the system) and the distance on the right; no saved field changed. A walk's first start (Dec 19, 2026, after build 123 ended Tyler's first walk at 2 seconds; VirtCore's `WalkAsk`,
 `WalkStartTests`): with location never asked, Virt asks iOS and starts nothing until it answers (no board, clock, map,
 pedometer or Live Activity); Allow starts the walk then, Don't Allow is the page's 0-second `denied`; what iOS says is
-read fresh at every start and as Virt comes forward, and a Core Location error ends a walk only when iOS says location
-is off right then. The test build's `-uitest-walk` feeds made-up fixes (1.4 m/s north, or `VIRT_WALK_SPEED`) with
+read fresh at every start (never a refusal remembered), and a Core Location error ends a walk only when iOS says
+location is off right then. As Virt comes forward: a start still waiting reads iOS again, and once more 2 s on; still
+unanswered (he left during the question, or iOS showed none), the page hears the 0-second `denied`, never asked again
+by itself; a walk going with location unanswered (an Allow Once that ran out) is asked then. Only a sign-out
+(`startFresh`) drops a waiting start, never `endWalk`. The test build's `-uitest-walk` feeds made-up fixes (1.4 m/s north, or `VIRT_WALK_SPEED`) with
 no permission ask, unless `VIRT_WALK_PERMISSION` stands in for iOS (`ask`, answered after `VIRT_WALK_PERMISSION_AFTER`
-seconds, 3, with Allow or `VIRT_WALK_ANSWER=deny`; `deny`: off already); the status line says `walk asking`,
+seconds, 3, with Allow, `VIRT_WALK_ANSWER=deny`, or `none` for a question that goes away unanswered; `deny`: off already); the status line says `walk asking`,
 `walk-asks <n>` and `walk-time <s>`.
 Walk or run (Tyler, Dec 18, 2026; one activity, no run mode, no auto-pause; the contract is `docs/walk-bridge.md`,
 "Walk or run"): Virt sets `kineticApp.walkMap = true`. A `walk.start` with `unit` ('mi' or 'km'; added optional
