@@ -237,7 +237,9 @@ logged or sent. A walk and a workout timer never run at once (`WalkRule`: `busy`
 starts, resumes, buttons and Siri's rests ignored during a walk; since Dec 18 a walk may start with a workout open, as a part of it).
 The Live Activity shows a walk through an added optional `TimerDisplay.walk` (no new `kind`, so the build before reads
 it as a stopwatch labeled "Walk"), with Pause/Resume and Finish (`WalkCommandIntent`, the same lock-screen rules as
-`TimerCommandIntent`). A walk's first start (Dec 19, 2026, after build 123 ended Tyler's first walk at 2 seconds; VirtCore's `WalkAsk`,
+`TimerCommandIntent`). Its Lock Screen card says the name once (Tyler, Dec 19: the caption with the figure, "WALK OR
+RUN"; a "Paused" line only when paused), and the compact Dynamic Island shows the figure and the walk's time on the left
+(`WalkCompactTime`, counted by the system) and the distance on the right; no saved field changed. A walk's first start (Dec 19, 2026, after build 123 ended Tyler's first walk at 2 seconds; VirtCore's `WalkAsk`,
 `WalkStartTests`): with location never asked, Virt asks iOS and starts nothing until it answers (no board, clock, map,
 pedometer or Live Activity); Allow starts the walk then, Don't Allow is the page's 0-second `denied`; what iOS says is
 read fresh at every start and as Virt comes forward, and a Core Location error ends a walk only when iOS says location

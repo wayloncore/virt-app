@@ -754,6 +754,9 @@ final class VirtUITests: XCTestCase {
         app.swipeUp()
         sleep(1)
         shot("widgets-activity-3")
+        app.swipeUp()
+        sleep(1)
+        shot("widgets-activity-4")
         // "any days" (Dec 4, trainingDays []): never "Rest day" or "0 of 0"
         app.buttons["Any days"].tap()
         sleep(1)

@@ -102,11 +102,14 @@ struct TimerLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: walk != nil ? "figure.walk" : between ? "dumbbell.fill" : symbol(d.kind)).foregroundStyle(Color.virtGold)
+                if walk != nil {
+                    WalkCompactTime(d: d)
+                } else {
+                    Image(systemName: between ? "dumbbell.fill" : symbol(d.kind)).foregroundStyle(Color.virtGold)
+                }
             } compactTrailing: {
                 if let w = walk {
-                    Text(WalkFormat.distance(w.meters, miles: walkMiles)).font(.caption.weight(.semibold)).monospacedDigit()
-                        .foregroundStyle(Color.virtGold).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: 64)
+                    WalkCompactDistance(w: w)
                 } else if between {
                     // the set Log set would log is the next tap (gold); with none, plain words ("Next", never a
                     // gold "Done": done is green and has its check)
