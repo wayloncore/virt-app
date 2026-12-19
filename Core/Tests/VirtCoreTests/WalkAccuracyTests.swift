@@ -209,8 +209,6 @@ final class WalkAccuracyTests: XCTestCase {
             }
         }
     }
-        }
-    }
 
     /// A phone on a table indoors for 20 minutes: no speed from iOS, a silent pedometer, noise as iOS says. Under 15 m.
     func testAPhoneOnATableIndoors() {
@@ -306,24 +304,23 @@ final class WalkAccuracyTests: XCTestCase {
             let (x, y) = [(r, 0.0), (15, r), (15 - r, 15), (0, 15 - r)][min(3, Int(s / 15))]
             return (y, x, 0.5)
         }
-        let scenarios: [(String, Run)] = [
-            ("laps", { s, a in self.percent(self.walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 1_600 / 1.4, accuracy: a, seed: s), 1_600) }),
-            ("run", { s, a in self.percent(self.walk({ (self.track(3.5 * $0).0, self.track(3.5 * $0).1, 3.5) }, seconds: 4_000 / 3.5, accuracy: a, seed: s, cadence: 2.8), 4_000) }),
-            ("block", { s, a in self.percent(self.walk({ (self.block(1.4 * $0).0, self.block(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: a, seed: s), 800) }),
-            ("pond", { s, a in self.percent(self.walk({ (self.pond(1.4 * $0).0, self.pond(1.4 * $0).1, 1.4) }, seconds: pondTruth / 1.4, accuracy: a, seed: s), pondTruth) }),
-            ("outback", { s, a in self.percent(self.walk({ ($0 < 715 ? 1.4 * $0 : 1.4 * (1_430 - $0), 0, 1.4) }, seconds: 1_430, accuracy: a, seed: s), 2_002) }),
-            ("stopgo", { s, a in self.percent(self.walk({ t in
+        let r0: Run = { s, a in self.percent(self.walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 1_600 / 1.4, accuracy: a, seed: s), 1_600) }
+        let r1: Run = { s, a in self.percent(self.walk({ (self.track(3.5 * $0).0, self.track(3.5 * $0).1, 3.5) }, seconds: 4_000 / 3.5, accuracy: a, seed: s, cadence: 2.8), 4_000) }
+        let r2: Run = { s, a in self.percent(self.walk({ (self.block(1.4 * $0).0, self.block(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: a, seed: s), 800) }
+        let r3: Run = { s, a in self.percent(self.walk({ (self.pond(1.4 * $0).0, self.pond(1.4 * $0).1, 1.4) }, seconds: pondTruth / 1.4, accuracy: a, seed: s), pondTruth) }
+        let r4: Run = { s, a in self.percent(self.walk({ ($0 < 715 ? 1.4 * $0 : 1.4 * (1_430 - $0), 0, 1.4) }, seconds: 1_430, accuracy: a, seed: s), 2_002) }
+        let r5: Run = { s, a in self.percent(self.walk({ t in
                 let c = t.truncatingRemainder(dividingBy: 90), k = (t / 90).rounded(.down)
                 return (k * 84 + 1.4 * min(c, 60), 0, c < 60 ? 1.4 : 0)
-            }, seconds: 899, accuracy: a, seed: s), 840) }),
-            ("yard", { s, a in self.percent(self.walk(yard, seconds: 1_200, accuracy: a, seed: s, cadence: 1.2), 600) }),
-            ("stroller", { s, a in self.percent(self.walk({ (1.3 * $0, 0, 1.3) }, seconds: 900, accuracy: a, seed: s, cadence: 0.125), 1_170) }),
-            ("mixedlaps", { s, a in self.percent(self.walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 1_600 / 1.4, accuracy: a, seed: s, noSpeed: 0.2), 1_600) }),
-            ("indoorwalk", { s, a in self.percent(self.walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: a, seed: s, speeds: false), 800) }),
-            ("stand5m(m)", { s, a in self.walk({ _ in (0, 0, 0) }, seconds: 300, accuracy: a, seed: s).meters }),
-            ("table20m(m)", { s, a in self.walk({ _ in (0, 0, 0) }, seconds: 1_200, accuracy: a, seed: s, speeds: false).meters }),
-            ("gap30s(m over)", { s, a in self.walk({ (1.4 * $0, 0, 1.4) }, seconds: 300, accuracy: a, seed: s, gap: 100...130).meters - 420 }),
-        ]
+            }, seconds: 899, accuracy: a, seed: s), 840) }
+        let r6: Run = { s, a in self.percent(self.walk(yard, seconds: 1_200, accuracy: a, seed: s, cadence: 1.2), 600) }
+        let r7: Run = { s, a in self.percent(self.walk({ (1.3 * $0, 0, 1.3) }, seconds: 900, accuracy: a, seed: s, cadence: 0.125), 1_170) }
+        let r8: Run = { s, a in self.percent(self.walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 1_600 / 1.4, accuracy: a, seed: s, noSpeed: 0.2), 1_600) }
+        let r9: Run = { s, a in self.percent(self.walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 800 / 1.4, accuracy: a, seed: s, speeds: false), 800) }
+        let r10: Run = { s, a in self.walk({ _ in (0, 0, 0) }, seconds: 300, accuracy: a, seed: s).meters }
+        let r11: Run = { s, a in self.walk({ _ in (0, 0, 0) }, seconds: 1_200, accuracy: a, seed: s, speeds: false).meters }
+        let r12: Run = { s, a in self.walk({ (1.4 * $0, 0, 1.4) }, seconds: 300, accuracy: a, seed: s, gap: 100...130).meters - 420 }
+        let scenarios: [(String, Run)] = [("laps", r0), ("run", r1), ("block", r2), ("pond", r3), ("outback", r4), ("stopgo", r5), ("yard", r6), ("stroller", r7), ("mixedlaps", r8), ("indoorwalk", r9), ("stand5m(m)", r10), ("table20m(m)", r11), ("gap30s(m over)", r12)]
         for acc in [5.0, 10.0, 20.0] {
             var line = "ACCURACY \(Int(acc)) m (40 seeds, low..high):"
             for (name, run) in scenarios {

@@ -107,7 +107,8 @@ iOS's Doppler speed and course), While Using the App with the blue indicator whi
    with no fix, or 5 jumps in a row, the path starts again from the next good fix, adding at most the straight line.
 3. One smoother (a Kalman filter per axis) weighs each fix by its accuracy and iOS's speed by its own accuracy.
 4. Moving or not: when iOS gives a speed, the speed alone decides (stopped once it reads under 0.35 m/s three times
-   in a row); when it gives none (often indoors), you're moving only with new steps in the last 5 seconds.
+   in a row); when it gives none (often indoors), you're moving only with new steps in the last 5 seconds, and a
+   stop keeps its place while the last steps are 15 s old or less, so a late pedometer update loses nothing.
 5. The distance moves on only once the smoothed position is farther from the last counted point than its own noise
    (at least 2 m), so corners and curves stay corners and curves.
 Time is the clock's (start to now, less pauses), never a count of fixes. Steps: the phone's pedometer from the
