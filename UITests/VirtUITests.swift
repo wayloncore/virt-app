@@ -1239,6 +1239,40 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(status(app).contains("walk running"), status(app))
         XCTAssertTrue(status(app).contains("walkmap up"), status(app))
         shot("walk-after-the-location-answer")
+
+        // every button takes a tap anywhere on its shape (Tyler, Dec 19: "I have to hit the word pause"). Small
+        // sheet: the round Pause near its top edge, then Resume the same way
+        tapEdge(element(app, "walk-pause"), x: 0.5, y: 0.12)
+        XCTAssertTrue(waitStatus(app, contains: "walk paused", 5), "the round Pause near its edge: \(status(app))")
+        tapEdge(element(app, "walk-resume"), x: 0.5, y: 0.88)
+        XCTAssertTrue(waitStatus(app, contains: "walk running", 5), status(app))
+        // Open, at the left of its box (not on the word)
+        let toggle = element(app, "walk-sheet")
+        tapEdge(toggle, x: 0.08, y: 0.5)
+        XCTAssertTrue(waitValue(toggle, "open"), "Open takes a tap beside its word")
+        XCTAssertTrue(element(app, "walk-pace").waitForExistence(timeout: 5))
+        sleep(1)
+        // the wide outlined Pause at its far left and far right, away from the word; Resume the same
+        tapEdge(element(app, "walk-pause"), x: 0.04, y: 0.5)
+        XCTAssertTrue(waitStatus(app, contains: "walk paused", 5), "Pause at its left edge: \(status(app))")
+        tapEdge(element(app, "walk-resume"), x: 0.96, y: 0.5)
+        XCTAssertTrue(waitStatus(app, contains: "walk running", 5), status(app))
+        tapEdge(element(app, "walk-pause"), x: 0.96, y: 0.85)
+        XCTAssertTrue(waitStatus(app, contains: "walk paused", 5), "Pause at its right edge: \(status(app))")
+        tapEdge(element(app, "walk-resume"), x: 0.04, y: 0.15)
+        XCTAssertTrue(waitStatus(app, contains: "walk running", 5), status(app))
+        tapEdge(toggle, x: 0.92, y: 0.5)
+        XCTAssertTrue(waitValue(toggle, "small"), "Close takes a tap beside its word")
+        sleep(1)
+
+        // Finish, at its edge, asks once in an alert; Keep going leaves the walk going with the back arrow clear
+        tapEdge(element(app, "walk-finish"), x: 0.08, y: 0.5)
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5), "Finish at its edge asks: \(status(app))")
+        app.alerts.firstMatch.buttons["Keep going"].tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(status(app).contains("walk running"), status(app))
+        XCTAssertTrue(element(app, "walk-minimize").isHittable, "nothing sits over the back arrow")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Finish'")).count, 1, "no second Finish left on the screen")
         finishOnTheMap(app)
         XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 10), status(app))
     }
@@ -1270,15 +1304,27 @@ final class VirtUITests: XCTestCase {
     /// Any element by its accessibility identifier (SwiftUI's combined elements come through as different types).
     func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
-    /// The live map's Finish, then its "Finish" in the question that follows (an action sheet, or a popover on newer
-    /// iOS), whichever way the system shows it.
+    static var finishAskShot = false
+
+    /// The live map's Finish, then "Finish" in the question that follows: one plain alert with both answers (Dec 19,
+    /// 2026: it was a confirmation dialog, which iOS 26 drew as a lone "Finish" pill over the back arrow).
     func finishOnTheMap(_ app: XCUIApplication) {
         element(app, "walk-finish").tap()
-        let confirm = app.buttons.matching(identifier: "walk-finish-confirm").firstMatch
-        if confirm.waitForExistence(timeout: 5) { return confirm.tap() }
-        let other = app.buttons.matching(NSPredicate(format: "label == 'Finish' AND identifier != 'walk-finish'")).firstMatch
-        XCTAssertTrue(other.waitForExistence(timeout: 5), "the Finish question")
-        other.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), "Finish asks once, in an alert: \(status(app))")
+        XCTAssertTrue(alert.buttons["Keep going"].exists, "both answers show")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Finish' AND identifier != 'walk-finish'")).count, 1, "one Finish to answer with")
+        if !Self.finishAskShot {
+            Self.finishAskShot = true
+            sleep(1)
+            shot("walk-finish-ask")
+        }
+        alert.buttons["Finish"].tap()
+    }
+
+    /// A tap just inside an element's edge (x and y as fractions of its box): the whole shape must take it.
+    func tapEdge(_ e: XCUIElement, x: CGFloat, y: CGFloat) {
+        e.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
     }
 
     /// The sheet's two states (1:49 and 1:52 PM): it opens Small; the slim row's numbers stay put as they tick (tabular

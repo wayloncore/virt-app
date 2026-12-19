@@ -255,7 +255,7 @@ unit (`WalkBoard.marks`), the page hears `splits`, `paceSecPerUnit` and, once it
 no extr bubbles ... incredibly intuitive": Apple's own map following you with one route line, a small dot where you
 started and your position dot, nothing else; a small "Paused"; the way back to you only after you've moved the map;
 the card is Time and Distance, big, side by side, the average mile under them, Pause or Resume and Finish, which asks
-once; Light or Dark as the phone is, this screen only; the chevron minimizes, `walk.show` brings it back). `WalkRule`: a walk may start with a workout open, never while a countdown runs. The route is kept for
+once, in a plain alert with Finish and Keep going (Dec 19: the confirmation dialog drew as a stray "Finish" pill over the back arrow on iOS 26), and every button takes a tap anywhere on its shape (`.contentShape`); Light or Dark as the phone is, this screen only; the chevron minimizes, `walk.show` brings it back). `WalkRule`: a walk may start with a workout open, never while a countdown runs. The route is kept for
 the page's answer (`walk.keep`, `walk.discard`, `walk.delete`; 24 hours unanswered; Delete account) under the account's
 mark (`RouteOwner`: a salted hash of the server's own account id from sign-in, exchange or `me`, kept on the session as
 `FriendSession.accountMark`, a fixed mark for the owner; until the id is known the Apple ID's mark or the session's

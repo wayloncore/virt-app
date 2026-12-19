@@ -137,7 +137,10 @@ struct WalkMapScreen: View {
         .onChange(of: position) { _, p in if p.positionedByUser { following = false } }
         .onChange(of: live.whole) { _, whole in if whole { showWhole() } }
         .onAppear { follow(animated: false) }
-        .confirmationDialog("Finish this walk?", isPresented: $confirmFinish, titleVisibility: .hidden) {
+        // Finish asks once, in a plain alert in the middle of the screen (Tyler, Dec 19: "When I hit finish another
+        // thing popped up": the confirmation dialog on this whole screen was drawn by iOS 26 as a glass "Finish" pill
+        // at the top left, over the back arrow, with no "Keep going" in sight). An alert has both answers and one place.
+        .alert("Finish this walk?", isPresented: $confirmFinish) {
             Button("Finish") { finish() }.accessibilityIdentifier("walk-finish-confirm")
             Button("Keep going", role: .cancel) {}
         }
@@ -199,6 +202,7 @@ struct WalkMapScreen: View {
                         .background(Circle().fill(theme.chrome))
                         .overlay(Circle().stroke(theme.chromeEdge, lineWidth: 1))
                         .foregroundStyle(theme.numbers)
+                        .contentShape(Circle())
                 }
                 .accessibilityLabel("Back to Virt")
                 .accessibilityHint("The walk keeps going")
@@ -210,6 +214,7 @@ struct WalkMapScreen: View {
                         .background(Capsule().fill(theme.chrome))
                         .overlay(Capsule().stroke(theme.outline, lineWidth: 1.2))
                         .foregroundStyle(theme.goldWords)
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(live.whole)
@@ -305,10 +310,14 @@ struct WalkMapScreen: View {
             Capsule().fill(theme.units.opacity(0.45)).frame(width: 38, height: 5)
                 .frame(maxWidth: .infinity, minHeight: 20)
                 .accessibilityHidden(true)
-            Button(open ? "Close" : "Open") { withAnimation(settle) { live.sheetOpen.toggle() } }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(theme.goldWords)
-                .padding(.horizontal, 16).frame(minHeight: 36)
+            // the whole padded box takes the tap, not just the word
+            Button { withAnimation(settle) { live.sheetOpen.toggle() } } label: {
+                Text(open ? "Close" : "Open").font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.goldWords)
+                    .padding(.horizontal, 16).frame(minHeight: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
                 .accessibilityLabel(open ? "Close the numbers" : "Open the numbers")
                 .accessibilityValue(open ? "open" : "small")
                 .accessibilityIdentifier("walk-sheet")
@@ -343,6 +352,8 @@ struct WalkMapScreen: View {
                     .foregroundStyle(paused ? Color.virtOnGold : theme.goldWords)
                     .background(Circle().fill(paused ? Color.virtGold : Color.clear))
                     .overlay(Circle().stroke(theme.outline, lineWidth: paused ? 0 : 1.2))
+                    // the whole circle takes the tap: an outline with a clear middle only took it on the icon
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(paused ? "Resume" : "Pause")
@@ -380,6 +391,7 @@ struct WalkMapScreen: View {
                         .frame(maxWidth: .infinity, minHeight: 54)
                         .foregroundStyle(Color.virtOnGold)
                         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.virtGold))
+                        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .accessibilityIdentifier("walk-resume")
             } else {
@@ -388,6 +400,9 @@ struct WalkMapScreen: View {
                         .frame(maxWidth: .infinity, minHeight: 54)
                         .foregroundStyle(theme.goldWords)
                         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(theme.outline, lineWidth: 1.2))
+                        // the whole button takes the tap (Tyler, Dec 19: "I have to hit the word pause"): an outline
+                        // with nothing filled behind it only took it on the word
+                        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .accessibilityIdentifier("walk-pause")
             }
