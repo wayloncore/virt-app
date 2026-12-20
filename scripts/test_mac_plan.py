@@ -182,6 +182,56 @@ class Regions(unittest.TestCase):
         self.assertEqual(plan("App/Engine.swift")["tests"], "all")
 
 
+class Bases(unittest.TestCase):
+    """The base a changed run compares with, from made-up runs (no git history or network needed)."""
+    # commits on one line, oldest first: b0 (the branch point) .. b4 (HEAD)
+    LINE = ["b0", "b1", "b2", "b3", "b4"]
+
+    def setUp(self):
+        self.saved = {n: getattr(mp, n) for n in ("gh_json", "rev", "is_ancestor", "distance", "git")}
+        idx = self.LINE.index
+        mp.rev = lambda r: {"HEAD": "b4", mp.RELEASE_LINE: "p9"}.get(r, r if r in self.LINE else None)
+        mp.is_ancestor = lambda a, b: idx(a) <= idx(b)
+        mp.distance = lambda a, b: idx(b) - idx(a)
+        mp.git = lambda *a, **k: "b0" if a[0] == "merge-base" else None
+        self.runs, self.jobs = [], {}
+        mp.gh_json = lambda path: ({"jobs": self.jobs.get(int(path.split("/runs/")[1].split("/")[0]), [])}
+                                   if "/jobs" in path else {"workflow_runs": self.runs})
+
+    def tearDown(self):
+        for n, f in self.saved.items():
+            setattr(mp, n, f)
+
+    def run_(self, rid, sha, title, job=None):
+        self.runs.append({"id": rid, "head_sha": sha, "display_title": f"Mac build: {title} · x"})
+        if job:
+            self.jobs[rid] = [{"name": f"{mp.MAC_JOB} ({title}, {job})", "conclusion": "success"}]
+
+    def base(self, mode="full-or-branch-point"):
+        return mp.choose_base("HEAD", "o/r", True, [], mode)[0]
+
+    def test_the_branch_point_with_no_green_run(self):
+        self.assertEqual(self.base(), "b0")
+
+    def test_a_green_full_run_is_a_checkpoint(self):
+        self.run_(1, "b2", "full", "every UI test")
+        self.assertEqual(self.base(), "b2")
+
+    def test_a_changed_run_counts_only_if_it_ran_every_ui_test(self):
+        self.run_(1, "b3", "changed", "6 UI tests")
+        self.run_(2, "b1", "changed", mp.EVERY)
+        self.assertEqual(self.base(), "b1")
+        self.assertEqual(self.base("last-green-run"), "b3")
+
+    def test_a_run_that_needed_no_mac_never_counts(self):
+        self.run_(1, "b3", "changed")  # no Mac job
+        self.assertEqual(self.base("last-green-run"), "b0")
+
+    def test_only_runs_never_count(self):
+        self.run_(1, "b3", "only", "2 UI tests")
+        self.assertEqual(self.base("last-green-run"), "b0")
+
+
 class UITestDiffs(unittest.TestCase):
     def touched(self, *lines):
         return mp.ui_tests_touched(UI, set(lines))

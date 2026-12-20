@@ -7,10 +7,11 @@
     "test. UITests/VirtUITests.swift isn't here: the planner reads its diff and runs the tests whose code changed,",
     "and the tests that use a helper or stand-in page that changed. Every `changed` run adds the smoke test.",
     "A new UI test goes in a group; a new app file gets a rule (until then it runs everything).",
-    "`base`: what a changed run compares with. \"full-or-branch-point\": the newest of the last green full Mac run on",
-    "an ancestor and the branch point from post-119. \"last-green-run\": a green changed run (its Mac job ran) counts too,",
-    "so each run tests only what changed since the last green one (cheaper; a later change that breaks a test an",
-    "earlier change mapped, through a link the map doesn't know, waits for the full run)."
+    "`base`: what a changed run compares with. \"full-or-branch-point\": the newest of the branch point from post-119",
+    "and the last green Mac run on an ancestor that ran every UI test (a full run, or a changed run that planned them",
+    "all). \"last-green-run\": any green changed run whose Mac job ran counts too, so each run tests only what changed",
+    "since the last green one (cheaper; a later change that breaks a test an earlier change mapped, through a link the",
+    "map doesn't know, waits for the full run)."
   ],
   "base": "full-or-branch-point",
   "smoke": "testAFreshLaunchGoesStraightIntoTraining",

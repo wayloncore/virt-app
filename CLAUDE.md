@@ -592,8 +592,8 @@ the same contract in its docs/kinetic/bridge.md). All additive:
 - **Mac (GitHub runner; Tyler pays for its minutes, 10 times Linux's price):** `mac.yml` plans on Linux first
   (`scripts/mac_plan.py`, the map `.github/ui-test-map.json`), then spends Mac minutes only on what the plan needs.
   - **`changed`, once per finished piece** (the default): one build, then the UI tests mapped to the files changed
-    since the last green `full` run or the branch point from post-119, plus the smoke test
-    (`testAFreshLaunchGoesStraightIntoTraining`). Changed lines of `UITests/VirtUITests.swift` run the tests they're in
+    since the newest of the branch point from post-119 and the last green run that passed every UI test (a `full` run,
+    or a `changed` run that planned them all), plus the smoke test (`testAFreshLaunchGoesStraightIntoTraining`). Changed lines of `UITests/VirtUITests.swift` run the tests they're in
     and the tests that use a changed helper or stand-in page; `App/Engine.swift` and `App/ShellController.swift` go by
     section (their MARK lines); a file with no rule runs everything. VirtCore's tests run on Linux, only when core.yml
     hasn't passed the same `Core/` tree. Start it with
@@ -601,8 +601,9 @@ the same contract in its docs/kinetic/bridge.md). All additive:
     pushed commit's message.
   - **`full`, once before a TestFlight build** (and whenever a changed run isn't enough): everything, as the Mac run
     always did, VirtCore's tests on the Mac and the embedded bundle included. `-f "inputs[scope]=full"` on the dispatch,
-    or `[mac full]` in a pushed commit's message. A green full run is also a checkpoint: later changed runs on that line
-    compare with it.
+    or `[mac full]` in a pushed commit's message. A green run of every UI test is also a checkpoint: later changed runs
+    on that line compare with it. The map's `base` setting (`last-green-run`) would let any green changed run count;
+    it's off (Tyler's call).
   - **`only`**: `-f "inputs[only]=VirtUITests/VirtUITests/<test> ..."` runs exactly those (a flaky test again).
   - **Never start a Mac run for a change only to docs, `scripts/` or `Core/`**: Linux covers them, and the plan ends a
     run like that on Linux ("No Mac run needed") anyway. A `Core/` change's app side is built and tested with the next
@@ -614,8 +615,9 @@ the same contract in its docs/kinetic/bridge.md). All additive:
     test in no group or a section line that moved fails it there, on Linux. `python3 scripts/mac_plan.py --explain
     --base <a> --head <b>` prints the plan for any diff.
   - Screenshots come back as base64 between `BEGIN-SHOT name` and `END-SHOT` in the job log; the job's last line,
-    `TIMING`, has the scope, the test count and the build, simulator and test seconds. Report how many runs and
-    minutes each session used.
+    `TIMING`, has the scope, the test count and the build, simulator, warm-up and test seconds. Before the tests, the
+    app is launched once with a stand-in page (a fresh simulator's first launch is slow; the smoke test, run first,
+    once missed its page because of it). Report how many runs and minutes each session used.
 - The UI tests can't sign in to the studio (Access sends a one-time PIN by email), so they check that the sign-in
   opens inside the app, and test the bridge with a stand-in page that talks exactly like Training. The test build
   (Debug, `-uitest`) shows a status line and command buttons; Release builds have neither. Each test's launch waits

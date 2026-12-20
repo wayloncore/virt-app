@@ -2,11 +2,12 @@
 """What a Mac run (.github/workflows/mac.yml) should do, worked out on Linux before any Mac minute is spent.
 
 Scopes:
-  changed  (the default, and `[mac]` in a pushed commit's message): the UI tests mapped to the files that changed
-           since the newest of (the last green full Mac run that's an ancestor of HEAD, the branch point from
-           origin/post-119), by .github/ui-test-map.json, plus the smoke test. VirtCore's tests run on Linux, and only
+  changed  (the default, and the mac tag in a pushed commit's message): the UI tests mapped to the files that changed
+           since the newest of (the last green Mac run on an ancestor of HEAD that ran every UI test: a full run, or
+           a changed run that planned them all; the branch point from origin/post-119), by .github/ui-test-map.json,
+           plus the smoke test. VirtCore's tests run on Linux, and only
            when no core.yml run has tested this exact Core/ tree. A change only to docs, scripts or Core/ needs no Mac.
-  full     (`[mac full]`): everything, as the Mac run always did (VirtCore's tests on the Mac too). Once before a
+  full     (the mac full tag): everything, as the Mac run always did (VirtCore's tests on the Mac too). Once before a
            TestFlight build.
   only     (the dispatch's `only` input): exactly those xcodebuild -only-testing values.
 
@@ -324,28 +325,36 @@ def gh_json(path):
 MAC_JOB = "Mac: build and UI tests"
 
 
-def mac_job_passed(repo, run_id):
-    """A changed run counts only if its Mac job ran and passed (not one whose plan needed no Mac)."""
+EVERY = "every UI test"  # in the Mac job's name when the plan ran them all (mac.yml)
+
+
+def mac_job_passed(repo, run_id, every):
+    """A changed run counts only if its Mac job ran and passed (not one whose plan needed no Mac), and, unless the
+    map's base is "last-green-run", only if it ran every UI test (then it's as good as a full run for the UI tests)."""
     jobs = gh_json(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=20").get("jobs", [])
-    return any(j.get("name", "").startswith(MAC_JOB) and j.get("conclusion") == "success" for j in jobs)
+    return any(j.get("name", "").startswith(MAC_JOB) and j.get("conclusion") == "success"
+               and (not every or EVERY in j.get("name", "")) for j in jobs)
 
 
-def last_green(repo, head, with_changed=False):
-    """The newest commit, an ancestor of head (or head itself), that a green full Mac run tested; with with_changed
-    (the map's "base": "last-green-run"), a green changed run whose Mac job ran counts too. Returns (sha, scope)."""
+def last_green(repo, head, any_changed=False):
+    """The newest commit, an ancestor of head (or head itself), where every UI test passed: a green full Mac run, or a
+    green changed run whose plan ran every UI test. With any_changed (the map's "base": "last-green-run"), any green
+    changed run whose Mac job ran counts. Returns (sha, what)."""
     data = gh_json(f"repos/{repo}/actions/workflows/mac.yml/runs?status=success&per_page=60")
     found = []
     for run in data.get("workflow_runs", []):
         mm = re.match(r"^Mac build: (full|changed)\b", run.get("display_title", ""))
-        if not mm or (mm.group(1) == "changed" and not with_changed):
+        if not mm:
             continue
         sha = run["head_sha"]
         if not rev(sha) or not is_ancestor(sha, head):
             continue
         found.append((distance(sha, head), sha, mm.group(1), run["id"]))
     for _, sha, scope, run_id in sorted(found):
-        if scope == "full" or mac_job_passed(repo, run_id):
-            return sha, scope
+        if scope == "full":
+            return sha, "full"
+        if mac_job_passed(repo, run_id, every=not any_changed):
+            return sha, "changed"
     return None, None
 
 
@@ -365,8 +374,8 @@ def core_covered(repo, head):
 
 
 def choose_base(head, repo, use_api, notes, mode="full-or-branch-point"):
-    """The newest of: the branch point from post-119, and the last green full Mac run on an ancestor (with the map's
-    "base": "last-green-run", the last green changed run too)."""
+    """The newest of: the branch point from post-119, and the last green Mac run on an ancestor that ran every UI test
+    (full, or changed with every test planned; with the map's "base": "last-green-run", any green changed run)."""
     head_sha = rev(head)
     mb = git("merge-base", head, RELEASE_LINE, check=False) if rev(RELEASE_LINE) else None
     if mb == head_sha:
@@ -374,13 +383,13 @@ def choose_base(head, repo, use_api, notes, mode="full-or-branch-point"):
     green, green_scope = None, None
     if use_api:
         try:
-            green, green_scope = last_green(repo, head, with_changed=(mode == "last-green-run"))
+            green, green_scope = last_green(repo, head_sha, any_changed=(mode == "last-green-run"))
         except Exception as e:  # no answer: the branch point alone
             notes.append(f"couldn't read the last green Mac run ({e}); using the branch point")
     cands = [c for c in (mb, green) if c]
     if not cands:
         return None, "no base (this is the branch point, or there's no origin/post-119, and no green Mac run tested an ancestor)"
-    base = min(cands, key=lambda c: distance(c, head))
+    base = min(cands, key=lambda c: distance(c, head_sha))
     what = f"the last green {green_scope} Mac run" if base == green else "the branch point from post-119"
     return base, f"{what} ({base[:8]})"
 
@@ -494,6 +503,9 @@ def main(argv=None):
             f.write(f"core={'true' if core else 'false'}\n")
             f.write(f"base={base or ''}\n")
             f.write(f"count={count if mac else 0}\n")
+            every = mac and (scope == "full" or (scope == "changed" and plan["tests"] == "all"))
+            n = count if mac else 0
+            f.write(f"label={EVERY if every else (str(n) + (' UI test' if n == 1 else ' UI tests'))}\n")
     print(f"PLAN mac={mac} scope={scope} count={count if mac else 0} core={core} base={(base or '')[:8]}")
     if mac:
         print(f"PLAN only={only_values or '(every UI test)'}")

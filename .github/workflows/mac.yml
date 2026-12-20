@@ -4,7 +4,8 @@
 #
 # Scopes (scripts/mac_plan.py works out the plan; .github/ui-test-map.json maps files to UI tests):
 # - changed (the default; [mac]): builds once and runs the UI tests mapped to the files changed since the last green
-#   full run or the branch point from post-119, plus the smoke test. VirtCore's tests run on Linux, and only when
+#   run that passed every UI test (a full run, or a changed run that planned them all) or the branch point from
+#   post-119, plus the smoke test. VirtCore's tests run on Linux, and only when
 #   core.yml hasn't passed this exact Core/ tree. A change only to docs, scripts or Core/ needs no Mac: the run ends on
 #   Linux with "No Mac run needed".
 # - full ([mac full], or scope: full): everything, as before, VirtCore's tests on the Mac too. Once before a TestFlight
@@ -44,6 +45,7 @@ jobs:
       only: ${{ steps.plan.outputs.only }}
       core: ${{ steps.plan.outputs.core }}
       count: ${{ steps.plan.outputs.count }}
+      label: ${{ steps.plan.outputs.label }}
     env:
       SCOPE: ${{ github.event_name == 'workflow_dispatch' && (inputs.scope || 'changed') || (contains(github.event.head_commit.message, '[mac full]') && 'full' || 'changed') }}
       ONLY: ${{ inputs.only }}
@@ -68,7 +70,8 @@ jobs:
   simulator:
     needs: plan
     if: needs.plan.outputs.mac == 'true'
-    name: "Mac: build and UI tests (${{ needs.plan.outputs.scope }}, ${{ needs.plan.outputs.count }} tests)"
+    # the name says "every UI test" when the plan ran them all: mac_plan.py then counts a green run as a base
+    name: "Mac: build and UI tests (${{ needs.plan.outputs.scope }}, ${{ needs.plan.outputs.label }})"
     # on the job, not the workflow: a push without [mac] must not cancel a Mac run that's going
     concurrency:
       group: mac-build-${{ github.ref }}
