@@ -271,6 +271,14 @@ public enum BridgeMessage: Equatable, Sendable {
         return d["type"] as? String == "ready"
     }
 
+    /// A signed-in person's first screen has drawn (website, Dec 20, 2026: `{ type: 'shown' }`, bundled mode, once per
+    /// load). Proof a bundle works (`BundleCheck`), as `today` is, so someone with no plan yet, whose page sends no
+    /// `today`, isn't struck back to the previous version. Never a sign of the workout. Not an Engine message.
+    public static func isShown(object: Any) -> Bool {
+        guard let d = object as? [String: Any] else { return false }
+        return d["type"] as? String == "shown"
+    }
+
     public static func decode(object: Any) -> BridgeMessage? {
         guard JSONSerialization.isValidJSONObject(object),
               let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
