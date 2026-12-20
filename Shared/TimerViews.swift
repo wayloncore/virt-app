@@ -253,14 +253,23 @@ struct WalkLockScreen: View {
     let w: WalkInfo
     var dimmed = false
 
+    /// The walk's name in capitals ("WALK OR RUN", "EVENING WALK"); "WALK" when the page gave none.
+    var name: String {
+        let t = title.trimmingCharacters(in: .whitespaces)
+        return (t.isEmpty ? "Walk" : t).uppercased()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .lastTextBaseline) {
+                // the name once (Tyler, Dec 19: "WALK OR RUN" over "Walk" said it twice): the caption with the figure,
+                // and a second line only to say it's paused
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Color.white.opacity(0.65))
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                    Label(w.paused ? "Paused" : "Walk", systemImage: "figure.walk").font(.headline)
-                        .foregroundStyle(w.paused ? Color.virtGold : Color.white).lineLimit(1).minimumScaleFactor(0.8)
+                    Label(name, systemImage: "figure.walk").font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.white.opacity(0.65)).lineLimit(1).minimumScaleFactor(0.8)
+                    if w.paused {
+                        Text("Paused").font(.headline).foregroundStyle(Color.virtGold).lineLimit(1).minimumScaleFactor(0.8)
+                    }
                 }
                 Spacer(minLength: 8)
                 ClockText(d: d).font(.system(size: dimmed ? 52 : 44, weight: .bold, design: .rounded)).foregroundStyle(Color.white)
@@ -271,6 +280,47 @@ struct WalkLockScreen: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+    }
+}
+
+/// The compact Dynamic Island's left side for a walk (Tyler, Dec 19): the figure and the walk's time beside it. The
+/// system counts the time, so it keeps going with Virt asleep; paused, it's the time it stopped at. A counting text
+/// takes all the width it's offered, so it gets a fixed slot (wider past an hour) and shrinks before it would clip.
+struct WalkCompactTime: View {
+    let d: TimerDisplay
+
+    /// Nearly an hour in: the counting text needs the wider slot ("1:02:33").
+    var long: Bool { d.countsUpFrom.map { Date().timeIntervalSince($0) >= 3_540 } ?? false }
+
+    /// Paused or over: the time it stopped at.
+    var still: Bool { d.paused || d.walk?.paused == true || d.countsUpFrom == nil }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "figure.walk")
+            Group {
+                if still {
+                    Text(TimerDisplay.clock(d.elapsed ?? 0))
+                } else if let from = d.countsUpFrom {
+                    Text(from, style: .timer).frame(width: long ? 50 : 36, alignment: .leading)
+                }
+            }
+            .font(.caption.weight(.semibold)).monospacedDigit().multilineTextAlignment(.leading)
+            .lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .foregroundStyle(Color.virtGold)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+}
+
+/// The compact Dynamic Island's right side for a walk: the distance.
+struct WalkCompactDistance: View {
+    let w: WalkInfo
+
+    var body: some View {
+        Text(WalkFormat.distance(w.meters, miles: walkMiles)).font(.caption.weight(.semibold)).monospacedDigit()
+            .foregroundStyle(Color.virtGold).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: 64)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
 

@@ -310,8 +310,14 @@ struct WidgetGallery: View {
             lockTile(islandBottom(paused), w: 362, h: 130, "Dynamic Island, expanded, paused and long")
             // a walk (Dec 2026): running and paused, at the iPhone SE's width too
             Group {
-                tile(walkSample(paused: false), "A walk")
-                tile(walkSample(paused: true), "A walk, paused, iPhone SE width", w: 343)
+                lockTile(LockScreenTimer(title: "Walk or run", d: walkSample(paused: false)).background(Color.virtPage)
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)), w: 370, h: 160, "A walk or run: the name once")
+                lockTile(LockScreenTimer(title: "Walk or run", d: walkSample(paused: true)).background(Color.virtPage)
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)), w: 343, h: 160, "A walk or run, paused, iPhone SE width")
+                // the compact Dynamic Island (a test can't draw the island itself): the time beside the figure, the
+                // distance on the right, the camera's gap between them
+                lockTile(islandCompact(walkSample(paused: false)), w: 250, h: 37, "Dynamic Island, compact, a walk")
+                lockTile(islandCompact(walkSample(paused: true)), w: 250, h: 37, "Dynamic Island, compact, a walk paused")
                 lockTile(VStack(spacing: 8) {
                              WalkStats(w: walkSample(paused: false).walk ?? WalkInfo(meters: 0))
                              WalkButtons(paused: false)
@@ -321,6 +327,19 @@ struct WidgetGallery: View {
             }
         }
         .padding(.vertical, 8)
+    }
+
+    /// The compact Dynamic Island for a walk, the same views as the extension's, about its real size (the camera's
+    /// gap is about 126 points; each side gets what its words need).
+    func islandCompact(_ d: TimerDisplay) -> some View {
+        HStack(spacing: 0) {
+            WalkCompactTime(d: d).padding(.leading, 10)
+            Spacer(minLength: 126)
+            WalkCompactDistance(w: d.walk ?? WalkInfo(meters: 0)).padding(.trailing, 10)
+        }
+        .frame(height: 37)
+        .background(Color.black, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 1))
     }
 
     /// A made-up walk: 25 minutes, 2.1 km, 11:54 per km, 2,840 steps.

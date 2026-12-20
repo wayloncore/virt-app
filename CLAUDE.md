@@ -237,8 +237,22 @@ logged or sent. A walk and a workout timer never run at once (`WalkRule`: `busy`
 starts, resumes, buttons and Siri's rests ignored during a walk; since Dec 18 a walk may start with a workout open, as a part of it).
 The Live Activity shows a walk through an added optional `TimerDisplay.walk` (no new `kind`, so the build before reads
 it as a stopwatch labeled "Walk"), with Pause/Resume and Finish (`WalkCommandIntent`, the same lock-screen rules as
-`TimerCommandIntent`). The test build's `-uitest-walk` feeds made-up fixes (1.4 m/s north, or `VIRT_WALK_SPEED`) with
-no permission ask.
+`TimerCommandIntent`). Its Lock Screen card says the name once (Tyler, Dec 19: the caption with the figure, "WALK OR
+RUN"; a "Paused" line only when paused), and the compact Dynamic Island shows the figure and the walk's time on the left
+(`WalkCompactTime`, counted by the system) and the distance on the right; no saved field changed. A walk's first start (Dec 19, 2026, after build 123 ended Tyler's first walk at 2 seconds; VirtCore's `WalkAsk`,
+`WalkStartTests`): with location never asked, Virt asks iOS and starts nothing until it answers (no board, clock, map,
+pedometer or Live Activity); Allow starts the walk then, Don't Allow is the page's 0-second `denied`; what iOS says is
+read fresh at every start (never a refusal remembered), and a Core Location error ends a walk only when iOS says
+location is off right then. As Virt comes forward: a start still waiting reads iOS again, and once more 2 s on; still
+unanswered with Virt in front (he left during the question, or iOS showed none), the page hears the 0-second `denied`,
+never asked again by itself (Virt not in front then, as when iOS puts its question up again: it waits on); a walk going
+with location unanswered (an Allow Once that ran out) is asked then (or as it is restored, if Virt is already in
+front: whichever comes second), once for that walk each launch. Besides the page's
+own `walk.stop` for it (or a newer start taking it over), only a sign-out (`startFresh`) drops a waiting start, never
+`endWalk`. The test build's `-uitest-walk` feeds made-up fixes (1.4 m/s north, or `VIRT_WALK_SPEED`) with
+no permission ask, unless `VIRT_WALK_PERMISSION` stands in for iOS (`ask`, answered after `VIRT_WALK_PERMISSION_AFTER`
+seconds, 3, with Allow, `VIRT_WALK_ANSWER=deny`, or `none` for a question that goes away unanswered; `deny`: off already); the status line says `walk asking`,
+`walk-asks <n>` and `walk-time <s>`.
 Walk or run (Tyler, Dec 18, 2026; one activity, no run mode, no auto-pause; the contract is `docs/walk-bridge.md`,
 "Walk or run"): Virt sets `kineticApp.walkMap = true`. A `walk.start` with `unit` ('mi' or 'km'; added optional
 `weekLine`, `weekFraction`, `part`, checked by `Limits`) is a walk or run: the board keeps the moving time at each full
@@ -247,7 +261,7 @@ unit (`WalkBoard.marks`), the page hears `splits`, `paceSecPerUnit` and, once it
 no extr bubbles ... incredibly intuitive": Apple's own map following you with one route line, a small dot where you
 started and your position dot, nothing else; a small "Paused"; the way back to you only after you've moved the map;
 the card is Time and Distance, big, side by side, the average mile under them, Pause or Resume and Finish, which asks
-once; Light or Dark as the phone is, this screen only; the chevron minimizes, `walk.show` brings it back). `WalkRule`: a walk may start with a workout open, never while a countdown runs. The route is kept for
+once, in a plain alert with Finish and Keep going (Dec 19: the confirmation dialog drew as a stray "Finish" pill over the back arrow on iOS 26), and every button takes a tap anywhere on its shape (`.contentShape`); Light or Dark as the phone is, this screen only; the chevron minimizes, `walk.show` brings it back). `WalkRule`: a walk may start with a workout open, never while a countdown runs. The route is kept for
 the page's answer (`walk.keep`, `walk.discard`, `walk.delete`; 24 hours unanswered; Delete account) under the account's
 mark (`RouteOwner`: a salted hash of the server's own account id from sign-in, exchange or `me`, kept on the session as
 `FriendSession.accountMark`, a fixed mark for the owner; until the id is known the Apple ID's mark or the session's

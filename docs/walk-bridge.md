@@ -29,7 +29,7 @@ Only Training's own page is heard: the main frame, on the door's origin (app.vir
 
 | Message | Fields | What Virt does |
 |---|---|---|
-| `{ type: 'walk.start', id, title? }` | `id`: a string, 1 to 200 characters, unique per walk (the page makes it, e.g. `'walk:' + Date.now()`). `title`: optional, cut to 120 characters ("Evening walk"; default "Walk") | Starts measuring. The first time, iOS asks for location (While Using the App). Answers with `kinetic:walk` at once (`running`, `busy` or `denied`; see below). A start while a walk is already going is ignored, and Virt answers with that walk's own event (its `id`, which may differ from the one sent) |
+| `{ type: 'walk.start', id, title? }` | `id`: a string, 1 to 200 characters, unique per walk (the page makes it, e.g. `'walk:' + Date.now()`). `title`: optional, cut to 120 characters ("Evening walk"; default "Walk") | Starts measuring. Answers with `kinetic:walk` at once (`running`, `busy` or `denied`; see below), except the first time, when iOS asks for location (While Using the App): then nothing starts and nothing is sent until iOS answers (Dec 19, 2026; the page's "starting" state just waits, with no timeout), and the answer is `running` with the walk's time counting from the answer (Allow, or Allow Once) or the 0-second `denied` (Don't Allow, or the question gone with no answer once Virt is back in front for 2 seconds). No new message or field. A start while a walk is already going is ignored, and Virt answers with that walk's own event (its `id`, which may differ from the one sent) |
 | `{ type: 'walk.pause', id }` | the walk's `id` | Pauses: no time and no distance count until resume. Ignored for another id |
 | `{ type: 'walk.resume', id }` | the walk's `id` | Resumes. The first fix after a resume starts the distance again: nothing is counted across the pause |
 | `{ type: 'walk.stop', id, keep }` | `keep`: `true` (save) or `false` (discard). Left out: `true` | Stops, sends the last `kinetic:walk` (`state: 'stopped'`, the summary to save), then stops the sensors and deletes the route from the phone. Virt keeps nothing after this; the page saves the summary to the account if `keep` |
@@ -143,7 +143,7 @@ the fixes' noise. core.yml prints these with medians. A real walk is still the p
   walk picks up when it's back on (or offers Finish), and nothing measured before is lost.
 - **Locked, or another app in front:** tracking goes on (background location with the blue indicator, a background
   activity session). iOS can still end Virt for memory; the next fix or launch brings it back from the file.
-- **Permission off mid-walk:** the walk ends with what it had (`denied`). **Low Power Mode, airplane mode, no map
+- **Permission off mid-walk:** the walk ends with what it had (`denied`). Only when iOS itself says location is off for Virt at that moment: a passing Core Location error while still allowed is a GPS gap, never an end. **Low Power Mode, airplane mode, no map
   tiles:** the walk goes on; GPS works offline and in airplane mode; only the map's picture may be blank.
 - **The page reloading, or WebKit's process restarting:** the walk is native; it carries on, and the page hears it
   when it's back up.

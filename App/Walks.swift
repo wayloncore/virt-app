@@ -4,8 +4,9 @@ import Foundation
 import VirtCore
 
 /// A walk's sensors (Dec 2026, docs/next-native.md section 1; the rules are VirtCore's WalkBoard): Core Location for
-/// distance, the pedometer for steps. Started only from the page's `walk.start` (a tap), and asked for location
-/// When In Use the first time. With the phone locked it keeps going through the `location` background mode
+/// distance, the pedometer for steps. Started only from the page's `walk.start` (a tap). The first time, iOS is
+/// asked for location When In Use and nothing starts until it answers (VirtCore's `WalkAsk`, Dec 19, 2026: the walk
+/// used to start under iOS's question, and ended on the first refusal-like signal). With the phone locked it keeps going through the `location` background mode
 /// (`allowsBackgroundLocationUpdates`, the blue indicator shown) and a `CLBackgroundActivitySession`.
 ///
 /// Every callback goes to the Engine on the main actor, the way the rest of the app hands work over
@@ -13,9 +14,10 @@ import VirtCore
 /// The fixes go only to the Engine and the walk file on this phone. Nothing here is ever logged.
 ///
 /// The test build's `-uitest-walk` feeds made-up fixes instead (a straight walk north at 1.4 m/s), with no
-/// permission asked.
+/// permission asked, unless `VIRT_WALK_PERMISSION` stands in for iOS: `ask` (never asked: the answer comes
+/// `VIRT_WALK_PERMISSION_AFTER` seconds after the ask, 3 unless said, and is Allow unless `VIRT_WALK_ANSWER` is
+/// `deny`, or `none`: the question goes away unanswered), `deny` (off already), anything else allowed.
 final class WalkTracker: NSObject, CLLocationManagerDelegate {
-    enum Permission { case notAsked, allowed, denied }
 
     private let manager = CLLocationManager()
     private let pedometer = CMPedometer()
@@ -27,6 +29,11 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
     /// The made-up walk's speed in meters a second: 1.4, or VIRT_WALK_SPEED (the walk-or-run test runs faster, so a
     /// mile and its marker come in seconds).
     private let speed: Double
+    /// The test build's stand-in for what iOS says (only with `-uitest-walk`), and its answer on its way.
+    private var fakeAuth: WalkAuth = .allowed
+    private var fakeAnswer: Timer?
+    /// How many times iOS was asked this launch (the test build's status line).
+    private(set) var asks = 0
 
     override init() {
         #if DEBUG
@@ -37,6 +44,15 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         speed = 1.4
         #endif
         super.init()
+        #if DEBUG
+        if testing {
+            switch ProcessInfo.processInfo.environment["VIRT_WALK_PERMISSION"] {
+            case "ask": fakeAuth = .notDetermined
+            case "deny": fakeAuth = .denied
+            default: fakeAuth = .allowed
+            }
+        }
+        #endif
         manager.delegate = self
         manager.activityType = .fitness
         manager.desiredAccuracy = kCLLocationAccuracyBest
@@ -46,17 +62,45 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         manager.pausesLocationUpdatesAutomatically = false
     }
 
-    var permission: Permission {
-        if testing { return .allowed }
+    /// What iOS says right now, read from iOS every time (never kept: it may have changed in Settings).
+    var auth: WalkAuth {
+        if testing { return fakeAuth }
         switch manager.authorizationStatus {
-        case .notDetermined: return .notAsked
+        case .notDetermined: return .notDetermined
         case .authorizedWhenInUse, .authorizedAlways: return .allowed
+        case .restricted: return .restricted
         default: return .denied
         }
     }
 
-    /// Starts measuring (asks for location the first time). Steps count from `since`, the walk's start, so a
-    /// relaunch mid-walk catches up.
+    /// Asks iOS for location While Using the App. Nothing is started here: the answer comes back through
+    /// `locationManagerDidChangeAuthorization` (the Engine's `walkAuth`), and the walk starts then.
+    func ask() {
+        asks += 1
+        if testing {
+            #if DEBUG
+            let env = ProcessInfo.processInfo.environment
+            let after = env["VIRT_WALK_PERMISSION_AFTER"].flatMap(Double.init).map { min(max($0, 0.1), 60) } ?? 3
+            let answer: WalkAuth = env["VIRT_WALK_ANSWER"] == "deny" ? .denied : .allowed
+            fakeAnswer?.invalidate()
+            fakeAnswer = nil
+            if env["VIRT_WALK_ANSWER"] == "none" { return }
+            fakeAnswer = Timer.scheduledTimer(withTimeInterval: after, repeats: false) { [weak self] _ in
+                guard let self else { return }
+                self.fakeAuth = answer
+                let precise = self.precise
+                Task { @MainActor in Engine.shared.walkAuth(answer, precise: precise) }
+            }
+            #endif
+            return
+        }
+        manager.requestWhenInUseAuthorization()
+    }
+
+    /// Starts measuring, for a walk that may run (location allowed; a walk found going at launch starts here too and
+    /// waits for iOS if it must). It never asks. Steps count from `since`, the walk's start, so a relaunch mid-walk
+    /// catches up. The pedometer may bring up iOS's Motion question the first time: the walk runs on either way
+    /// (refused, there are just no steps), and its time is the clock's, so the question changes nothing.
     func start(since: Date) {
         stop()
         if testing {
@@ -65,7 +109,6 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
             fixture = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.fixtureTick() }
             return
         }
-        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = true
         session = CLBackgroundActivitySession()
@@ -121,18 +164,26 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
     /// Precise Location on for Virt. Off, iOS gives only a rough area (about 1 to 3 km), which can't measure a walk.
     var precise: Bool { testing ? !ProcessInfo.processInfo.arguments.contains("-uitest-walk-rough") : manager.accuracyAuthorization == .fullAccuracy }
 
+    /// Location came on for a walk that's measuring (allowed after a launch that found it not yet answered): Core
+    /// Location is told to deliver again. Harmless when it already is.
+    func resume() {
+        guard !testing, session != nil else { return }
+        manager.startUpdatingLocation()
+    }
+
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let denied = permission == .denied, precise = self.precise
-        Task { @MainActor in
-            Engine.shared.walkPermission(denied: denied)
-            Engine.shared.walkPrecise(precise)
-        }
+        let auth = self.auth, precise = self.precise
+        Task { @MainActor in Engine.shared.walkAuth(auth, precise: precise) }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // kCLErrorLocationUnknown is passing (it keeps trying); denied is the same as the setting turned off
+        // kCLErrorLocationUnknown is passing (it keeps trying). A "denied" error ends the walk only when iOS itself
+        // says location is off for Virt right now: Core Location also reports it in passing while still allowed
+        // (under iOS's own question, or as the setting settles), and that is a gap in GPS, nothing more.
         guard (error as? CLError)?.code == .denied else { return }
-        Task { @MainActor in Engine.shared.walkPermission(denied: true) }
+        let auth = self.auth, precise = self.precise
+        guard WalkAsk.endsWalk(auth: auth) else { return }
+        Task { @MainActor in Engine.shared.walkAuth(auth, precise: precise) }
     }
 }
 

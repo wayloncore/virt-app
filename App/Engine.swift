@@ -53,6 +53,9 @@ import WidgetKit
     /// The walk going, if one is (VirtCore's WalkBoard), its route (on this phone only), and its sensors.
     var walk: WalkBoard?
     var walkRoute: [[Double]] = []
+    /// A walk waiting for iOS's answer about location (VirtCore's WalkAsk): nothing of it has started.
+    var walkAsk = WalkAsk()
+    var walkWaiting: (id: String, title: String?, options: WalkStartOptions)?
     let walkTracker = WalkTracker()
     var walkFixesSinceSave = 0
     /// When the walk file was last written: at least every 5 s while fixes come in (a kill loses at most that much).
@@ -204,6 +207,9 @@ import WidgetKit
     /// reminders forget that person's day, any timer and its Live Activity end, and the friendly reminders ask comes
     /// again for whoever signs in next.
     func startFresh() {
+        // a walk waiting for iOS's answer about location isn't the next person's
+        walkAsk.cancel()
+        walkWaiting = nil
         endWalk()
         page?.hideWalkMap()
         board = TimerBoard()
@@ -394,6 +400,10 @@ import WidgetKit
         PrefsHub.shared.cameForward()
         // and fasting's notifications go in place again (none while iOS has them off)
         FastingHub.shared.cameForward()
+        // a walk waiting for iOS's answer about location: read it again (the answer may have come while Virt was away)
+        // (still unanswered after a second look: the page hears the 0-second denied), and a walk going with location
+        // unanswered (an Allow Once that ran out) is asked now, the only time iOS shows its question
+        walkCameForward()
         // a finished route nobody answered for 24 hours goes (at most hourly)
         RouteStore.shared.cleanUp()
         // Friends' push: registered again if iOS allows it (never asked here), and Friends' delivered notifications go if
@@ -707,7 +717,11 @@ import WidgetKit
         parts.append("cue \(keeper.nextCueAt.map { String(Int($0.timeIntervalSince1970.rounded())) } ?? "none")")
         parts.append("keeper-seen \(keeper.history.isEmpty ? "none" : keeper.history.joined(separator: ">"))")
         parts.append("held \(pendingLogs.count)")
-        parts.append(walk.map { "walk \($0.state.rawValue) \(Int($0.meters.rounded())) m" } ?? "walk none")
+        parts.append(walk.map { "walk \($0.state.rawValue) \(Int($0.meters.rounded())) m" } ?? (walkAsk.asking ? "walk asking" : "walk none"))
+        #if DEBUG
+        parts.append("walk-asks \(walkTracker.asks)")
+        if let w = walk { parts.append("walk-time \(Int(w.moving(at: Date())))") }
+        #endif
         // walk or run: full units so far, and the kept routes (App/Routes.swift)
         parts.append("units \(walk?.fullUnits ?? 0)")
         parts.append(RouteStore.shared.status)
@@ -739,19 +753,26 @@ extension Engine {
             guard WalkRule.canStartWalk(board: board, now: now) else {
                 return sendWalk(WalkEvent.refused(id: id, state: "busy", reason: "workout", now: now))
             }
-            guard walkTracker.permission != .denied else {
+            // what iOS says about location, read now (never a refusal remembered from before: he may have turned it
+            // on in Settings since). Never asked: ask, and start nothing until iOS answers (`walkAuth`).
+            switch walkAsk.start(id: id, auth: walkTracker.auth) {
+            case .refuse:
+                walkWaiting = nil
                 return sendWalk(WalkEvent.refused(id: id, state: "denied", reason: "location", now: now))
+            case .ask:
+                walkWaiting = (id, title, options)
+                walkTracker.ask()
+                refresh()
+            case .start:
+                walkWaiting = nil
+                beginWalk(id: id, title: title, options: options, now: now)
+            case .wait, .recheck: break
             }
-            // a finished walk the page hasn't answered yet goes from the board; its route waits in finished/
-            if walk != nil { endWalk() }
-            walk = WalkBoard(id: id, title: title ?? "Walk", now: now, options: options)
-            walkRoute = []
-            walkRouteKept = nil
-            walkTracker.start(since: now)
-            walkPrecise(walkTracker.precise)
-            walkChanged(now: now, save: true)
-            // a walk-or-run page (it sent `unit`): the native map over the page, at once
-            if walk?.walkOrRun == true { page?.showWalkMap() }
+        case .stop(let id, _) where walkWaiting?.id == id:
+            // the page gave up on a walk that was still waiting for iOS's answer: nothing started, nothing to send
+            walkAsk.cancel(id: id)
+            walkWaiting = nil
+            refresh()
         case .pause(let id):
             guard var w = walk, w.id == id else { return }
             w.pause(now: now)
@@ -887,10 +908,88 @@ extension Engine {
         walk = w
     }
 
-    /// Location turned off for Virt (asked and refused, or changed in Settings mid-walk): the page hears `denied`,
-    /// and the walk stops with what it had (a walk or run's route waits for its answer, as after any finish).
-    func walkPermission(denied: Bool) {
-        guard denied, var w = walk, w.active else { return }
+    /// The walk starts: its board, its sensors, its Live Activity and, for a walk or run, its map. Only ever with
+    /// location allowed, so its time counts from here (after iOS's question, when there was one).
+    private func beginWalk(id: String, title: String?, options: WalkStartOptions, now: Date) {
+        // a finished walk the page hasn't answered yet goes from the board; its route waits in finished/
+        if walk != nil { endWalk() }
+        walk = WalkBoard(id: id, title: title ?? "Walk", now: now, options: options)
+        walkRoute = []
+        walkRouteKept = nil
+        walkTracker.start(since: now)
+        walkPrecise(walkTracker.precise)
+        walkChanged(now: now, save: true)
+        // a walk-or-run page (it sent `unit`): the native map over the page, at once
+        if walk?.walkOrRun == true { page?.showWalkMap() }
+    }
+
+    /// What iOS says about location now: its answer to the question, a change in Settings, or a fresh read as Virt
+    /// comes forward. A walk that was waiting starts (Allow) or the page hears the 0-second `denied` (Don't Allow);
+    /// a walk that's going ends only when location is off for Virt.
+    func walkAuth(_ auth: WalkAuth, precise: Bool) {
+        walkStep(walkAsk.answer(auth: auth))
+        if WalkAsk.endsWalk(auth: auth) {
+            walkDenied()
+        } else if auth == .allowed, walk?.active == true {
+            walkTracker.resume()
+        }
+        walkPrecise(precise)
+    }
+
+    /// Virt came forward (VirtCore's WalkAsk). A start still waiting for iOS: its answer is read again, and once more
+    /// 2 seconds on; still unanswered then with Virt in front (he left during the question, or iOS showed none), the
+    /// page hears the 0-second `denied` instead of waiting forever. Virt not in front then (iOS put its question up
+    /// again, or he left again): it keeps waiting, for the answer or the next time Virt comes forward. A walk going
+    /// with location unanswered: iOS is asked, once for that walk this launch.
+    func walkCameForward() {
+        if walkAsk.asking {
+            let step = walkAsk.cameForward(auth: walkTracker.auth)
+            if step == .recheck {
+                let id = walkAsk.waiting
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(WalkAsk.recheckAfter * 1_000_000_000))
+                    guard let self, self.walkAsk.waiting == id else { return }
+                    let inFront = UIApplication.shared.applicationState == .active
+                    self.walkStep(self.walkAsk.recheck(auth: self.walkTracker.auth, inFront: inFront))
+                }
+            } else {
+                walkStep(step)
+            }
+        } else if walkAsk.asksOnReturn(walk: walk?.active == true ? walk?.id : nil, auth: walkTracker.auth) {
+            walkTracker.ask()
+            refresh()
+        }
+    }
+
+    /// What a waiting start does next.
+    private func walkStep(_ step: WalkAsk.Step) {
+        let now = Date()
+        switch step {
+        case .start:
+            guard let p = walkWaiting else { break }
+            walkWaiting = nil
+            if let w = walk, w.active {
+                sendWalkEvent()
+            } else if WalkRule.canStartWalk(board: board, now: now) {
+                beginWalk(id: p.id, title: p.title, options: p.options, now: now)
+            } else {
+                // a countdown started while iOS was asking
+                sendWalk(WalkEvent.refused(id: p.id, state: "busy", reason: "workout", now: now))
+                refresh()
+            }
+        case .refuse:
+            if let p = walkWaiting { sendWalk(WalkEvent.refused(id: p.id, state: "denied", reason: "location", now: now)) }
+            walkWaiting = nil
+            refresh()
+        case .ask, .wait, .recheck: break
+        }
+    }
+
+    /// Location turned off for Virt in Settings mid-walk: the page hears `denied`, and the walk stops with what it
+    /// had (a walk or run's route waits for its answer, as after any finish). Never from iOS's first question: no
+    /// walk exists while that's up.
+    private func walkDenied() {
+        guard var w = walk, w.active else { return }
         w.stop(now: Date(), reason: "denied")
         walk = w
         finishRoute(w, now: Date())
@@ -1014,9 +1113,14 @@ extension Engine {
         walkRoute = f.route
         walkMapAtLaunch = w.walkOrRun
         WalkLive.shared.update(board: w, route: walkRoute)
+        // (an Allow Once that ran out while Virt was gone is asked again when Virt comes forward, `walkCameForward`:
+        // iOS shows its question only then)
         walkTracker.start(since: w.startedAt)
         walkPrecise(walkTracker.precise)
         armWalkEvents()
+        // already in front (a restore that lands after Virt came forward): asked now, once for this walk, the same as
+        // coming forward would; whichever comes second, the walk is asked (VirtCore's WalkAsk.asksOnReturn)
+        if UIApplication.shared.applicationState == .active { walkCameForward() }
     }
 }
 

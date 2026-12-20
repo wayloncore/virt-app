@@ -754,6 +754,9 @@ final class VirtUITests: XCTestCase {
         app.swipeUp()
         sleep(1)
         shot("widgets-activity-3")
+        app.swipeUp()
+        sleep(1)
+        shot("widgets-activity-4")
         // "any days" (Dec 4, trainingDays []): never "Rest day" or "0 of 0"
         app.buttons["Any days"].tap()
         sleep(1)
@@ -1195,20 +1198,175 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(waitStatus(app, contains: "activity off"), status(app))
     }
 
+    // MARK: - A walk's first start: iOS's location question (Dec 19, 2026, build 123's first-walk bug)
+
+    /// A number after a word in the status line ("walk-time 2").
+    func statusNumber(_ app: XCUIApplication, _ word: String) -> Int? {
+        // one read: the line changes between reads (the walk's meters and time tick), so an index found in one read
+        // is never used on another
+        let line = status(app)
+        guard let r = line.range(of: word + " ") else { return nil }
+        return Int(line[r.upperBound...].prefix { $0.isNumber })
+    }
+
+    /// Location never asked (`VIRT_WALK_PERMISSION=ask` stands in for iOS; its answer, Allow, comes 5 s after the
+    /// ask): Start asks and nothing starts while the question is up (no walk, no map, no Live Activity, no event), then
+    /// the walk or run starts at the answer, with its time near 0.
+    func testAWalkWaitsForTheLocationAnswerThenStarts() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "dark")
+        let app = launch(env: ["VIRT_TEST_HTML": page, "VIRT_WALK_THEME": "dark", "VIRT_WALK_PERMISSION": "ask", "VIRT_WALK_PERMISSION_AFTER": "5"],
+                         args: ["-uitest-walk"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), status(app))
+        web.buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk asking", 4), status(app))
+        // while iOS asks: nothing of the walk exists, so nothing can end
+        for _ in 0..<4 {
+            let s = status(app)
+            if !s.contains("walk asking") { break }
+            XCTAssertTrue(s.contains("walkmap down"), "no map under the question: \(s)")
+            XCTAssertTrue(s.contains("activity off"), "no Live Activity under the question: \(s)")
+            XCTAssertTrue(web.staticTexts["walk: none"].exists, "the page has heard nothing yet")
+            usleep(500_000)
+        }
+        // Allow: the walk starts now
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up", 10), status(app))
+        let time = statusNumber(app, "walk-time")
+        XCTAssertNotNil(time, status(app))
+        XCTAssertLessThanOrEqual(time ?? 99, 3, "its time counts from the answer, not the tap: \(status(app))")
+        XCTAssertTrue(status(app).contains("walk running"), status(app))
+        XCTAssertTrue(status(app).contains("walk-asks 1"), status(app))
+        XCTAssertTrue(element(app, "walk-time").waitForExistence(timeout: 10))
+        // and it keeps going: nothing ends it after the answer
+        sleep(6)
+        XCTAssertTrue(status(app).contains("walk running"), status(app))
+        XCTAssertTrue(status(app).contains("walkmap up"), status(app))
+        shot("walk-after-the-location-answer")
+
+        // every button takes a tap anywhere on its shape (Tyler, Dec 19: "I have to hit the word pause"). Small
+        // sheet: the round Pause near its top edge, then Resume the same way
+        tapEdge(element(app, "walk-pause"), x: 0.5, y: 0.12)
+        XCTAssertTrue(waitStatus(app, contains: "walk paused", 5), "the round Pause near its edge: \(status(app))")
+        tapEdge(element(app, "walk-resume"), x: 0.5, y: 0.88)
+        XCTAssertTrue(waitStatus(app, contains: "walk running", 5), status(app))
+        // Open, at the left of its box (not on the word)
+        let toggle = element(app, "walk-sheet")
+        tapEdge(toggle, x: 0.08, y: 0.5)
+        XCTAssertTrue(waitValue(toggle, "open"), "Open takes a tap beside its word")
+        XCTAssertTrue(element(app, "walk-pace").waitForExistence(timeout: 5))
+        sleep(1)
+        // the wide outlined Pause at its far left and far right, away from the word; Resume the same
+        tapEdge(element(app, "walk-pause"), x: 0.04, y: 0.5)
+        XCTAssertTrue(waitStatus(app, contains: "walk paused", 5), "Pause at its left edge: \(status(app))")
+        tapEdge(element(app, "walk-resume"), x: 0.96, y: 0.5)
+        XCTAssertTrue(waitStatus(app, contains: "walk running", 5), status(app))
+        tapEdge(element(app, "walk-pause"), x: 0.96, y: 0.85)
+        XCTAssertTrue(waitStatus(app, contains: "walk paused", 5), "Pause at its right edge: \(status(app))")
+        tapEdge(element(app, "walk-resume"), x: 0.04, y: 0.15)
+        XCTAssertTrue(waitStatus(app, contains: "walk running", 5), status(app))
+        tapEdge(toggle, x: 0.92, y: 0.5)
+        XCTAssertTrue(waitValue(toggle, "small"), "Close takes a tap beside its word")
+        sleep(1)
+
+        // Finish, at its edge, asks once in an alert; Keep going leaves the walk going with the back arrow clear
+        tapEdge(element(app, "walk-finish"), x: 0.08, y: 0.5)
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5), "Finish at its edge asks: \(status(app))")
+        app.alerts.firstMatch.buttons["Keep going"].firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(status(app).contains("walk running"), status(app))
+        XCTAssertTrue(element(app, "walk-minimize").isHittable, "nothing sits over the back arrow")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Finish'")).count, 1, "no second Finish left on the screen")
+        finishOnTheMap(app)
+        XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 10), status(app))
+    }
+
+    /// Don't Allow (the stand-in's answer 3 s after the ask): the page hears one `denied` with no time and nothing
+    /// measured (its "Location is off" screen), no walk ever existed, and a second Start is refused at once without
+    /// asking again.
+    func testDontAllowIsAZeroSecondDenied() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.walkPage, "VIRT_WALK_PERMISSION": "ask", "VIRT_WALK_ANSWER": "deny"], args: ["-uitest-walk"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
+        web.buttons["Start walk"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk asking", 4), status(app))
+        XCTAssertTrue(web.staticTexts["events: 0"].exists, "nothing is said while iOS asks")
+        XCTAssertTrue(status(app).contains("activity off"), status(app))
+        XCTAssertTrue(web.staticTexts["last: denied 0 s 0 m location"].waitForExistence(timeout: 10), status(app))
+        XCTAssertTrue(web.staticTexts["events: 1"].exists, "one answer")
+        XCTAssertTrue(waitStatus(app, contains: "walk none", 5), status(app))
+        XCTAssertTrue(status(app).contains("activity off"), status(app))
+        web.buttons["Start walk"].tap()
+        XCTAssertTrue(web.staticTexts["events: 2"].waitForExistence(timeout: 5), "refused at once: \(status(app))")
+        XCTAssertTrue(web.staticTexts["last: denied 0 s 0 m location"].exists)
+        XCTAssertTrue(status(app).contains("walk-asks 1"), "iOS is asked once: \(status(app))")
+        XCTAssertTrue(status(app).contains("walk none"), status(app))
+    }
+
+    /// iOS's question goes away with no answer (`VIRT_WALK_ANSWER=none`; he swiped home, or iOS showed none): once
+    /// Virt is back in front for 2 seconds the page hears the 0-second `denied`, so it never stays on "Starting", and
+    /// Virt doesn't ask again by itself.
+    func testAQuestionLeftUnansweredNeverLeavesAStartWaiting() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.walkPage, "VIRT_WALK_PERMISSION": "ask", "VIRT_WALK_ANSWER": "none"], args: ["-uitest-walk"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["handler: yes"].waitForExistence(timeout: 20), status(app))
+        web.buttons["Start walk"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk asking", 4), status(app))
+        sleep(4)
+        XCTAssertTrue(status(app).contains("walk asking"), "it waits while Virt stays in front: \(status(app))")
+        XCTAssertTrue(web.staticTexts["events: 0"].exists)
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        app.activate()
+        XCTAssertTrue(web.staticTexts["last: denied 0 s 0 m location"].waitForExistence(timeout: 12), status(app))
+        XCTAssertTrue(web.staticTexts["events: 1"].exists, "one answer")
+        XCTAssertTrue(waitStatus(app, contains: "walk none", 5), status(app))
+        XCTAssertTrue(status(app).contains("walk-asks 1"), "never asked again by itself: \(status(app))")
+        XCTAssertTrue(status(app).contains("activity off"), status(app))
+    }
+
     // MARK: - Walk or run (Tyler, Dec 18, 2026; docs/walk-bridge.md, "Walk or run")
 
     /// Any element by its accessibility identifier (SwiftUI's combined elements come through as different types).
     func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
-    /// The live map's Finish, then its "Finish" in the question that follows (an action sheet, or a popover on newer
-    /// iOS), whichever way the system shows it.
+    static var finishAskShot = false
+
+    /// The live map's Finish, then "Finish" in the question that follows: one plain alert with both answers (Dec 19,
+    /// 2026: it was a confirmation dialog, which iOS 26 drew as a lone "Finish" pill over the back arrow).
     func finishOnTheMap(_ app: XCUIApplication) {
-        element(app, "walk-finish").tap()
-        let confirm = app.buttons.matching(identifier: "walk-finish-confirm").firstMatch
-        if confirm.waitForExistence(timeout: 5) { return confirm.tap() }
-        let other = app.buttons.matching(NSPredicate(format: "label == 'Finish' AND identifier != 'walk-finish'")).firstMatch
-        XCTAssertTrue(other.waitForExistence(timeout: 5), "the Finish question")
-        other.tap()
+        let alert = app.alerts.firstMatch
+        tapTaking(element(app, "walk-finish"), "walk-finish") { alert.exists }
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), "Finish asks once, in an alert: \(status(app))")
+        XCTAssertTrue(alert.buttons["Keep going"].exists, "both answers show")
+        XCTAssertTrue(alert.buttons["Finish"].firstMatch.exists, "and Finish")
+        if !Self.finishAskShot {
+            Self.finishAskShot = true
+            sleep(1)
+            shot("walk-finish-ask")
+        }
+        // (on iOS 26.2 two buttons labeled Finish matched besides the map's own; the alert's first is the one to tap)
+        alert.buttons["Finish"].firstMatch.tap()
+    }
+
+    /// A tap just inside an element's edge (x and y as fractions of its box): the whole shape must take it.
+    func tapEdge(_ e: XCUIElement, x: CGFloat, y: CGFloat) {
+        e.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+    }
+
+    /// A tap on the live map's chrome whose effect (`took`) must follow: if it hasn't shown in 5 seconds, one more tap
+    /// at the element's middle. The simulator now and then loses a synthesized tap while the map follows a fast
+    /// made-up walk (run 50556532281: Finish in the kill test and Open in the native-map test, both passing on the
+    /// same code in run 50551527299 and in the other walk tests of the same run). Each second tap is printed as a
+    /// "Test Case note" line, so the log shows how often it happens.
+    func tapTaking(_ e: XCUIElement, _ name: String, took: () -> Bool) {
+        e.tap()
+        let end = Date().addingTimeInterval(5)
+        while Date() < end { if took() { return }; usleep(200_000) }
+        if took() { return }
+        print("Test Case note: \(name) took a second tap (the first didn't take in 5 s)")
+        // and a picture, which the Mac run always prints into its log (the note line alone was never seen to print)
+        shot("retap-\(name.replacingOccurrences(of: " ", with: "-"))")
+        e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     /// The sheet's two states (1:49 and 1:52 PM): it opens Small; the slim row's numbers stay put as they tick (tabular
@@ -1227,14 +1385,14 @@ final class VirtUITests: XCTestCase {
             sleep(1)
         }
         XCTAssertEqual(frames.count, 1, "the numbers never move as they tick: \(frames)")
-        toggle.tap()
+        tapTaking(toggle, "walk-sheet open") { (toggle.value as? String) == "open" }
         XCTAssertTrue(waitValue(toggle, "open"), "Open: everything")
         XCTAssertTrue(element(app, "walk-pace").waitForExistence(timeout: 5))
         XCTAssertTrue(element(app, "walk-details").exists)
         XCTAssertTrue(element(app, "walk-finish").isHittable, "Finish stays at the top: the map's top always shows")
         sleep(1)
         shot("sheet-open-\(tone)")
-        toggle.tap()
+        tapTaking(toggle, "walk-sheet close") { (toggle.value as? String) == "small" }
         XCTAssertTrue(waitValue(toggle, "small"))
     }
 
@@ -1422,8 +1580,15 @@ final class VirtUITests: XCTestCase {
         XCTAssertGreaterThan(before, 20, status(app))
         app.terminate()
         sleep(3)
-        let again = launch(env: env, args: ["-uitest-walk"], reset: false)
+        // and iOS says "never asked" at the relaunch (an Allow Once that ran out while Virt was gone; the stand-in's
+        // answer, Allow, comes 3 s after the ask): Virt asks as it comes forward, once, and the walk carries on
+        let again = launch(env: env.merging(["VIRT_WALK_PERMISSION": "ask"]) { $1 }, args: ["-uitest-walk"], reset: false)
         XCTAssertTrue(waitStatus(again, contains: "walk running", 20), "the walk came back: \(status(again))")
+        XCTAssertTrue(waitStatus(again, contains: "walk-asks ", 10), status(again))
+        let askEnd = Date().addingTimeInterval(20)
+        var asked = statusNumber(again, "walk-asks") ?? 0
+        while Date() < askEnd, asked < 1 { usleep(300_000); asked = statusNumber(again, "walk-asks") ?? 0 }
+        XCTAssertEqual(asked, 1, "asked once as Virt came forward: \(status(again))")
         XCTAssertGreaterThanOrEqual(walkMeters(again) ?? 0, before - 40, "its distance kept (up to 5 s of it may be lost): \(status(again))")
         XCTAssertTrue(waitStatus(again, contains: "walkmap up", 20), "the map comes back: \(status(again))")
         let time = element(again, "walk-time")
@@ -1589,7 +1754,10 @@ final class VirtUITests: XCTestCase {
     <p id="state">walk: none</p>
     <p id="meters">meters: 0</p>
     <p id="moved">moved: no</p>
+    <p id="events">events: 0</p>
+    <p id="last">last: none</p>
     <script>
+    let events = 0;
     const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
     document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
     document.getElementById('walks').textContent = (window.kineticApp || {}).walks === true ? 'walks: yes' : 'walks: no';
@@ -1605,6 +1773,9 @@ final class VirtUITests: XCTestCase {
     function finRest() { post({ type: 'timer.cancel', id: 'rest:' + rs }); post({ type: 'workout.finish', summary: { mins: 1, exercises: 1, sets: 1, steps: 0 } }); }
     addEventListener('kinetic:walk', (e) => {
       const d = e.detail || {};
+      events += 1;
+      document.getElementById('events').textContent = 'events: ' + events;
+      document.getElementById('last').textContent = 'last: ' + d.state + ' ' + d.movingSeconds + ' s ' + d.meters + ' m ' + (d.reason || '');
       document.getElementById('state').textContent = 'walk: ' + d.state;
       document.getElementById('meters').textContent = 'meters: ' + d.meters;
       if (d.meters > 0) document.getElementById('moved').textContent = 'moved: yes';
