@@ -19,7 +19,6 @@ Prints the plan (and appends it to $GITHUB_STEP_SUMMARY when set). With --github
 Nothing here reads a secret; GH_TOKEN (the workflow's own, actions: read) is used only through `gh api`.
 """
 import argparse
-import fnmatch
 import json
 import os
 import re
@@ -218,7 +217,7 @@ def ui_tests_touched(source, changed_lines):
         owner = next((m for m in mems if m[2] <= ln <= m[3]), None)
         if owner is None:
             return "all"  # imports, the class line, its closing brace
-        name, kind = owner[0], owner[1]
+        name = owner[0]
         if name in ("setUp", "tearDown", "setUpWithError", "tearDownWithError"):
             return "all"
         if name in tests:
