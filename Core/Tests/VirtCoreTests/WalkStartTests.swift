@@ -158,6 +158,28 @@ final class WalkStartTests: XCTestCase {
         XCTAssertFalse(a.asking, "never a waiting start")
     }
 
+    /// At a relaunch the walk is restored and Virt comes forward, in either order (the restore asks too when Virt is
+    /// already in front, the Engine's restoreWalk): whichever comes second finds the walk, and it's asked exactly once.
+    func testTheAskOnReturnHappensOnceWhicheverComesSecond() throws {
+        // restore first (no walk at coming forward is impossible here), then coming forward: asked then
+        var a = WalkAsk()
+        XCTAssertTrue(a.asksOnReturn(walk: "walk:1", auth: .notDetermined), "coming forward after the restore")
+        XCTAssertFalse(a.asksOnReturn(walk: "walk:1", auth: .notDetermined), "the restore's own look: already asked")
+        // coming forward first, with no walk yet: nothing; then the restore with Virt in front: asked then
+        var b = WalkAsk()
+        XCTAssertFalse(b.asksOnReturn(walk: nil, auth: .notDetermined), "nothing restored yet")
+        XCTAssertTrue(b.asksOnReturn(walk: "walk:1", auth: .notDetermined), "the restore, Virt in front")
+        XCTAssertFalse(b.asksOnReturn(walk: "walk:1", auth: .notDetermined))
+        // and the Engine wires both places
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let engine = try String(contentsOf: root.appendingPathComponent("App/Engine.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(engine.range(of: "func restoreWalk("))
+        let rest = engine[start.upperBound...]
+        let body = rest[..<(rest.range(of: "\n    }\n")?.lowerBound ?? rest.endIndex)]
+        XCTAssertTrue(body.contains("walkCameForward()"), "a restore with Virt in front asks too")
+        XCTAssertTrue(body.contains("applicationState == .active"), "only in front: a background launch can't show iOS's question")
+    }
+
     /// A walk being over (an older finished walk answered, the 30-minute cleanup) never drops a start that's waiting
     /// for iOS: only a sign-out does.
     func testEndingAWalkKeepsAWaitingStart() throws {

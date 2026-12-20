@@ -246,7 +246,8 @@ read fresh at every start (never a refusal remembered), and a Core Location erro
 location is off right then. As Virt comes forward: a start still waiting reads iOS again, and once more 2 s on; still
 unanswered with Virt in front (he left during the question, or iOS showed none), the page hears the 0-second `denied`,
 never asked again by itself (Virt not in front then, as when iOS puts its question up again: it waits on); a walk going
-with location unanswered (an Allow Once that ran out) is asked then, once for that walk each launch. Besides the page's
+with location unanswered (an Allow Once that ran out) is asked then (or as it is restored, if Virt is already in
+front: whichever comes second), once for that walk each launch. Besides the page's
 own `walk.stop` for it (or a newer start taking it over), only a sign-out (`startFresh`) drops a waiting start, never
 `endWalk`. The test build's `-uitest-walk` feeds made-up fixes (1.4 m/s north, or `VIRT_WALK_SPEED`) with
 no permission ask, unless `VIRT_WALK_PERMISSION` stands in for iOS (`ask`, answered after `VIRT_WALK_PERMISSION_AFTER`

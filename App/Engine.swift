@@ -1118,6 +1118,9 @@ extension Engine {
         walkTracker.start(since: w.startedAt)
         walkPrecise(walkTracker.precise)
         armWalkEvents()
+        // already in front (a restore that lands after Virt came forward): asked now, once for this walk, the same as
+        // coming forward would; whichever comes second, the walk is asked (VirtCore's WalkAsk.asksOnReturn)
+        if UIApplication.shared.applicationState == .active { walkCameForward() }
     }
 }
 

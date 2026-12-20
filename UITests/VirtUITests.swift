@@ -1202,8 +1202,11 @@ final class VirtUITests: XCTestCase {
 
     /// A number after a word in the status line ("walk-time 2").
     func statusNumber(_ app: XCUIApplication, _ word: String) -> Int? {
-        guard let r = status(app).range(of: word + " ") else { return nil }
-        return Int(status(app)[r.upperBound...].prefix { $0.isNumber })
+        // one read: the line changes between reads (the walk's meters and time tick), so an index found in one read
+        // is never used on another
+        let line = status(app)
+        guard let r = line.range(of: word + " ") else { return nil }
+        return Int(line[r.upperBound...].prefix { $0.isNumber })
     }
 
     /// Location never asked (`VIRT_WALK_PERMISSION=ask` stands in for iOS; its answer, Allow, comes 5 s after the
@@ -1582,9 +1585,10 @@ final class VirtUITests: XCTestCase {
         let again = launch(env: env.merging(["VIRT_WALK_PERMISSION": "ask"]) { $1 }, args: ["-uitest-walk"], reset: false)
         XCTAssertTrue(waitStatus(again, contains: "walk running", 20), "the walk came back: \(status(again))")
         XCTAssertTrue(waitStatus(again, contains: "walk-asks ", 10), status(again))
-        let askEnd = Date().addingTimeInterval(10)
-        while Date() < askEnd, (statusNumber(again, "walk-asks") ?? 0) < 1 { usleep(300_000) }
-        XCTAssertGreaterThanOrEqual(statusNumber(again, "walk-asks") ?? 0, 1, "asked as Virt came forward: \(status(again))")
+        let askEnd = Date().addingTimeInterval(20)
+        var asked = statusNumber(again, "walk-asks") ?? 0
+        while Date() < askEnd, asked < 1 { usleep(300_000); asked = statusNumber(again, "walk-asks") ?? 0 }
+        XCTAssertEqual(asked, 1, "asked once as Virt came forward: \(status(again))")
         XCTAssertGreaterThanOrEqual(walkMeters(again) ?? 0, before - 40, "its distance kept (up to 5 s of it may be lost): \(status(again))")
         XCTAssertTrue(waitStatus(again, contains: "walkmap up", 20), "the map comes back: \(status(again))")
         let time = element(again, "walk-time")
