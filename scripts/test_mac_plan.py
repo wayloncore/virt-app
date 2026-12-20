@@ -149,8 +149,17 @@ class Regions(unittest.TestCase):
         p = self.engine(r"^extension Engine \{")
         self.assertEqual(p["tests"], tests_of("walks") | tests_of("walkMap") | {MAP["smoke"]})
 
-    def test_engines_main_class_runs_everything(self):
+    def test_the_bridges_way_in_and_the_status_line_run_everything(self):
         self.assertEqual(self.engine(r"func receive\(_ message: BridgeMessage\)")["tests"], "all")
+        self.assertEqual(self.engine(r"var status: String \{")["tests"], "all")
+        self.assertEqual(self.engine(r"^import ", 0)["tests"], "all")
+
+    def test_engines_sections(self):
+        p = self.engine(r"func keepAwake\(now: Date\) -> Bool")
+        self.assertEqual(p["tests"], tests_of("timer") | {MAP["smoke"]})
+        p = self.engine(r"func startFresh\(\)")
+        self.assertTrue(tests_of("accounts") <= p["tests"])
+        self.assertNotIn("testWalkOrRunOnTheNativeMap", p["tests"])
 
     def test_the_notification_delegate_runs_push_fasting_and_today(self):
         p = self.engine(r"^final class AlertPresenter")

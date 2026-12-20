@@ -258,6 +258,9 @@ def region_tests(rule, source, lines_changed):
     starts.sort(key=lambda x: x[0])
     names = []
     for ln in sorted(lines_changed):
+        text = lines[ln - 1].strip() if 0 < ln <= len(lines) else "?"
+        if text == "" or text.startswith("// MARK"):
+            continue  # a blank line or a section title changes nothing
         part = rule["tests"]
         for at, tests in starts:
             if ln >= at:
@@ -295,7 +298,7 @@ def plan_for(m, files, ui_source=None, ui_changed=None, sources=None):
                     names = region_tests(r, *sources[path])
                 got = expand(m, names)
                 mac = mac or r["mac"]
-                reasons.append((path, ("all" if got == "all" else sorted(got)) if (got or r["mac"]) else "none (Linux covers it)"))
+                reasons.append((path, ("all" if got == "all" else sorted(got)) if (got or r["mac"]) else "none (no Mac needed)"))
         if got == "all" or tests == "all":
             tests = "all"
         else:
@@ -319,19 +322,32 @@ def gh_json(path):
     return json.loads(r.stdout)
 
 
-def last_green_full(repo, head):
-    """The newest commit a green full Mac run tested that's an ancestor of head (or head itself)."""
+MAC_JOB = "Mac: build and UI tests"
+
+
+def mac_job_passed(repo, run_id):
+    """A changed run counts only if its Mac job ran and passed (not one whose plan needed no Mac)."""
+    jobs = gh_json(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=20").get("jobs", [])
+    return any(j.get("name", "").startswith(MAC_JOB) and j.get("conclusion") == "success" for j in jobs)
+
+
+def last_green(repo, head, with_changed=False):
+    """The newest commit, an ancestor of head (or head itself), that a green full Mac run tested; with with_changed
+    (the map's "base": "last-green-run"), a green changed run whose Mac job ran counts too. Returns (sha, scope)."""
     data = gh_json(f"repos/{repo}/actions/workflows/mac.yml/runs?status=success&per_page=60")
-    best = None
+    found = []
     for run in data.get("workflow_runs", []):
-        if not re.match(r"^Mac build: full\b", run.get("display_title", "")):
+        mm = re.match(r"^Mac build: (full|changed)\b", run.get("display_title", ""))
+        if not mm or (mm.group(1) == "changed" and not with_changed):
             continue
         sha = run["head_sha"]
         if not rev(sha) or not is_ancestor(sha, head):
             continue
-        if best is None or distance(sha, head) < distance(best, head):
-            best = sha
-    return best
+        found.append((distance(sha, head), sha, mm.group(1), run["id"]))
+    for _, sha, scope, run_id in sorted(found):
+        if scope == "full" or mac_job_passed(repo, run_id):
+            return sha, scope
+    return None, None
 
 
 def core_covered(repo, head):
@@ -349,22 +365,24 @@ def core_covered(repo, head):
     return False
 
 
-def choose_base(head, repo, use_api, notes):
+def choose_base(head, repo, use_api, notes, mode="full-or-branch-point"):
+    """The newest of: the branch point from post-119, and the last green full Mac run on an ancestor (with the map's
+    "base": "last-green-run", the last green changed run too)."""
     head_sha = rev(head)
     mb = git("merge-base", head, RELEASE_LINE, check=False) if rev(RELEASE_LINE) else None
     if mb == head_sha:
-        mb = None  # on post-119 itself, or a branch with nothing of its own yet: only a full run can be the base
-    full = None
+        mb = None  # on post-119 itself, or a branch with nothing of its own yet: only a green run can be the base
+    green, green_scope = None, None
     if use_api:
         try:
-            full = last_green_full(repo, head)
+            green, green_scope = last_green(repo, head, with_changed=(mode == "last-green-run"))
         except Exception as e:  # no answer: the branch point alone
-            notes.append(f"couldn't read the last green full run ({e}); using the branch point")
-    cands = [c for c in (mb, full) if c]
+            notes.append(f"couldn't read the last green Mac run ({e}); using the branch point")
+    cands = [c for c in (mb, green) if c]
     if not cands:
-        return None, "no base (this is the branch point, or there's no origin/post-119, and no green full run tested an ancestor)"
+        return None, "no base (this is the branch point, or there's no origin/post-119, and no green Mac run tested an ancestor)"
     base = min(cands, key=lambda c: distance(c, head))
-    what = "the last green full Mac run" if base == full else "the branch point from post-119"
+    what = f"the last green {green_scope} Mac run" if base == green else "the branch point from post-119"
     return base, f"{what} ({base[:8]})"
 
 
@@ -381,7 +399,8 @@ def summary_lines(plan, scope, base_note, total, core, notes):
         else:
             t = plan["tests"]
             out.append(f"UI tests: {'all ' + str(total) if t == 'all' else str(len(t)) + ' of ' + str(total)}")
-        out += ["", "| file | tests |", "| --- | --- |"]
+        if plan["reasons"]:
+            out += ["", "| file | tests |", "| --- | --- |"]
         for path, what in plan["reasons"]:
             w = what if isinstance(what, str) else (", ".join(x.removeprefix("test") for x in what) or "the smoke test")
             out.append(f"| `{path}` | {w} |")
@@ -422,7 +441,7 @@ def main(argv=None):
         if a.base:
             base, base_note = rev(a.base), f"{a.base} (given)"
         else:
-            base, base_note = choose_base(head, a.repo, use_api, notes)
+            base, base_note = choose_base(head, a.repo, use_api, notes, m.get("base", "full-or-branch-point"))
         if base is None:
             notes.append(f"{base_note}: every test runs")
             base_note = "nothing"
@@ -453,7 +472,12 @@ def main(argv=None):
         only_values = ""
     else:
         only_values = " ".join(f"{TARGET}/{t}" for t in sorted(plan["tests"]))
-    count = total if (scope == "full" or plan["tests"] == "all") else (len(only.split()) if scope == "only" else len(plan["tests"]))
+    if scope == "only":
+        count = len(only.split())
+    elif scope == "full" or plan["tests"] == "all":
+        count = total
+    else:
+        count = len(plan["tests"])
     mac = plan["mac"] if scope == "changed" else True
 
     lines = summary_lines(plan, scope, base_note, total, core, notes)
@@ -472,7 +496,8 @@ def main(argv=None):
             f.write(f"base={base or ''}\n")
             f.write(f"count={count if mac else 0}\n")
     print(f"PLAN mac={mac} scope={scope} count={count if mac else 0} core={core} base={(base or '')[:8]}")
-    print(f"PLAN only={only_values or '(all)'}")
+    if mac:
+        print(f"PLAN only={only_values or '(every UI test)'}")
     return 0
 
 

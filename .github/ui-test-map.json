@@ -6,8 +6,13 @@
     "never starts the Mac, but its tests join a run that something else started. A file no rule matches runs every",
     "test. UITests/VirtUITests.swift isn't here: the planner reads its diff and runs the tests whose code changed,",
     "and the tests that use a helper or stand-in page that changed. Every `changed` run adds the smoke test.",
-    "A new UI test goes in a group; a new app file gets a rule (until then it runs everything)."
+    "A new UI test goes in a group; a new app file gets a rule (until then it runs everything).",
+    "`base`: what a changed run compares with. \"full-or-branch-point\": the newest of the last green full Mac run on",
+    "an ancestor and the branch point from post-119. \"last-green-run\": a green changed run (its Mac job ran) counts too,",
+    "so each run tests only what changed since the last green one (cheaper; a later change that breaks a test an",
+    "earlier change mapped, through a link the map doesn't know, waits for the full run)."
   ],
+  "base": "full-or-branch-point",
   "smoke": "testAFreshLaunchGoesStraightIntoTraining",
   "groups": {
     "intro": ["testIntroFrames", "testAFreshLaunchGoesStraightIntoTraining", "testATapSkipsTheIntro", "testReduceMotionHasNoVideo"],
@@ -92,9 +97,18 @@
        {"from": "^struct OfflineView", "tests": ["offline"]},
        {"from": "^extension UIColor", "tests": "all"}
      ]},
-    {"why": "the timer, the Live Activity and today (the main class reaches every test); the walk extension, the lock-screen sinks and the notification delegate by their first lines",
+    {"why": "the timer, the Live Activity, today and walks, by section; its start, the bridge's way in and the status line reach every test",
      "paths": ["App/Engine.swift"], "tests": "all",
      "regions": [
+       {"from": "^@MainActor final class Engine", "tests": ["timer", "sound", "walks", "today"]},
+       {"from": "^    // MARK: - Start$", "tests": "all"},
+       {"from": "^    // MARK: - In$", "tests": "all"},
+       {"from": "^    // MARK: - Today, for the widgets", "tests": ["today", "widgets", "accounts", "walks", "fasting"]},
+       {"from": "^    // MARK: - Commands for the page", "tests": ["timer", "today", "lockScreen", "sound", "cover", "walks", "fasting"]},
+       {"from": "^    // MARK: - The screen kept awake", "tests": ["timer"]},
+       {"from": "^    // MARK: - Live workouts", "tests": ["timer", "intro", "cover", "sound"]},
+       {"from": "^    // MARK: - Out$", "tests": ["timer", "sound", "walks", "lockScreen"]},
+       {"from": "^    /// The intro's stages so far this launch", "tests": "all"},
        {"from": "^extension Engine \\{", "tests": ["walks", "walkMap"]},
        {"from": "^enum WalkSink", "tests": ["walks", "lockScreen", "timer"]},
        {"from": "^final class AlertPresenter", "tests": ["push", "fasting", "today"]}
