@@ -1331,8 +1331,8 @@ final class VirtUITests: XCTestCase {
     /// The live map's Finish, then "Finish" in the question that follows: one plain alert with both answers (Dec 19,
     /// 2026: it was a confirmation dialog, which iOS 26 drew as a lone "Finish" pill over the back arrow).
     func finishOnTheMap(_ app: XCUIApplication) {
-        element(app, "walk-finish").tap()
         let alert = app.alerts.firstMatch
+        tapTaking(element(app, "walk-finish"), "walk-finish") { alert.exists }
         XCTAssertTrue(alert.waitForExistence(timeout: 5), "Finish asks once, in an alert: \(status(app))")
         XCTAssertTrue(alert.buttons["Keep going"].exists, "both answers show")
         XCTAssertTrue(alert.buttons["Finish"].firstMatch.exists, "and Finish")
@@ -1348,6 +1348,20 @@ final class VirtUITests: XCTestCase {
     /// A tap just inside an element's edge (x and y as fractions of its box): the whole shape must take it.
     func tapEdge(_ e: XCUIElement, x: CGFloat, y: CGFloat) {
         e.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+    }
+
+    /// A tap on the live map's chrome whose effect (`took`) must follow: if it hasn't shown in 5 seconds, one more tap
+    /// at the element's middle. The simulator now and then loses a synthesized tap while the map follows a fast
+    /// made-up walk (run 50556532281: Finish in the kill test and Open in the native-map test, both passing on the
+    /// same code in run 50551527299 and in the other walk tests of the same run). Each second tap is printed as a
+    /// "Test Case note" line, so the log shows how often it happens.
+    func tapTaking(_ e: XCUIElement, _ name: String, took: () -> Bool) {
+        e.tap()
+        let end = Date().addingTimeInterval(5)
+        while Date() < end { if took() { return }; usleep(200_000) }
+        if took() { return }
+        print("Test Case note: \(name) took a second tap (the first didn't take in 5 s)")
+        e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     /// The sheet's two states (1:49 and 1:52 PM): it opens Small; the slim row's numbers stay put as they tick (tabular
@@ -1366,14 +1380,14 @@ final class VirtUITests: XCTestCase {
             sleep(1)
         }
         XCTAssertEqual(frames.count, 1, "the numbers never move as they tick: \(frames)")
-        toggle.tap()
+        tapTaking(toggle, "walk-sheet open") { (toggle.value as? String) == "open" }
         XCTAssertTrue(waitValue(toggle, "open"), "Open: everything")
         XCTAssertTrue(element(app, "walk-pace").waitForExistence(timeout: 5))
         XCTAssertTrue(element(app, "walk-details").exists)
         XCTAssertTrue(element(app, "walk-finish").isHittable, "Finish stays at the top: the map's top always shows")
         sleep(1)
         shot("sheet-open-\(tone)")
-        toggle.tap()
+        tapTaking(toggle, "walk-sheet close") { (toggle.value as? String) == "small" }
         XCTAssertTrue(waitValue(toggle, "small"))
     }
 

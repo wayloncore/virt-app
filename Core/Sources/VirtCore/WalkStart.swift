@@ -86,20 +86,32 @@ public struct WalkAsk: Equatable, Sendable {
     }
 
     /// The second look, `recheckAfter` seconds after coming forward. Still unanswered (he left during the question,
-    /// or iOS showed none): the wait ends and the page hears the 0-second `denied`, so it's never left on
-    /// "Starting". The next Start asks again.
-    public mutating func recheck(auth: WalkAuth) -> Step {
+    /// or iOS showed none) with Virt in front: the wait ends and the page hears the 0-second `denied`, so it's never
+    /// left on "Starting". The next Start asks again. Not in front (`inFront` false: iOS put its question up again
+    /// as Virt came back, which takes Virt out of front, or he left again): it keeps waiting, for iOS's answer or the
+    /// next time Virt comes forward.
+    public mutating func recheck(auth: WalkAuth, inFront: Bool = true) -> Step {
         guard waiting != nil else { return .wait }
         if auth == .notDetermined {
+            guard inFront else { return .wait }
             waiting = nil
             return .refuse
         }
         return answer(auth: auth)
     }
 
-    /// A walk that's going while iOS says "never asked" (an Allow Once that ran out while Virt was gone): iOS is
-    /// asked as Virt comes forward, the only time it shows its question. The walk carries on either way.
-    public static func asksOnReturn(walkActive: Bool, auth: WalkAuth) -> Bool { walkActive && auth == .notDetermined }
+    /// The walk iOS was last asked about as Virt came forward, this launch (`asksOnReturn`).
+    public private(set) var askedOnReturn: String?
+
+    /// A walk that's going (`walk`, its id; nil with none) while iOS says "never asked" (an Allow Once that ran out
+    /// while Virt was gone): iOS is asked as Virt comes forward, the only time it shows its question, and only once
+    /// for that walk this launch, so iOS's alert can never come straight back after each Cancel (Location Services
+    /// off for the whole phone). The walk carries on either way.
+    public mutating func asksOnReturn(walk: String?, auth: WalkAuth) -> Bool {
+        guard let walk, auth == .notDetermined, askedOnReturn != walk else { return false }
+        askedOnReturn = walk
+        return true
+    }
 
     /// The page stopped the walk it was waiting to start, or the person left (sign-out): nobody waits any more.
     public mutating func cancel(id: String? = nil) {

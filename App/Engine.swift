@@ -937,8 +937,10 @@ extension Engine {
     }
 
     /// Virt came forward (VirtCore's WalkAsk). A start still waiting for iOS: its answer is read again, and once more
-    /// 2 seconds on; still unanswered then (he left during the question, or iOS showed none), the page hears the
-    /// 0-second `denied` instead of waiting forever. A walk going with location unanswered: iOS is asked.
+    /// 2 seconds on; still unanswered then with Virt in front (he left during the question, or iOS showed none), the
+    /// page hears the 0-second `denied` instead of waiting forever. Virt not in front then (iOS put its question up
+    /// again, or he left again): it keeps waiting, for the answer or the next time Virt comes forward. A walk going
+    /// with location unanswered: iOS is asked, once for that walk this launch.
     func walkCameForward() {
         if walkAsk.asking {
             let step = walkAsk.cameForward(auth: walkTracker.auth)
@@ -947,12 +949,13 @@ extension Engine {
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(WalkAsk.recheckAfter * 1_000_000_000))
                     guard let self, self.walkAsk.waiting == id else { return }
-                    self.walkStep(self.walkAsk.recheck(auth: self.walkTracker.auth))
+                    let inFront = UIApplication.shared.applicationState == .active
+                    self.walkStep(self.walkAsk.recheck(auth: self.walkTracker.auth, inFront: inFront))
                 }
             } else {
                 walkStep(step)
             }
-        } else if WalkAsk.asksOnReturn(walkActive: walk?.active == true, auth: walkTracker.auth) {
+        } else if walkAsk.asksOnReturn(walk: walk?.active == true ? walk?.id : nil, auth: walkTracker.auth) {
             walkTracker.ask()
             refresh()
         }

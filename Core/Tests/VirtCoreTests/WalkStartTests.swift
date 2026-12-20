@@ -102,6 +102,28 @@ final class WalkStartTests: XCTestCase {
         XCTAssertGreaterThan(WalkAsk.recheckAfter, 1)
     }
 
+    /// iOS put its question up again as Virt came back (Virt isn't in front at the second look): it keeps waiting,
+    /// and the answer, or the next time Virt comes forward, settles it. One denied at most.
+    func testTheSecondLookGivesUpOnlyWithVirtInFront() {
+        var a = WalkAsk()
+        _ = a.start(id: "walk:1", auth: .notDetermined)
+        XCTAssertEqual(a.cameForward(auth: .notDetermined), .recheck)
+        XCTAssertEqual(a.recheck(auth: .notDetermined, inFront: false), .wait)
+        XCTAssertTrue(a.asking, "still waiting for iOS")
+        XCTAssertEqual(a.answer(auth: .allowed), .start, "then Allow starts it")
+        XCTAssertFalse(a.asking)
+        // not in front, then in front again with still no answer: the next coming forward gives up
+        _ = a.start(id: "walk:2", auth: .notDetermined)
+        XCTAssertEqual(a.cameForward(auth: .notDetermined), .recheck)
+        XCTAssertEqual(a.recheck(auth: .notDetermined, inFront: false), .wait)
+        XCTAssertEqual(a.cameForward(auth: .notDetermined), .recheck)
+        XCTAssertEqual(a.recheck(auth: .notDetermined, inFront: true), .refuse)
+        XCTAssertEqual(a.recheck(auth: .notDetermined, inFront: true), .wait, "one denied")
+        // an answer read at the second look counts in front or not
+        _ = a.start(id: "walk:3", auth: .notDetermined)
+        XCTAssertEqual(a.recheck(auth: .denied, inFront: false), .refuse)
+    }
+
     func testComingForwardWithTheAnswerStartsOrRefuses() {
         var a = WalkAsk()
         _ = a.start(id: "walk:1", auth: .notDetermined)
@@ -121,12 +143,19 @@ final class WalkStartTests: XCTestCase {
         XCTAssertEqual(a.cameForward(auth: .notDetermined), .wait)
     }
 
-    /// An Allow Once that ran out under a walk that's going: asked as Virt comes forward, only then.
+    /// An Allow Once that ran out under a walk that's going: asked as Virt comes forward, only then, and once for that
+    /// walk this launch (with Location Services off for the whole phone, iOS's alert would otherwise come straight back
+    /// after each Cancel).
     func testAWalkGoingWithLocationUnansweredAsksOnReturn() {
-        XCTAssertTrue(WalkAsk.asksOnReturn(walkActive: true, auth: .notDetermined))
-        XCTAssertFalse(WalkAsk.asksOnReturn(walkActive: false, auth: .notDetermined), "never with no walk")
-        XCTAssertFalse(WalkAsk.asksOnReturn(walkActive: true, auth: .allowed))
-        XCTAssertFalse(WalkAsk.asksOnReturn(walkActive: true, auth: .denied))
+        var a = WalkAsk()
+        XCTAssertFalse(a.asksOnReturn(walk: nil, auth: .notDetermined), "never with no walk")
+        XCTAssertFalse(a.asksOnReturn(walk: "walk:1", auth: .allowed))
+        XCTAssertFalse(a.asksOnReturn(walk: "walk:1", auth: .denied))
+        XCTAssertFalse(a.asksOnReturn(walk: "walk:1", auth: .restricted))
+        XCTAssertTrue(a.asksOnReturn(walk: "walk:1", auth: .notDetermined))
+        XCTAssertFalse(a.asksOnReturn(walk: "walk:1", auth: .notDetermined), "once for that walk: never a loop")
+        XCTAssertTrue(a.asksOnReturn(walk: "walk:2", auth: .notDetermined), "a later walk is asked")
+        XCTAssertFalse(a.asking, "never a waiting start")
     }
 
     /// A walk being over (an older finished walk answered, the 30-minute cleanup) never drops a start that's waiting

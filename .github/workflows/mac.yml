@@ -78,7 +78,7 @@ jobs:
           xcodebuild -project Virt.xcodeproj -scheme Virt -configuration Debug \
             -destination "id=$UDID" -derivedDataPath build -resultBundlePath build/ui.xcresult \
             -parallel-testing-enabled NO $sel \
-            CODE_SIGNING_ALLOWED=NO test 2>&1 | grep -E "Test (Case|Suite)|error:|failed|XCTAssert|\*\* TEST|\*\* BUILD|Executed" | tail -80
+            CODE_SIGNING_ALLOWED=NO test 2>&1 | grep -E "Test (Case|Suite)|error:|failed|XCTAssert|\*\* TEST|\*\* BUILD|Executed" | tail -160
           echo "test_s=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
       - name: Why tests failed (the result bundle's failure messages)
         if: always()
