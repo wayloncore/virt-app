@@ -1,9 +1,11 @@
-# VirtCore's tests on Linux (free and quick): every push that changes Core/. The Mac run tests it again.
+# VirtCore's tests on Linux (cheap and quick): every push that changes Core/. A changed Mac run (mac.yml) calls it when
+# no run here has passed the same Core/ tree; a full Mac run tests Core on the Mac too.
 name: Core tests (Linux)
 on:
   push:
     paths: ["Core/**", ".github/workflows/core.yml"]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:

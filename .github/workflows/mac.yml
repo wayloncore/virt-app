@@ -1,28 +1,86 @@
-# The batched Mac run: VirtCore's tests, the build (app + timer extension), the UI tests in the iPhone simulator, and
-# screenshots printed into the log (a cloud session can read job logs but not artifact downloads). One run per
-# finished piece, not per change: start it by hand (Actions -> Mac build -> Run workflow, or the REST dispatch), or
-# put [mac] in a pushed commit's message.
+# The batched Mac run, planned on Linux first so Mac minutes (10 times Linux's price) go only to what a change can
+# affect. One run per finished piece, not per change: start it by hand (Actions -> Mac build -> Run workflow, or the REST
+# dispatch), or put [mac] (or [mac full]) in a pushed commit's message. Nothing else starts it.
+#
+# Scopes (scripts/mac_plan.py works out the plan; .github/ui-test-map.json maps files to UI tests):
+# - changed (the default; [mac]): builds once and runs the UI tests mapped to the files changed since the last green
+#   run that passed every UI test (a full run, or a changed run that planned them all) or the branch point from
+#   post-119, plus the smoke test. VirtCore's tests run on Linux, and only when core.yml hasn't passed this exact Core/
+#   tree. A change only to docs, scripts or Core/ needs no Mac: the run ends on Linux with "No Mac run needed".
+# - full ([mac full], or scope: full): everything, as before, VirtCore's tests on the Mac too. Once before a TestFlight
+#   build.
+# - only (the `only` input): exactly those UI tests.
+# Screenshots are printed into the log between BEGIN-SHOT and END-SHOT (a cloud session can read job logs but not
+# artifact downloads).
 name: Mac build
+run-name: >-
+  Mac build: ${{ github.event_name == 'workflow_dispatch' && (inputs.only != '' && 'only' || inputs.scope || 'changed')
+  || (contains(github.event.head_commit.message, '[mac full]') && 'full'
+  || (contains(github.event.head_commit.message, '[mac]') && 'changed' || 'not asked')) }} · ${{ github.ref_name }}
 on:
   workflow_dispatch:
     inputs:
+      scope:
+        description: "changed: the UI tests mapped to what changed, and the smoke test. full: everything (once before a TestFlight build)"
+        type: choice
+        options: [changed, full]
+        default: changed
       only:
-        description: "Run only these UI tests (xcodebuild -only-testing values, space-separated; empty runs them all)"
+        description: "Run only these UI tests (xcodebuild -only-testing values, space-separated); overrides scope"
         required: false
         default: ""
   push:
 permissions:
   contents: read
+  actions: read
 jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac]') || contains(github.event.head_commit.message, '[mac full]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mac: ${{ steps.plan.outputs.mac }}
+      scope: ${{ steps.plan.outputs.scope }}
+      only: ${{ steps.plan.outputs.only }}
+      core: ${{ steps.plan.outputs.core }}
+      count: ${{ steps.plan.outputs.count }}
+      label: ${{ steps.plan.outputs.label }}
+    env:
+      SCOPE: ${{ github.event_name == 'workflow_dispatch' && (inputs.scope || 'changed') || (contains(github.event.head_commit.message, '[mac full]') && 'full' || 'changed') }}
+      ONLY: ${{ inputs.only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the diff since the branch point or the last green run of every UI test
+      - name: The map's own checks (a stale map fails here, on Linux, before any Mac minute)
+        if: env.SCOPE == 'changed' && env.ONLY == ''
+        run: python3 -I -m unittest discover -s scripts -p 'test_mac_plan.py'
+      - id: plan
+        name: Plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/mac_plan.py --scope "$SCOPE" --only "$ONLY"
+
+  core:
+    needs: plan
+    if: needs.plan.outputs.core == 'true'
+    uses: ./.github/workflows/core.yml
+
   simulator:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac]')
+    needs: plan
+    if: needs.plan.outputs.mac == 'true'
+    # the name says "every UI test" when the plan ran them all: mac_plan.py then counts a green run as a base
+    name: "Mac: build and UI tests (${{ needs.plan.outputs.scope }}, ${{ needs.plan.outputs.label }})"
     # on the job, not the workflow: a push without [mac] must not cancel a Mac run that's going
     concurrency:
       group: mac-build-${{ github.ref }}
       cancel-in-progress: true
     runs-on: macos-15
-    # the full UI suite ran about 33 minutes on Dec 16; the friends tests add about 2 (Dec 17), push's about 3 (Dec 18)
+    # the full UI suite ran about 29 minutes of tests in a 38-minute job on Dec 20 (run 293)
     timeout-minutes: 55
+    env:
+      SCOPE: ${{ needs.plan.outputs.scope }}
+      ONLY: ${{ needs.plan.outputs.only }}
     steps:
       - uses: actions/checkout@v7
       - name: Versions
@@ -31,15 +89,18 @@ jobs:
           X=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)
           [ -n "$X" ] && sudo xcode-select -s "$X"
           sw_vers; xcodebuild -version; swift --version
-      - name: VirtCore tests (no UI)
+          echo "PLAN scope=$SCOPE tests=${{ needs.plan.outputs.count }} only=${ONLY:-(every UI test)}"
+      - name: VirtCore tests (no UI; full only, Linux covers the rest)
+        if: env.SCOPE == 'full'
         run: |
           t=$(date +%s); set -o pipefail
           cd Core && swift test 2>&1 | grep -E "error:|failed|Executed|passed|XCTAssert" | tail -30
           echo "core_s=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
-      - name: Training's screens for the app to embed (none until the website side is live)
+      - name: Training's screens for the app to embed (full only)
+        if: env.SCOPE == 'full'
         run: |
-          # The UI tests use their own tiny bundle (-uitest-bundle) and never read this one, so a problem on the
-          # site only warns here. The TestFlight build is the strict one.
+          # The UI tests use their own tiny bundle (-uitest-bundle) and never read this one, so a changed run builds
+          # without it and a problem on the site only warns here. The TestFlight build is the strict one.
           python3 scripts/fetch_bundle.py || {
             echo "::warning::fetch_bundle.py failed; this run builds with no embedded bundle"
             find App/Bundle -mindepth 1 ! -name .gitkeep -delete
@@ -47,9 +108,8 @@ jobs:
           echo "BUNDLE-FILES $(find App/Bundle -type f ! -name .gitkeep | wc -l | tr -d ' ')"
       - name: Generate the Xcode project
         run: brew install xcodegen >/dev/null && xcodegen generate
-      - name: Pick and boot an iPhone simulator (one with a Dynamic Island)
+      - name: Build once for testing (an iPhone simulator with a Dynamic Island boots meanwhile)
         run: |
-          t=$(date +%s)
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json,sys,re
           d=json.load(sys.stdin)["devices"]
@@ -64,11 +124,37 @@ jobs:
                       if best is None or k>best[0]: best=(k,x["udid"],x["name"],rt)
           print(best[1]); print(best[2],best[3],file=sys.stderr)')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
-          echo "boot_s=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
-      - name: Build and run the UI tests
-        env:
-          ONLY: ${{ github.event.inputs.only }}
+          # its first boot spends a minute or more on data migration: it runs while the build does
+          t=$(date +%s)
+          ( xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b ) > "$RUNNER_TEMP/boot.log" 2>&1 &
+          BOOT=$!
+          set -o pipefail
+          xcodebuild -project Virt.xcodeproj -scheme Virt -configuration Debug \
+            -destination "id=$UDID" -derivedDataPath build -resultBundlePath build/build.xcresult \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build-for-testing 2>&1 \
+            | grep -E "error:|\*\* TEST BUILD|\*\* BUILD" | tail -60
+          echo "build_s=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
+          w=$(date +%s)
+          wait $BOOT || { cat "$RUNNER_TEMP/boot.log"; echo "::error::the simulator didn't boot"; exit 1; }
+          # and until iOS says the boot is complete (bootstatus -b can return "already booted" before it is)
+          xcrun simctl bootstatus "$UDID" >> "$RUNNER_TEMP/boot.log" 2>&1
+          grep -v -E "^\s*$|Waiting on|Reason:|Migration Elapsed" "$RUNNER_TEMP/boot.log" | tail -6
+          echo "boot_wait_s=$(( $(date +%s) - w ))" >> "$GITHUB_ENV"
+      - name: Warm up (one launch with a stand-in page, as a full run's first tests used to do for the rest)
+        # A fresh simulator's first app launch and first web view are slow: on Dec 20 the smoke test, run first on a
+        # just-booted simulator, didn't see its page in time (run 50632086226; it's third in a full run, after two
+        # tests with long waits). This launch pays that cost before any test's clock starts.
+        run: |
+          t=$(date +%s)
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Virt.app
+          SIMCTL_CHILD_VIRT_TEST_HTML='<!doctype html><meta name="viewport" content="width=device-width"><body style="background:#09090a;color:#f4eee2;font:17px -apple-system"><p>Warming up</p></body>' \
+            xcrun simctl launch "$UDID" com.tyleralocke.virt -uitest -uitest-reset
+          sleep 25
+          mkdir -p "$HOME/virt-shots"
+          xcrun simctl io "$UDID" screenshot "$HOME/virt-shots/warm-up.png" >/dev/null 2>&1 || true
+          xcrun simctl terminate "$UDID" com.tyleralocke.virt || true
+          echo "warm_s=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
+      - name: UI tests (the build above, not built again)
         run: |
           t=$(date +%s)
           set -o pipefail
@@ -78,7 +164,7 @@ jobs:
           xcodebuild -project Virt.xcodeproj -scheme Virt -configuration Debug \
             -destination "id=$UDID" -derivedDataPath build -resultBundlePath build/ui.xcresult \
             -parallel-testing-enabled NO $sel \
-            CODE_SIGNING_ALLOWED=NO test 2>&1 | grep -E "Test (Case|Suite)|error:|failed|XCTAssert|\*\* TEST|\*\* BUILD|Executed" | tail -160
+            CODE_SIGNING_ALLOWED=NO test-without-building 2>&1 | grep -E "Test (Case|Suite)|error:|failed|XCTAssert|\*\* TEST|\*\* BUILD|Executed" | tail -160
           echo "test_s=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
       - name: Why tests failed (the result bundle's failure messages)
         if: always()
@@ -93,12 +179,14 @@ jobs:
       - name: Build errors in full (when the build failed)
         if: failure()
         run: |
-          [ -d build/ui.xcresult ] || exit 0
-          xcrun xcresulttool get build-results --path build/ui.xcresult --format json 2>/dev/null | python3 -c '
+          for r in build/build.xcresult build/ui.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool get build-results --path "$r" --format json 2>/dev/null | python3 -c '
           import json,sys
           try: s=json.load(sys.stdin)
           except Exception: sys.exit(0)
           for e in s.get("errors", [])[:40]: print("BUILD-ERROR", e.get("sourceURL","").split("/")[-1], "::", e.get("message"))' || true
+          done
       - name: Screenshots into the log
         if: always()
         run: |
@@ -110,10 +198,12 @@ jobs:
           path: |
             ~/virt-shots/
             build/ui.xcresult
+            build/build.xcresult
           retention-days: 14
       - name: Timing
         if: always()
         run: |
           total=$(( $(date +%s) - start ))
-          { echo "## Timing (seconds)"; echo "core tests: ${core_s:-?}, boot: ${boot_s:-?}, build + UI tests: ${test_s:-?}, job steps total: $total"; } >> "$GITHUB_STEP_SUMMARY"
-          echo "TIMING core=${core_s:-?} boot=${boot_s:-?} test=${test_s:-?} total=$total"
+          { echo "## Timing (seconds), scope $SCOPE, ${{ needs.plan.outputs.count }} UI tests"
+            echo "core tests: ${core_s:-skipped}, build: ${build_s:-?}, then waiting for the simulator: ${boot_wait_s:-?}, warm-up: ${warm_s:-?}, UI tests: ${test_s:-?}, job steps total: $total"; } >> "$GITHUB_STEP_SUMMARY"
+          echo "TIMING scope=$SCOPE tests=${{ needs.plan.outputs.count }} core=${core_s:-skipped} build=${build_s:-?} boot_wait=${boot_wait_s:-?} warm=${warm_s:-?} test=${test_s:-?} total=$total"
