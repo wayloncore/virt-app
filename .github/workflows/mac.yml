@@ -5,9 +5,8 @@
 # Scopes (scripts/mac_plan.py works out the plan; .github/ui-test-map.json maps files to UI tests):
 # - changed (the default; [mac]): builds once and runs the UI tests mapped to the files changed since the last green
 #   run that passed every UI test (a full run, or a changed run that planned them all) or the branch point from
-#   post-119, plus the smoke test. VirtCore's tests run on Linux, and only when
-#   core.yml hasn't passed this exact Core/ tree. A change only to docs, scripts or Core/ needs no Mac: the run ends on
-#   Linux with "No Mac run needed".
+#   post-119, plus the smoke test. VirtCore's tests run on Linux, and only when core.yml hasn't passed this exact Core/
+#   tree. A change only to docs, scripts or Core/ needs no Mac: the run ends on Linux with "No Mac run needed".
 # - full ([mac full], or scope: full): everything, as before, VirtCore's tests on the Mac too. Once before a TestFlight
 #   build.
 # - only (the `only` input): exactly those UI tests.
@@ -52,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # the diff since the branch point or the last green full run
+          fetch-depth: 0  # the diff since the branch point or the last green run of every UI test
       - name: The map's own checks (a stale map fails here, on Linux, before any Mac minute)
         if: env.SCOPE == 'changed' && env.ONLY == ''
         run: python3 -I -m unittest discover -s scripts -p 'test_mac_plan.py'
