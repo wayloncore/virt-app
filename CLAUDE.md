@@ -64,8 +64,10 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   Walk or run (Dec 18, 2026) changes nothing here: the route and location are processed and kept on the phone only
   (not "collected"). The map's tiles come from Apple through MapKit: to draw a map, the phone asks Apple's map service
   for the area on screen, as every app with an Apple map does; Virt sends Apple nothing else.
-  Friends' push token (Dec 18, 2026) isn't declared yet: whether to add Identifiers → Device ID is Tyler's call, in
-  `docs/push-2026-12.md` ("For Tyler to review").
+  Friends' push token (Dec 18, 2026) is declared as Identifiers → Device ID in the app's manifest (Tyler, Dec 20, 2026:
+  linked, App Functionality, not tracking). The App Privacy answer in App Store Connect is Tyler's to add, when a build
+  with Friends' push goes to the App Store; until then the manifest is ahead of the published answers on purpose
+  (`docs/push-2026-12.md`, "For Tyler to review").
 - The web view is bound to Training's domains (Info.plist `WKAppBoundDomains`, the same list as
   `Navigation.appBoundDomains`; six of iOS's ten since build 120: app.virtstrength.com, and train.time2play.live for the
   one hidden flush only, below), which is what lets Training's service worker run in the app. tyleralocke.com and the
