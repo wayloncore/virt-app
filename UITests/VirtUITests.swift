@@ -1361,6 +1361,8 @@ final class VirtUITests: XCTestCase {
         while Date() < end { if took() { return }; usleep(200_000) }
         if took() { return }
         print("Test Case note: \(name) took a second tap (the first didn't take in 5 s)")
+        // and a picture, which the Mac run always prints into its log (the note line alone was never seen to print)
+        shot("retap-\(name.replacingOccurrences(of: " ", with: "-"))")
         e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
