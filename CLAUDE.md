@@ -78,8 +78,10 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   messages count only from the main frame on the door's Training origin (`Navigation.isTrainingOrigin`).
 - `App/Bundle/`: Training's screens for the build to embed (filled by `scripts/fetch_bundle.py`; see the bundle below).
 - `UITests/`: run in the iPhone simulator. `project.yml`: the XcodeGen spec (the project file isn't kept).
-- `.github/workflows/mac.yml`: the batched Mac run (VirtCore tests, build, UI tests, screenshots printed into the log).
-  `core.yml`: VirtCore's tests on Linux on every push that changes `Core/` (free, about a minute).
+- `.github/workflows/mac.yml`: the batched Mac run, planned on Linux first (`scripts/mac_plan.py`,
+  `.github/ui-test-map.json`; scopes `changed` and `full`, see Testing): build, UI tests, screenshots printed into the
+  log. `core.yml`: VirtCore's tests on Linux on every push that changes `Core/` (cheap, about a minute); a changed Mac
+  run calls it when it hasn't passed the same `Core/` tree.
 - `.github/workflows/testflight.yml`: a Linux readiness check (secrets set, both App IDs registered, Sign in with Apple,
   Associated Domains and Push Notifications on for the app's App ID, the App Store Connect app there), then the signed
   build uploaded to TestFlight and the internal testing group (the archive fails unless the app is signed with
@@ -187,7 +189,7 @@ The plan and the contract with the website are wayloncore/tyleralocke#822. The r
 - **Where it comes from:** the website's build lists every file its four pages need in
   `https://app.virtstrength.com/app/manifest.json` (sizes and SHA-256s; builds up to 119 read the same bytes at
   train.time2play.live). The website's release that adds app.virtstrength.com must be live before a build is made.
-  `scripts/fetch_bundle.py` runs in testflight.yml and mac.yml before the project is generated, checks every file, and
+  `scripts/fetch_bundle.py` runs in testflight.yml and mac.yml's full scope before the project is generated, checks every file, and
   fills `App/Bundle/` (`manifest.json` and `files/<path>`; only its `.gitkeep` is in git), which the app embeds as a
   folder. A 404 for the manifest means no bundle, except in testflight.yml, which runs it with `--require`: there a
   404, no answer or a wrong hash fails the build. The Mac run only warns and builds without one.
@@ -587,10 +589,33 @@ the same contract in its docs/kinetic/bridge.md). All additive:
 
 ## Testing
 - **Linux:** `core.yml` runs on push. Locally, if Swift is installed: `cd Core && swift test`.
-- **Mac (GitHub runner):** one run per finished piece, never per change. Start it with the REST dispatch
-  (`gh api -X POST repos/wayloncore/virt-app/actions/workflows/mac.yml/dispatches -f ref=<branch>`) or `[mac]` in a
-  pushed commit's message. Screenshots come back as base64 between `BEGIN-SHOT name` and `END-SHOT` in the job log.
-  Report how many runs and minutes each session used.
+- **Mac (GitHub runner; Tyler pays for its minutes, 10 times Linux's price):** `mac.yml` plans on Linux first
+  (`scripts/mac_plan.py`, the map `.github/ui-test-map.json`), then spends Mac minutes only on what the plan needs.
+  - **`changed`, once per finished piece** (the default): one build, then the UI tests mapped to the files changed
+    since the last green `full` run or the branch point from post-119, plus the smoke test
+    (`testAFreshLaunchGoesStraightIntoTraining`). Changed lines of `UITests/VirtUITests.swift` run the tests they're in
+    and the tests that use a changed helper or stand-in page; `App/Engine.swift` and `App/ShellController.swift` go by
+    section (their MARK lines); a file with no rule runs everything. VirtCore's tests run on Linux, only when core.yml
+    hasn't passed the same `Core/` tree. Start it with
+    `gh api -X POST repos/wayloncore/virt-app/actions/workflows/mac.yml/dispatches -f ref=<branch>` or `[mac]` in a
+    pushed commit's message.
+  - **`full`, once before a TestFlight build** (and whenever a changed run isn't enough): everything, as the Mac run
+    always did, VirtCore's tests on the Mac and the embedded bundle included. `-f "inputs[scope]=full"` on the dispatch,
+    or `[mac full]` in a pushed commit's message. A green full run is also a checkpoint: later changed runs on that line
+    compare with it.
+  - **`only`**: `-f "inputs[only]=VirtUITests/VirtUITests/<test> ..."` runs exactly those (a flaky test again).
+  - **Never start a Mac run for a change only to docs, `scripts/` or `Core/`**: Linux covers them, and the plan ends a
+    run like that on Linux ("No Mac run needed") anyway. A `Core/` change's app side is built and tested with the next
+    app change's Mac run, and by the full run before TestFlight.
+  - The tags start runs from any pushed commit message, so write `[mac]` or `[mac full]` in a message only to start one
+    (never in passing, never in a PR's title or description, which can become the merge commit's message).
+  - A new UI test goes in a group in the map, and a new app file gets a rule (until then it runs everything). The plan
+    job checks the map first (`python3 -I -m unittest discover -s scripts -p 'test_mac_plan.py'`, also locally): a
+    test in no group or a section line that moved fails it there, on Linux. `python3 scripts/mac_plan.py --explain
+    --base <a> --head <b>` prints the plan for any diff.
+  - Screenshots come back as base64 between `BEGIN-SHOT name` and `END-SHOT` in the job log; the job's last line,
+    `TIMING`, has the scope, the test count and the build, simulator and test seconds. Report how many runs and
+    minutes each session used.
 - The UI tests can't sign in to the studio (Access sends a one-time PIN by email), so they check that the sign-in
   opens inside the app, and test the bridge with a stand-in page that talks exactly like Training. The test build
   (Debug, `-uitest`) shows a status line and command buttons; Release builds have neither. Each test's launch waits
