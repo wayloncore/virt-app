@@ -135,7 +135,7 @@ final class VirtUITests: XCTestCase {
     func testNoStudioSignInOnceAppleOpenedHisTraining() {
         let app = launch(args: ["-uitest-door-none", "-uitest-studio-used", "-uitest-owner-opened"])
         XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 15))
-        XCTAssertEqual(app.staticTexts["welcome-line"].label, "Strength is a virtue. Earn it daily.")
+        XCTAssertEqual(app.staticTexts["welcome-line"].label, "Strength is a virtue. Earn it.")
         XCTAssertTrue(app.images["virt-word"].exists, "the flat cream VIRT wordmark (Dec 4)")
         XCTAssertTrue(app.buttons["apple-sign-in"].exists || app.buttons["Sign in with Apple"].exists)
         XCTAssertFalse(app.buttons["door-tyler"].exists, "no studio sign-in once Apple has opened his Training")
