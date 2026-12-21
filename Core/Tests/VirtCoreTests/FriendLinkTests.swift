@@ -229,6 +229,17 @@ final class FriendLinkTests: XCTestCase {
     /// page has spoken (a held link may go to it, after the next commit) and nothing more. It never reaches the board,
     /// where any message is a sign of the workout (lastMessageAt: the screen kept awake, LiveWorkout, the Live Activity
     /// between sets), and it's never proof a bundle works.
+    /// The page's `shown` (Dec 20, 2026): a signed-in screen drew, so the bundle works (someone with no plan sends no
+    /// `today`). The shell counts it as healthy right after `ready`, before anything reaches the board.
+    func testShownProvesTheBundleWorks() throws {
+        XCTAssertTrue(BridgeMessage.isShown(object: ["type": "shown"]))
+        XCTAssertFalse(BridgeMessage.isShown(object: ["type": "ready"]))
+        XCTAssertFalse(BridgeMessage.isShown(object: "shown"))
+        XCTAssertFalse(BridgeMessage.isReady(object: ["type": "shown"]))
+        let shell = try XCTUnwrap(source("App/ShellController.swift"), "the app's sources aren't next to the package")
+        XCTAssertNotNil(shell.range(of: "if BridgeMessage.isShown(object: body) { shell.pageHealthy(); return shell.pagePosted() }"))
+    }
+
     func testThePagesReadyOnlySaysItSpoke() throws {
         XCTAssertTrue(BridgeMessage.isReady(object: ["type": "ready"]))
         XCTAssertTrue(BridgeMessage.isReady(object: ["type": "ready", "links": true]), "extra fields don't matter")

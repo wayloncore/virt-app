@@ -1632,6 +1632,8 @@ final class BridgeHandler: NSObject, WKScriptMessageHandler {
         // BridgeMessage.isReady): never the board (no sign of the workout: no screen awake, no live workout) and never
         // proof a bundle works
         if BridgeMessage.isReady(object: body) { return shell.pagePosted() }
+        // a signed-in screen has drawn (`shown`, Dec 20): proof the bundle works, nothing else (BridgeMessage.isShown)
+        if BridgeMessage.isShown(object: body) { shell.pageHealthy(); return shell.pagePosted() }
         // the You tab's settings, sign out and Delete account (VirtCore's AppRequest): a bad key or value is ignored,
         // and none of these ever goes to the Engine
         if AppRequest.isRequest(object: body) {
