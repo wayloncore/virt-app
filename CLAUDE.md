@@ -151,7 +151,7 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
   no Virt accounts. Only the server's `deleted: true` is a delete (`DeleteAnswer`); a 503 says the account wasn't
   deleted and offers Try again. Account calls never follow a redirect (`NoRedirects`).
 - The first screen (Tyler, Nov 23; rebranded Dec 2026): pure black, the flat cream VIRT wordmark (`VirtWord`, cropped
-  from `docs/brand/virt-wordmark-flat.svg`; never re-letter it), "Strength is a virtue. Earn it daily.", Sign in with
+  from `docs/brand/virt-wordmark-flat.svg`; never re-letter it), "Strength is a virtue. Earn it.", Sign in with
   Apple at the bottom, and "For ages 13 and up. Terms · Privacy" (virtstrength.com/terms and /privacy since Dec 5;
   SwiftUI links, so they open in Safari). With a friend's link waiting for the sign-in and nothing else to say, it says
   "Sign in to add your friend." (Dec 17, 2026). **The studio's Cloudflare sign-in is gone from Virt

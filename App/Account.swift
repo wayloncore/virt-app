@@ -388,7 +388,7 @@ struct DoorsView: View {
                 .frame(maxWidth: 440)
                 .accessibilityLabel("Virt")
                 .accessibilityIdentifier("virt-word")
-            Text("Strength is a virtue. Earn it daily.")
+            Text("Strength is a virtue. Earn it.")
                 .font(.title3.weight(.medium)).foregroundStyle(.white.opacity(0.82))
                 .multilineTextAlignment(.center)
                 .padding(.top, 14)
