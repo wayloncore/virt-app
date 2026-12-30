@@ -209,6 +209,7 @@ import VirtCore
         render(found.route, r) { [weak self] data, real in
             if let data, real {
                 try? data.write(to: cache, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                try? FileManager.default.removeItem(at: found.folder.appendingPathComponent(RoutePlan.jaggedPictureName(r)))
             }
             if data != nil { self?.served += 1 } else { self?.refused += 1 }
             done(data)
@@ -266,7 +267,7 @@ import VirtCore
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
-        let coords = route.points.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
+        let coords = route.line.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
         let width = RouteStyle.lineWidth(forPictureWidth: size.width)
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             if let base {

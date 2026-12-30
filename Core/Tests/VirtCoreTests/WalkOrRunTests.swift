@@ -478,7 +478,7 @@ final class WalkOrRunTests: XCTestCase {
         XCTAssertEqual(RoutePicture.request(u("virt-app://route/walk_1795021200.png"))?.width, 780)
         XCTAssertEqual(RoutePicture.request(u("virt-app://route/walk_1795021200.png?w=320"))?.height, 213)
         XCTAssertEqual(RoutePlan.pictureName(RoutePicture.Request(id: "walk_1795021200", theme: .dark, width: 780, height: 520)),
-                       "walk_1795021200.dark.780x520.png")
+                       "walk_1795021200.dark.780x520.smooth.png")
         for bad in ["virt-app://route/walk_1795021200.jpg", "virt-app://route/walk:1795.png", "virt-app://route/short.png",
                     "virt-app://route/a/walk_1795021200.png", "virt-app://route/walk_1795021200.png?theme=gray",
                     "virt-app://route/walk_1795021200.png?w=100", "virt-app://route/walk_1795021200.png?w=2000",

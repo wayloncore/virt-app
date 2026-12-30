@@ -76,6 +76,11 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public static let maxSpeed: Double = 7
     public static let paceWindow: Double = 200
     public static let quietLimit: TimeInterval = 30 * 60
+    /// While paused, GPS is turned down (App/Walks.swift) and may say nothing for long, so quiet takes longer.
+    public static let pausedQuietLimit: TimeInterval = 2 * 60 * 60
+    /// Core Location's distance filter, in meters: a fix comes only after a move this big (Dec 29, 2026, for the
+    /// battery: about half the wake-ups at a walk, with the distance as good; `testTheDistanceFilterKeepsTheDistance`).
+    public static let leastMove: Double = 3
     /// A fix more than this far ahead of the phone's clock is refused.
     public static let clockSlack: TimeInterval = 5
     /// After a gap this long, a jump that's too fast starts again from the new fix instead of being dropped.
@@ -170,7 +175,8 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         guard fix.at.timeIntervalSince(now) <= Self.clockSlack, fix.at.timeIntervalSince(startedAt) >= -Self.clockSlack else { return false }
         if let last = lastFixAt, fix.at <= last { return false }  // out of order, or the same one twice
         lastFixAt = fix.at
-        lastAccuracy = fix.accuracy
+        // paused, GPS is turned down on purpose: a rough fix then says nothing about the signal
+        if state == .running { lastAccuracy = fix.accuracy }
         lastSignAt = max(lastSignAt, min(now, fix.at))
         // rule 1: a fix vaguer than 30 m is dropped
         guard state == .running, fix.accuracy <= Self.maxAccuracy else { return false }
@@ -369,19 +375,23 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         return Int(p)
     }
 
-    /// "good" (a fix within 15 s, 20 m or better), "weak" (one within a minute), "none".
+    /// "good" (a fix within 15 s, 20 m or better), "weak" (one within a minute), "none". Paused, or standing still (the
+    /// pedometer works and has counted no step since the last fix), no fix is expected (`leastMove`), so the last one's
+    /// accuracy stands.
     public func accuracy(now: Date) -> String {
         guard let at = lastFixAt, let acc = lastAccuracy else { return "none" }
         let age = now.timeIntervalSince(at)
+        let stepped = lastStepAt(before: now)
+        if state == .paused || (stepped.map { $0 <= at } ?? false) { return acc <= 20 ? "good" : "weak" }
         guard age <= 60 else { return "none" }
         return age <= 15 && acc <= 20 ? "good" : "weak"
     }
 
-    /// No fix and no button for `quietLimit`: the app ends it.
+    /// No fix and no button for `quietLimit` (`pausedQuietLimit` while paused): the app ends it.
     public func isQuiet(now: Date) -> Bool {
         guard state != .stopped else { return false }
         let since = now.timeIntervalSince(lastSignAt)
-        return since >= Self.quietLimit
+        return since >= (state == .paused ? Self.pausedQuietLimit : Self.quietLimit)
     }
 
     public var active: Bool { state != .stopped }
