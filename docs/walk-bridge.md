@@ -100,7 +100,7 @@ One clock at a time (VirtCore's `WalkRule`), so there's one Live Activity and on
 
 ## Measuring (for the page's copy)
 Accuracy first (Tyler, Dec 18). Location: best accuracy, fitness activity, **no distance filter** (every fix, with
-iOS's Doppler speed and course), While Using the App with the blue indicator while locked. Five plain rules
+iOS's Doppler speed and course), GPS turned down while paused (Dec 29, for the battery), While Using the App with the blue indicator while locked. Five plain rules
 (VirtCore's `WalkBoard.add`, `WalkFilter`):
 1. A fix worse than 30 m is dropped.
 2. A fix that would mean moving faster than 7 m/s beyond both fixes' accuracy is dropped as a jump; after 2 minutes
@@ -111,6 +111,9 @@ iOS's Doppler speed and course), While Using the App with the blue indicator whi
    stop keeps its place while the last steps are 15 s old or less, so a late pedometer update loses nothing.
 5. The distance moves on only once the smoothed position is farther from the last counted point than its own noise
    (at least 2 m), so corners and curves stay corners and curves.
+**The line drawn** (Dec 29; VirtCore's `RouteLine`: the live map, the picture and the full-screen map) is the kept route
+smoothed as it's drawn, about 8 m either way along it, so GPS wobble doesn't show as a zigzag. Drawing only: the kept points and the distance
+never change, older walks draw smooth too, the ends stay put, and a corner is rounded by about 5 m.
 Time is the clock's (start to now, less pauses), never a count of fixes. Steps: the phone's pedometer from the
 walk's start.
 
@@ -133,12 +136,12 @@ the fixes' noise. core.yml prints these with medians. A real walk is still the p
 
 ## When something goes wrong (nothing loses the walk)
 - **GPS lost** (a tunnel, 30 s to 10 min): the time runs on, the distance waits, then adds at most the straight line;
-  the line on the map joins the two ends with one straight piece. Over 30 minutes with no fix and no button: the quiet
+  the line on the map joins the two ends with one straight piece. Over 30 minutes with no fix and no button (2 hours while paused): the quiet
   rule ends it with what it had.
 - **Virt killed or the phone restarted** (iOS, a swipe, a dead battery): the walk file is written at least every 5
-  seconds while fixes come in (and at each pause, resume, unit and finish). Opened again, the walk carries on from it,
+  seconds (15 with Virt off the screen) while fixes come in (and at each pause, resume, unit and finish). Opened again, the walk carries on from it,
   its time counted from the start (the time Virt was gone included), the map back over Training; only up to the last
-  5 seconds of distance can be lost, and the gap adds at most the straight line. A file that can't be read is deleted,
+  5 to 15 seconds of distance can be lost, and the gap adds at most the straight line. A file that can't be read is deleted,
   never a crash. A dead phone records nothing while it's dead: with no power there's no GPS or clock to read; the
   walk picks up when it's back on (or offers Finish), and nothing measured before is lost.
 - **Locked, or another app in front:** tracking goes on (background location with the blue indicator, a background
