@@ -56,7 +56,7 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         manager.delegate = self
         manager.activityType = .fitness
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        // a fix only after a 3 m move: about half the wake-ups at a walk (VirtCore's `WalkBoard.leastMove`); the board's
+        // a fix only after a 2 m move: about half the wake-ups at a walk (VirtCore's `WalkBoard.leastMove`); the board's
         // own rules still decide what counts
         manager.distanceFilter = WalkBoard.leastMove
         // never paused by iOS: with While Using the App it doesn't start again by itself, and the rest of the walk is lost

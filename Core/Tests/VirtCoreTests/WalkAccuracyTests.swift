@@ -2,7 +2,7 @@ import XCTest
 @testable import VirtCore
 
 /// Accuracy first (Tyler, Dec 18: "the biggest thing is the accuracy"). Made-up walks are fed through the board exactly
-/// as the phone feeds it: through the 3 m distance filter (Dec 29), at irregular times (0.5 to 2 s), with iOS's Doppler speed and
+/// as the phone feeds it: through the 2 m distance filter (Dec 29), at irregular times (0.5 to 2 s), with iOS's Doppler speed and
 /// course and the pedometer's counts. The noise is GPS-like at the stated accuracy: per axis a standard deviation of
 /// accuracy / 1.5, mostly a drift that wanders (20 s) plus jitter. Three seeds each, all at Apple Park. A real walk is
 /// still the proof that counts; these show the rules hold up against noise as large as iOS says it can be.
@@ -256,7 +256,7 @@ final class WalkAccuracyTests: XCTestCase {
         }
     }
 
-    /// The 3 m distance filter (Dec 29, for the battery) keeps the distance: the median of 40 seeds within 1.5 points of
+    /// The 2 m distance filter (Dec 29, for the battery) keeps the distance: the median of 40 seeds within 1.5 points of
     /// every fix's, for laps, a run, a block and stop and go.
     func testTheDistanceFilterKeepsTheDistance() {
         let courses: [(String, (Double) -> (Double, Double, Double), Double, Double)] = [
