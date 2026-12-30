@@ -80,7 +80,7 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public static let pausedQuietLimit: TimeInterval = 2 * 60 * 60
     /// Core Location's distance filter, in meters: a fix comes only after a move this big (Dec 29, 2026, for the
     /// battery: about half the wake-ups at a walk, with the distance as good; `testTheDistanceFilterKeepsTheDistance`).
-    public static let leastMove: Double = 2
+    public static let leastMove: Double = 1.5
     /// A fix more than this far ahead of the phone's clock is refused.
     public static let clockSlack: TimeInterval = 5
     /// After a gap this long, a jump that's too fast starts again from the new fix instead of being dropped.
