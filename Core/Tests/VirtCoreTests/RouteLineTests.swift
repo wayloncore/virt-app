@@ -75,17 +75,14 @@ final class RouteLineTests: XCTestCase {
     }
 
     /// Paused, GPS is turned down: silence isn't a lost signal, and doesn't end the walk for 2 hours.
-    func testPausedAndStandingStillAreNotALostSignal() {
+    func testPausedIsNotALostSignal() {
         let t0 = Date(timeIntervalSince1970: 1_795_021_200)
         func s(_ n: Double) -> Date { t0.addingTimeInterval(n) }
         var w = WalkBoard(id: "walk_paused01", title: "Walk", now: t0)
         let fix = { (n: Double, acc: Double) in WalkFix(latitude: self.lat0 + 1.4 * n / self.k, longitude: self.lon0, accuracy: acc, at: s(n), speed: 1.4, speedAccuracy: 0.5) }
         for i in 0...20 { w.add(fix(Double(i), 5), now: s(Double(i))) }
-        XCTAssertEqual(w.accuracy(now: s(40)), "weak", "no pedometer: silence may be a lost signal")
-        w.setSteps(30, at: s(19))
-        XCTAssertEqual(w.accuracy(now: s(200)), "good", "standing still: no steps, no fix expected")
-        w.setSteps(60, at: s(199))
-        XCTAssertEqual(w.accuracy(now: s(200)), "none", "walking on with no fix: lost")
+        XCTAssertEqual(w.accuracy(now: s(40)), "weak", "running, silence may be a lost signal")
+        XCTAssertEqual(w.accuracy(now: s(200)), "none")
         w.pause(now: s(210))
         w.add(fix(220, 100), now: s(220))
         XCTAssertEqual(w.accuracy(now: s(220)), "good")

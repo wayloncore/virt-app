@@ -2,7 +2,7 @@ import XCTest
 @testable import VirtCore
 
 /// Accuracy first (Tyler, Dec 18: "the biggest thing is the accuracy"). Made-up walks are fed through the board exactly
-/// as the phone feeds it: through the 2 m distance filter (Dec 29), at irregular times (0.5 to 2 s), with iOS's Doppler speed and
+/// as the phone feeds it: no distance filter, every fix, at irregular times (0.5 to 2 s), with iOS's Doppler speed and
 /// course and the pedometer's counts. The noise is GPS-like at the stated accuracy: per axis a standard deviation of
 /// accuracy / 1.5, mostly a drift that wanders (20 s) plus jitter. Three seeds each, all at Apple Park. A real walk is
 /// still the proof that counts; these show the rules hold up against noise as large as iOS says it can be.
@@ -45,14 +45,13 @@ final class WalkAccuracyTests: XCTestCase {
     /// new steps, every 1.5 to 3.5 s, with 8% of its updates 10 to 13 s late (its own seeded draws, so the fixes are the
     /// same as without it). `afterFix` sees the board after each fix.
     func walk(_ path: (Double) -> (Double, Double, Double), seconds: Double, accuracy: Double, seed: Int,
-              gap: ClosedRange<Double>? = nil, cadence: Double = 1.8, speeds: Bool = true, noSpeed: Double = 0, leastMove: Double = WalkBoard.leastMove,
+              gap: ClosedRange<Double>? = nil, cadence: Double = 1.8, speeds: Bool = true, noSpeed: Double = 0,
               afterFix: ((Double, WalkBoard) -> Void)? = nil) -> WalkBoard {
         var w = WalkBoard(id: "walk_fixture", title: "Walk", now: t0, options: WalkStartOptions(unit: .km))
         var nz = Noise(accuracy: accuracy, seed: seed)
         var ped = Noise(accuracy: 1, seed: seed + 100_003)
         var nextStep = 1.5 + 2 * ped.u()
         var t = 0.0, stepCount = 0.0, last = 0.0, sent = 0
-        var delivered: (Double, Double)?
         while t <= seconds {
             let (n, e, v) = path(t)
             let dt = t - last
@@ -69,13 +68,8 @@ final class WalkAccuracyTests: XCTestCase {
                 if v > 0.3 { course = ((heading + 8 * h).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) }
             }
             let at = t0.addingTimeInterval(t)
-            let fix = WalkFix(latitude: lat0 + (n + a) / mpd, longitude: lon0 + (e + c) / mpdLon, accuracy: accuracy * (0.8 + 0.4 * nz.u()),
-                              at: at, speed: speed, speedAccuracy: speed == nil ? nil : sacc, course: course)
-            // Core Location's distance filter: only a fix that far from the last one delivered comes
-            if delivered.map({ hypot(n + a - $0.0, e + c - $0.1) >= leastMove }) ?? true {
-                delivered = (n + a, e + c)
-                w.add(fix, now: at)
-            }
+            w.add(WalkFix(latitude: lat0 + (n + a) / mpd, longitude: lon0 + (e + c) / mpdLon, accuracy: accuracy * (0.8 + 0.4 * nz.u()),
+                          at: at, speed: speed, speedAccuracy: speed == nil ? nil : sacc, course: course), now: at)
             stepCount += cadence * dt * (v > 0.3 ? 1 : 0)
             if t >= nextStep {
                 if Int(stepCount) > sent { sent = Int(stepCount); w.setSteps(sent, at: at) }
@@ -253,29 +247,6 @@ final class WalkAccuracyTests: XCTestCase {
                 percent(walk({ (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, seconds: 1_600 / 1.4, accuracy: acc, seed: seed, noSpeed: 0.2), 1_600)
             }.sorted()
             XCTAssertEqual(all[20], 0, accuracy: 5, "\(acc) m: median \(all[20]), \(all.first ?? 0)..\(all.last ?? 0)")
-        }
-    }
-
-    /// The 2 m distance filter (Dec 29, for the battery) keeps the distance: the median of 40 seeds within 1.5 points of
-    /// every fix's, for laps, a run, a block and stop and go.
-    func testTheDistanceFilterKeepsTheDistance() {
-        let courses: [(String, (Double) -> (Double, Double, Double), Double, Double)] = [
-            ("laps", { (self.track(1.4 * $0).0, self.track(1.4 * $0).1, 1.4) }, 1_600 / 1.4, 1_600),
-            ("run", { (self.track(3.5 * $0).0, self.track(3.5 * $0).1, 3.5) }, 4_000 / 3.5, 4_000),
-            ("block", { (self.block(1.4 * $0).0, self.block(1.4 * $0).1, 1.4) }, 800 / 1.4, 800),
-            ("stop and go", { t in
-                let c = t.truncatingRemainder(dividingBy: 90), k = (t / 90).rounded(.down)
-                return (k * 84 + 1.4 * min(c, 60), 0, c < 60 ? 1.4 : 0)
-            }, 899, 840),
-        ]
-        for acc in [5.0, 10.0] {
-            for (name, path, seconds, truth) in courses {
-                let median: (Double) -> Double = { least in
-                    (1...40).map { self.percent(self.walk(path, seconds: seconds, accuracy: acc, seed: $0, leastMove: least), truth) }.sorted()[20]
-                }
-                let every = median(0), filtered = median(WalkBoard.leastMove)
-                XCTAssertEqual(filtered, every, accuracy: 1.5, "\(name) at \(acc) m: \(filtered) against \(every)")
-            }
         }
     }
 

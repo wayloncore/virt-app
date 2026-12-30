@@ -232,7 +232,7 @@ and `openLocationSettings`, Virt answers `kinetic:walk` (meters, seconds, steps,
 worse than 30 m, drop jumps, one Kalman smoother with iOS's Doppler speed, moving or not by iOS's speed when it
 gives one, else by steps in the last 5 s, count only past the smoothed position's own noise; moving time from the clock, pace over the last 200 m,
 the 30-minute quiet rule, restore; `WalkTests`, `WalkAccuracyTests` with noise at the stated accuracy, whose numbers
-core.yml prints; the walk file is written at least every 5 s with Virt in front, 15 s away; a 2 m distance filter, GPS turned down
+core.yml prints; the walk file is written at least every 5 s with Virt in front, 15 s away; GPS turned down
 while paused, and nothing redrawn off the screen, for the battery, Dec 29; the drawn line is smoothed by `RouteLine`, drawing only: the kept points and
 the distance never change); the sensors are `App/Walks.swift` (`CLLocationManager` When In
 Use, `allowsBackgroundLocationUpdates`, `CLBackgroundActivitySession`, `CMPedometer`), the route and board are kept in

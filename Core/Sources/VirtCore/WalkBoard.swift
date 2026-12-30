@@ -78,9 +78,6 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     public static let quietLimit: TimeInterval = 30 * 60
     /// While paused, GPS is turned down (App/Walks.swift) and may say nothing for long, so quiet takes longer.
     public static let pausedQuietLimit: TimeInterval = 2 * 60 * 60
-    /// Core Location's distance filter, in meters: a fix comes only after a move this big (Dec 29, 2026, for the
-    /// battery: about half the wake-ups at a walk, with the distance as good; `testTheDistanceFilterKeepsTheDistance`).
-    public static let leastMove: Double = 1.5
     /// A fix more than this far ahead of the phone's clock is refused.
     public static let clockSlack: TimeInterval = 5
     /// After a gap this long, a jump that's too fast starts again from the new fix instead of being dropped.
@@ -375,14 +372,12 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         return Int(p)
     }
 
-    /// "good" (a fix within 15 s, 20 m or better), "weak" (one within a minute), "none". Paused, or standing still (the
-    /// pedometer works and has counted no step since the last fix), no fix is expected (`leastMove`), so the last one's
-    /// accuracy stands.
+    /// "good" (a fix within 15 s, 20 m or better), "weak" (one within a minute), "none". Paused, GPS is
+    /// turned down and fixes may not come, so the last one's accuracy stands.
     public func accuracy(now: Date) -> String {
         guard let at = lastFixAt, let acc = lastAccuracy else { return "none" }
         let age = now.timeIntervalSince(at)
-        let stepped = lastStepAt(before: now)
-        if state == .paused || (stepped.map { $0 <= at } ?? false) { return acc <= 20 ? "good" : "weak" }
+        if state == .paused { return acc <= 20 ? "good" : "weak" }
         guard age <= 60 else { return "none" }
         return age <= 15 && acc <= 20 ? "good" : "weak"
     }

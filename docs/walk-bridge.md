@@ -99,8 +99,8 @@ One clock at a time (VirtCore's `WalkRule`), so there's one Live Activity and on
   Finish are the only buttons.
 
 ## Measuring (for the page's copy)
-Accuracy first (Tyler, Dec 18). Location: best accuracy, fitness activity, a fix after each 2 m move (Dec 29, for
-the battery; with iOS's Doppler speed and course), GPS turned down while paused, While Using the App with the blue indicator while locked. Five plain rules
+Accuracy first (Tyler, Dec 18). Location: best accuracy, fitness activity, **no distance filter** (every fix, with
+iOS's Doppler speed and course), GPS turned down while paused (Dec 29, for the battery), While Using the App with the blue indicator while locked. Five plain rules
 (VirtCore's `WalkBoard.add`, `WalkFilter`):
 1. A fix worse than 30 m is dropped.
 2. A fix that would mean moving faster than 7 m/s beyond both fixes' accuracy is dropped as a jump; after 2 minutes
