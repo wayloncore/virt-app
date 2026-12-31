@@ -1581,7 +1581,8 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["final: 1 splits, last yes, route true"].waitForExistence(timeout: 5), status(app))
         XCTAssertTrue(waitStatus(app, contains: "routes kept 0 finished 1"), status(app))
         XCTAssertTrue(waitStatus(app, contains: "walk stopped"), "it waits for Save or Discard: \(status(app))")
-        XCTAssertTrue(waitStatus(app, contains: "activity off"), "off the Lock Screen at once: \(status(app))")
+        // the workout around it is still open: its card stays, saying what's next, as between any two of its steps
+        XCTAssertTrue(waitStatus(app, contains: "activity on (between)"), "the finished walk isn't on the Lock Screen: \(status(app))")
 
         // Save walk: kept; its picture loads in an <img>, and the page's scripts can't read its pixels
         web.buttons["Save walk"].tap()
@@ -1728,6 +1729,7 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 10), status(app))
         let numbers = first.label
         XCTAssertTrue(status(app).contains("walk stopped"), "waiting for Save: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "activity off", 5), "off the Lock Screen at once: \(status(app))")
         app.terminate()
 
         let again = launch(env: env, args: ["-uitest-walk", "-uitest-door-friend"], reset: false)
