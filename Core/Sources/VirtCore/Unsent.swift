@@ -114,6 +114,10 @@ public struct LeaveWarning: Equatable, Sendable {
     /// "Try again" is offered.
     public var again: Bool
 
+    public init(title: String, message: String, leave: String, stay: String, again: Bool) {
+        self.title = title; self.message = message; self.leave = leave; self.stay = stay; self.again = again
+    }
+
     /// What to ask, or nil to go ahead with no question.
     /// - `left`: what isn't in the account yet; nil when the page couldn't say.
     /// - `asked`: the person has confirmed already (on the page). With nothing waiting there's then no second question
