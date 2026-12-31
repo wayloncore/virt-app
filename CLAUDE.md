@@ -237,9 +237,10 @@ while paused, and nothing redrawn off the screen, for the battery, Dec 29; the d
 the distance never change); the sensors are `App/Walks.swift` (`CLLocationManager` When In
 Use, `allowsBackgroundLocationUpdates`, `CLBackgroundActivitySession`, `CMPedometer`), the route and board are kept in
 `Application Support/Walks/current.json` (`completeUntilFirstUserAuthentication`), deleted on save or discard, never
-logged or sent. One finished from the Lock Screen or by the quiet rule waits there up to 24 hours for the page's Save or
-Discard, through a relaunch (Dec 31, 2026; `WalkBoard.waitsForAnswer`); a `walk.start` meanwhile brings its summary back,
-and the Lock Screen shows it 30 minutes at most, never over a timer (`WalkRule.display`). A walk and a workout timer never run at once (`WalkRule`: `busy` while a countdown runs or is paused, and timer
+logged or sent. However it ends (the map's, the page's or the Lock Screen's Finish, the quiet rule, Location off), a walk or run
+waits there up to 24 hours for the page's Save or Discard, through a relaunch (Dec 31, 2026; `WalkBoard.waitsForAnswer`,
+`stopIsTheAnswer`); hearing the event isn't an answer; a `walk.start` meanwhile brings its summary back; the Lock Screen
+shows only one that ended with Virt away, 30 minutes at most, never over a timer (`WalkRule.display`). A walk and a workout timer never run at once (`WalkRule`: `busy` while a countdown runs or is paused, and timer
 starts, resumes, buttons and Siri's rests ignored during a walk; since Dec 18 a walk may start with a workout open, as a part of it).
 The Live Activity shows a walk through an added optional `TimerDisplay.walk` (no new `kind`, so the build before reads
 it as a stopwatch labeled "Walk"), with Pause/Resume and Finish (`WalkCommandIntent`, the same lock-screen rules as

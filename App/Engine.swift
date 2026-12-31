@@ -71,6 +71,9 @@ import WidgetKit
     var walkMapAtLaunch = false
     /// The map's Finish is showing the whole route for a moment (the shell lets go of it).
     var mapHeld = false
+    /// The walk ended with Virt away (the Lock Screen's Finish, or the quiet rule), this launch: its card may stay on the
+    /// Lock Screen a while (VirtCore's WalkRule.display).
+    var walkEndedAway = false
     /// When the Live Activity was last given the walk (at most every 10 s from fixes).
     var walkActivityAt: Date?
     /// Looks again when the sound keeper's rule lapses by itself (SoundKeeper.nextCheck).
@@ -537,9 +540,8 @@ import WidgetKit
         }
         // a walk shows instead of the timer (they never run at once); one that's finished only for a while, and never
         // over a timer (VirtCore's WalkRule.display)
-        let shownWalk = walk.flatMap { $0.onLockScreen(now: now) ? $0 : nil }
-        let display = WalkRule.display(walk: walk, timer: board.display(now: now), now: now)
-        let step = activityPlan.next(display: display, workoutGoing: board.workout != nil || shownWalk != nil, now: now)
+        let display = WalkRule.display(walk: walk, endedAway: walkEndedAway, timer: board.display(now: now), now: now)
+        let step = activityPlan.next(display: display, workoutGoing: board.workout != nil || display?.walk != nil, now: now)
         walkActivityAt = now
         switch step {
         case .show(let d):
@@ -805,12 +807,20 @@ extension Engine {
             walk = w
             walkChanged(now: now, save: true)
         case .stop(let id, let keep):
-            // the page's Finish: the last numbers, then the board goes. A walk or run's route waits on the phone for
-            // Save walk or Discard (`keep: false` discards it now).
+            // the page's Finish, or its answer (VirtCore's `stopIsTheAnswer`). A Finish: the last numbers, then the walk
+            // and its route wait on the phone for Save walk or Discard, however it ended. An answer: the board goes
+            // (`keep: false` discards the route now).
             guard var w = walk, w.id == id else { return }
+            let answers = w.stopIsTheAnswer(keep: keep)
             w.stop(now: now)
             walk = w
             walkTracker.stop()
+            if !answers {
+                finishRoute(w, now: now)
+                page?.hideWalkMap()
+                walkChanged(now: now, save: true)
+                break
+            }
             if keep { finishRoute(w, now: now) } else { dropRoute(id) }
             page?.hideWalkMap()
             sendWalkEvent()
@@ -849,6 +859,7 @@ extension Engine {
         case .stop: w.stop(now: now)
         }
         walk = w
+        if c == .stop { walkEndedAway = true }
         page?.send(page: .walkButton(c, at: now))
         if c == .stop {
             // the page saves it when it hears; the summary waits in the board until then, and a walk or run's route
@@ -884,16 +895,9 @@ extension Engine {
             // the map shows the whole route for a moment first (the shell takes it away; 1:46 PM)
             mapHeld = holdMap
             if !holdMap { page?.hideWalkMap() }
-            refresh()
-            WalkLive.shared.update(board: w, route: walkRoute)
-            // the page under the map hears `finished` now; if it couldn't (its page wasn't there), the finished board
-            // waits on the phone and goes to the page when it's up, as after a lock-screen Finish
-            var e = w.event(now: now)
-            e.route = walkRouteKept
-            page?.send(page: .walk(e)) { [weak self] took in
-                guard let self else { return }
-                if took, self.walk?.id == w.id, self.walk?.state == .stopped { self.endWalk() } else { self.walkChanged(now: Date(), save: true) }
-            }
+            // the page under the map hears `finished` now, and the walk waits on the phone for its Save or Discard, as
+            // after every other end (iOS may close Virt before the person answers)
+            walkChanged(now: now, save: true)
         }
     }
 
@@ -947,6 +951,7 @@ extension Engine {
         walk = WalkBoard(id: id, title: title ?? "Walk", now: now, options: options)
         walkRoute = []
         walkRouteKept = nil
+        walkEndedAway = false
         walkTracker.start(since: now)
         walkPrecise(walkTracker.precise)
         walkChanged(now: now, save: true)
@@ -1021,17 +1026,14 @@ extension Engine {
     /// walk exists while that's up.
     private func walkDenied() {
         guard var w = walk, w.active else { return }
-        w.stop(now: Date(), reason: "denied")
+        let now = Date()
+        w.stop(now: now, reason: WalkBoard.locationOff)
         walk = w
-        finishRoute(w, now: Date())
-        var e = w.event(now: Date())
-        e.state = "denied"
-        e.reason = "location"
-        e.accuracy = "none"
-        if w.walkOrRun { e.route = walkRouteKept }
+        walkTracker.stop()
+        finishRoute(w, now: now)
         page?.hideWalkMap()
-        sendWalk(e)
-        endWalk()
+        // iOS often closes an app whose Location was just turned off: it waits for its answer, as after any end
+        walkChanged(now: now, save: true)
     }
 
     /// No fix and no button for 30 minutes: it ends (the page hears `stopped`, or `finished` for a walk or run, with
@@ -1045,6 +1047,7 @@ extension Engine {
         guard var w = walk, w.isQuiet(now: now) else { return }
         w.stop(now: now, reason: "quiet")
         walk = w
+        walkEndedAway = true
         walkTracker.stop()
         finishRoute(w, now: now)
         page?.hideWalkMap()
@@ -1058,7 +1061,9 @@ extension Engine {
     @discardableResult
     func finishRoute(_ w: WalkBoard, now: Date) -> Bool {
         if let k = walkRouteKept { return k }
-        guard w.walkOrRun, let mark = RouteStore.shared.owner, let r = KeptRoute.make(board: w, route: walkRoute, now: now), r.drawable else {
+        // nobody known yet (a launch before the sign-in is read; a guest): asked again as the page is told
+        guard let mark = RouteStore.shared.owner else { return false }
+        guard w.walkOrRun, let r = KeptRoute.make(board: w, route: walkRoute, now: now), r.drawable else {
             walkRouteKept = false
             return false
         }
@@ -1082,8 +1087,10 @@ extension Engine {
         var e = w.event(now: now)
         if w.walkOrRun, w.state == .stopped {
             // after a relaunch, whether its route is still on the phone is read from the routes themselves, once
-            // someone is signed in
-            if walkRouteKept == nil, RouteStore.shared.owner != nil { walkRouteKept = RouteStore.shared.find(w.id) != nil }
+            // someone is signed in; one that couldn't be written at the finish is written then, dated from the finish
+            if walkRouteKept == nil, RouteStore.shared.owner != nil {
+                if RouteStore.shared.find(w.id) != nil { walkRouteKept = true } else { finishRoute(w, now: w.endedAt ?? now) }
+            }
             e.route = walkRouteKept ?? false
         }
         sendWalk(e)
@@ -1115,7 +1122,7 @@ extension Engine {
         armWalkEvents()
     }
 
-    /// The walk's over (saved, discarded, quiet, denied, signed out): the sensors stop, the file goes, the activity ends.
+    /// The walk's gone (saved, discarded, unanswered for a day, signed out): the sensors stop, the file goes, the activity ends.
     /// A walk or run's route, if it was kept for the page's answer, stays in finished/ (App/Routes.swift).
     func endWalk() {
         walkTracker.stop()
@@ -1123,6 +1130,7 @@ extension Engine {
         walk = nil
         walkRoute = []
         walkRouteKept = nil
+        walkEndedAway = false
         walkMapAtLaunch = false
         walkFixesSinceSave = 0
         walkSavedAt = nil

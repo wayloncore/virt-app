@@ -32,7 +32,7 @@ Only Training's own page is heard: the main frame, on the door's origin (app.vir
 | `{ type: 'walk.start', id, title? }` | `id`: a string, 1 to 200 characters, unique per walk (the page makes it, e.g. `'walk:' + Date.now()`). `title`: optional, cut to 120 characters ("Evening walk"; default "Walk") | Starts measuring. Answers with `kinetic:walk` at once (`running`, `busy` or `denied`; see below), except the first time, when iOS asks for location (While Using the App): then nothing starts and nothing is sent until iOS answers (Dec 19, 2026; the page's "starting" state just waits, with no timeout), and the answer is `running` with the walk's time counting from the answer (Allow, or Allow Once) or the 0-second `denied` (Don't Allow, or the question gone with no answer once Virt is back in front for 2 seconds). No new message or field. A start while a walk is already going is ignored, and Virt answers with that walk's own event (its `id`, which may differ from the one sent) |
 | `{ type: 'walk.pause', id }` | the walk's `id` | Pauses: no time and no distance count until resume. Ignored for another id |
 | `{ type: 'walk.resume', id }` | the walk's `id` | Resumes. The first fix after a resume starts the distance again: nothing is counted across the pause |
-| `{ type: 'walk.stop', id, keep }` | `keep`: `true` (save) or `false` (discard). Left out: `true` | Stops, sends the last `kinetic:walk` (`state: 'stopped'`, the summary to save), then stops the sensors and deletes the route from the phone. Virt keeps nothing after this; the page saves the summary to the account if `keep` |
+| `{ type: 'walk.stop', id, keep }` | `keep`: `true` (save) or `false` (discard). Left out: `true` | Stops, sends the last `kinetic:walk` (`state: 'stopped'`, the summary to save), then stops the sensors and deletes the route from the phone. Virt keeps nothing after this; the page saves the summary to the account if `keep`. (A walk or run, started with `unit`: a `keep: true` for a walk still going is only its Finish, and the walk then waits for `walk.keep` or `walk.discard`; see "Finishing") |
 | `{ type: 'openLocationSettings' }` | none | Opens iOS Settings at Virt's page (where Location is), for the `denied` state |
 
 A malformed message (no `id`, an `id` over 200 characters, an unknown `walk.*` type) is ignored. While a walk is
@@ -71,7 +71,7 @@ Keys left out mean "not known". Treat any extra key as unknown and ignore it.
 - `running`, `paused`: as named.
 - `stopped`: the walk is over. With no `reason`: the page asked (`walk.stop`) or the lock screen's Finish was
   pressed. With `reason: 'quiet'`: no location fix and no button for 30 minutes, so Virt ended it. In both cases the
-  numbers are the final summary. **After a lock-screen Finish, or a quiet end, Virt keeps the
+  numbers are the final summary. **After a lock-screen Finish, or an end of its own (`quiet`, `denied`), Virt keeps the
   stopped walk until the page sends `walk.stop` for it** (up to 24 hours since Dec 31, 2026, through a relaunch too; then it's dropped. Builds up to 125:
   30 minutes, and gone at a relaunch), so a page that was asleep still gets the summary when it loads or Virt comes
   forward. The page saves it (or discards it) and sends `walk.stop` with `keep`. **A `walk.start` while one is waiting
@@ -79,7 +79,7 @@ Keys left out mean "not known". Treat any extra key as unknown and ignore it.
   summary to save or discard first.
 - `denied`: location is off for Virt (refused at the first ask, or turned off in Settings during the walk). With
   `reason: 'location'`. If it happened mid-walk, the numbers are what was measured, and the walk is over (the page
-  may save that). Offer "Turn on Location" → `{ type: 'openLocationSettings' }`. Nothing is measured until the person
+  may save that; it waits for the answer as a finished walk does, and says `denied` each time). Offer "Turn on Location" → `{ type: 'openLocationSettings' }`. Nothing is measured until the person
   starts a new walk after turning it on.
 - `busy`: a walk can't start because a workout is live (`reason: 'workout'`). Nothing started; numbers are zero.
 
@@ -201,9 +201,14 @@ the map closes and the page hears `state: 'finished'` (`denied` stays `denied`) 
 (epoch ms), `last: { meters, seconds, paceSecPerUnit }` (the part after the last full unit, from a hundredth of one),
 `fastest` (the fastest full unit's `n`, with two or more; the first wins a tie) and `route: true | false` (false when
 there's nothing to draw, a guest, or the id can't name a file). The splits and the last part add up to `seconds`.
-- After the map's Finish, Virt drops the walk once the page has taken the event (otherwise it waits on the phone and
-  goes to the page when it's up, as after a lock-screen Finish, which is unchanged: the walk waits until the page
-  answers, up to 24 hours, through a relaunch too; an end by the quiet rule waits the same way).
+- **However it ends, it waits for its answer** (Dec 31, 2026): the map's Finish, the page's `walk.stop`, the lock
+  screen's, the quiet rule, or Location turned off. The numbers and the route stay on the phone until the page sends
+  `walk.keep`, `walk.discard` or `walk.delete` (a `walk.stop` for the finished walk ends the wait too), up to 24 hours,
+  through a relaunch. The page hears it again until then, with the same numbers (about once a second while Virt is open,
+  every 5 seconds while the map covers it), so hearing the event isn't an answer. Before (builds up to 125), Virt
+  dropped it as soon as the page had taken the event.
+- A walk finished on the screen leaves the Lock Screen at once; one that ended with Virt away stays there 30 minutes at
+  most.
 - The page's `walk.stop` with `keep: false` discards the route at once.
 
 ### The route on the phone

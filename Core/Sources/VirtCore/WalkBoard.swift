@@ -395,6 +395,9 @@ public struct WalkBoard: Codable, Equatable, Sendable {
     /// (`RoutePlan.answerWindow`, 24 hours; it was 30 minutes, and never past a relaunch, before Dec 31, 2026).
     public static let answerWindow = RoutePlan.answerWindow
 
+    /// `endReason` when Location was turned off for Virt mid-walk.
+    public static let locationOff = "denied"
+
     /// Finished, with no answer from the page yet, and still in time for one. A clock set back up to a day keeps it, as
     /// it keeps the route.
     public func waitsForAnswer(now: Date) -> Bool {
@@ -402,8 +405,15 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         return abs(now.timeIntervalSince(e)) <= Self.answerWindow
     }
 
-    /// Whether the Lock Screen may show this walk: while it goes, and for 30 minutes once finished (as before), however
-    /// long it then waits for its answer. A timer on the board comes before a finished walk (`WalkRule.display`).
+    /// Whether the page's `walk.stop` is its answer, after which Virt keeps nothing of the numbers (true), or only its
+    /// Finish, after which the walk waits for Save or Discard as it does however else it ends (false). An answer: a
+    /// stop for a walk that's already over, a discard (`keep: false`), or any stop from a page without the map, which
+    /// has no other answer to give (docs/walk-bridge.md: Virt keeps nothing after it).
+    public func stopIsTheAnswer(keep: Bool) -> Bool { !active || !keep || !walkOrRun }
+
+    /// Whether the Lock Screen may show this walk: while it goes, and for 30 minutes once finished there or by the quiet
+    /// rule (as before), however long it then waits for its answer. A timer on the board comes before a finished walk
+    /// (`WalkRule.display`).
     public func onLockScreen(now: Date) -> Bool {
         guard state == .stopped else { return true }
         guard let e = endedAt else { return false }
@@ -431,13 +441,19 @@ public struct WalkBoard: Codable, Equatable, Sendable {
         var e = WalkEvent(id: id, state: state.rawValue, startedAt: (startedAt.timeIntervalSince1970 * 1000).rounded(),
                           movingSeconds: Int(moving(at: now).rounded()), meters: Int(min(Self.maxMeters, max(0, meters)).rounded()),
                           paceSecPerKm: paceSecPerKm, steps: steps, accuracy: accuracy(now: now), reason: endReason)
+        // location was turned off mid-walk: `denied` with what was measured, each time the page hears it
+        if state == .stopped, endReason == Self.locationOff {
+            e.state = "denied"
+            e.reason = "location"
+            e.accuracy = "none"
+        }
         guard let u = unit else { return e }
         e.unit = u.rawValue
         e.seconds = e.movingSeconds
         e.paceSecPerUnit = averagePace(now: now)
         e.splits = splits
         if state == .stopped {
-            e.state = "finished"
+            if endReason != Self.locationOff { e.state = "finished" }
             e.endedAt = endedAt.map { ($0.timeIntervalSince1970 * 1000).rounded() }
             e.last = last(now: now)
             e.fastest = fastest
@@ -632,9 +648,11 @@ public enum WalkRule {
     public static func acceptsTimerCommand(walk: WalkBoard?) -> Bool { !(walk?.active ?? false) }
 
     /// What the Live Activity shows of the two: a walk that's going; otherwise the timer; otherwise a walk that just
-    /// finished, for its half hour. A finished walk waiting for its answer never hides a workout's timer.
-    public static func display(walk: WalkBoard?, timer: TimerDisplay?, now: Date) -> TimerDisplay? {
-        guard let w = walk, w.onLockScreen(now: now) else { return timer }
+    /// finished, for its half hour, only when it ended with Virt away (`endedAway`: the Lock Screen's Finish or the quiet
+    /// rule, this launch). A finished walk waiting for its answer never hides a workout's timer, and one finished on the
+    /// screen leaves the Lock Screen at once.
+    public static func display(walk: WalkBoard?, endedAway: Bool, timer: TimerDisplay?, now: Date) -> TimerDisplay? {
+        guard let w = walk, w.active || (endedAway && w.onLockScreen(now: now)) else { return timer }
         return w.active ? w.display(now: now) : timer ?? w.display(now: now)
     }
 }

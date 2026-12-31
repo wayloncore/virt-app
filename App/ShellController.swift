@@ -1294,7 +1294,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         DispatchQueue.main.asyncAfter(deadline: .now() + (UIAccessibility.isReduceMotionEnabled ? 1.0 : 1.8)) { [weak self] in
             Engine.shared.mapHeld = false
             self?.hideWalkMap()
-            if Engine.shared.walk == nil { WalkLive.shared.clear() }
+            if Engine.shared.walk?.active != true { WalkLive.shared.clear() }
         }
     }
 

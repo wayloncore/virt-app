@@ -1580,11 +1580,13 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 10), status(app))
         XCTAssertTrue(web.staticTexts["final: 1 splits, last yes, route true"].waitForExistence(timeout: 5), status(app))
         XCTAssertTrue(waitStatus(app, contains: "routes kept 0 finished 1"), status(app))
-        XCTAssertTrue(waitStatus(app, contains: "walk none"), "the page heard it, so the board goes: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "walk stopped"), "it waits for Save or Discard: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "activity off"), "off the Lock Screen at once: \(status(app))")
 
         // Save walk: kept; its picture loads in an <img>, and the page's scripts can't read its pixels
         web.buttons["Save walk"].tap()
         XCTAssertTrue(waitStatus(app, contains: "routes kept 1 finished 0"), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "walk none"), "answered, so it goes: \(status(app))")
         XCTAssertTrue(web.staticTexts["picture: loaded"].waitForExistence(timeout: 30), "the picture address answers: \(status(app))")
         XCTAssertTrue(web.staticTexts["pixels: blocked"].waitForExistence(timeout: 5), "no CORS: the page can show it, not read it")
         XCTAssertTrue(web.staticTexts["other: error"].waitForExistence(timeout: 10), "a route that isn't there is a 404")
@@ -1705,6 +1707,40 @@ final class VirtUITests: XCTestCase {
         shot("walk-back-after-a-kill")
         finishOnTheMap(again)
         XCTAssertTrue(again.webViews["studio"].staticTexts["walk: finished"].waitForExistence(timeout: 10), status(again))
+    }
+
+    /// Finished on the map, and iOS closes Virt before Save (Dec 31, 2026): opened again, the summary is back with the
+    /// same numbers and its route, nothing is on the Lock Screen, and Discard lets it go for good.
+    func testAWalkFinishedOnTheMapIsBackAfterAKillBeforeSave() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "dark")
+            .replacingOccurrences(of: "text('state', 'walk: ' + d.state);",
+                                  with: "walkId = d.id; text('state', 'walk: ' + d.state); if (d.state === 'finished') text('row', 'numbers: ' + [d.id, d.meters, d.seconds, d.startedAt, d.endedAt].join(' '));")
+        let env = ["VIRT_TEST_HTML": page, "VIRT_WALK_SPEED": "3", "VIRT_WALK_THEME": "dark", "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"]
+        let app = launch(env: env, args: ["-uitest-walk", "-uitest-door-friend"])
+        XCTAssertTrue(pageUp(app), status(app))
+        app.webViews["studio"].buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        sleep(12)
+        finishOnTheMap(app)
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        let isNumbers = NSPredicate(format: "label BEGINSWITH 'numbers: walk_'")
+        let first = app.webViews["studio"].staticTexts.element(matching: isNumbers)
+        XCTAssertTrue(first.waitForExistence(timeout: 10), status(app))
+        let numbers = first.label
+        XCTAssertTrue(status(app).contains("walk stopped"), "waiting for Save: \(status(app))")
+        app.terminate()
+
+        let again = launch(env: env, args: ["-uitest-walk", "-uitest-door-friend"], reset: false)
+        let web = again.webViews["studio"]
+        XCTAssertTrue(pageUp(again), status(again))
+        XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 15), "the summary is back: \(status(again))")
+        XCTAssertEqual(web.staticTexts.element(matching: isNumbers).label, numbers, "the same numbers")
+        XCTAssertTrue(web.staticTexts["final: 0 splits, last yes, route true"].exists, status(again))
+        XCTAssertTrue(waitStatus(again, contains: "activity off", 5), status(again))
+        shot("walk-back-before-save")
+        web.buttons["Discard"].tap()
+        XCTAssertTrue(waitStatus(again, contains: "routes kept 0 finished 0"), status(again))
+        XCTAssertTrue(waitStatus(again, contains: "walk none"), "answered: \(status(again))")
     }
 
     /// Finished from the Lock Screen and never answered, then iOS ends Virt (Dec 31, 2026): opened again, the page hears

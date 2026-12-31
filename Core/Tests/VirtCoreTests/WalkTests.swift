@@ -214,16 +214,56 @@ final class WalkTests: XCTestCase {
         }
     }
 
+    /// However it ends, it waits the same way; only the page's answer lets it go. A page without the map answers with its
+    /// one `walk.stop`, as its contract says.
+    func testEveryEndWaitsForThePagesAnswer() {
+        for unit: WalkUnit? in [nil, .mi] {
+            let going = WalkBoard(id: "walk_123456", title: "Walk", now: s(0), options: WalkStartOptions(unit: unit))
+            XCTAssertEqual(going.stopIsTheAnswer(keep: true), unit == nil, "with the map, Finish isn't Save")
+            XCTAssertTrue(going.stopIsTheAnswer(keep: false), "a discard is an answer")
+            for reason in [nil, "quiet", WalkBoard.locationOff] {
+                var w = going
+                w.stop(now: s(100), reason: reason)
+                XCTAssertTrue(w.waitsForAnswer(now: s(100 + WalkBoard.answerWindow)), reason ?? "finished")
+                XCTAssertTrue(w.stopIsTheAnswer(keep: true) && w.stopIsTheAnswer(keep: false))
+            }
+        }
+    }
+
+    /// Location turned off mid-walk: `denied` with the numbers it had, the same after a relaunch (a walk or run with its
+    /// final numbers too).
+    func testAWalkEndedByLocationOffSaysSoEveryTime() throws {
+        for unit: WalkUnit? in [nil, .km] {
+            var w = WalkBoard(id: "walk_123456", title: "Walk", now: s(0), options: WalkStartOptions(unit: unit))
+            walking(100, board: &w)
+            w.stop(now: s(100), reason: WalkBoard.locationOff)
+            let back = try XCTUnwrap(WalkBoard.restored(WalkBoard.decode(w.encoded()), now: s(5_000)))
+            for e in [w.event(now: s(100)), back.event(now: s(5_000))] {
+                XCTAssertEqual(e.state, "denied")
+                XCTAssertEqual(e.reason, "location")
+                XCTAssertEqual(e.accuracy, "none")
+                XCTAssertEqual(e.movingSeconds, 100)
+                XCTAssertGreaterThan(e.meters, 100)
+                XCTAssertEqual(e.endedAt != nil, unit != nil)
+                XCTAssertEqual(e.last != nil, unit != nil)
+            }
+        }
+    }
+
     /// Waiting a day never means a day on the Lock Screen, or a workout's timer hidden behind it.
     func testAWaitingWalkLeavesTheLockScreen() {
         var w = WalkBoard(id: "walk_123456", title: "Walk", now: s(0))
         let timer = TimerDisplay(id: "rest:1", kind: .rest, label: "Rest", next: "", paused: false)
-        XCTAssertNotNil(WalkRule.display(walk: w, timer: timer, now: s(50_000))?.walk, "going: always the walk")
+        func shows(_ w: WalkBoard?, away: Bool = true, _ timer: TimerDisplay?, _ at: TimeInterval) -> TimerDisplay? {
+            WalkRule.display(walk: w, endedAway: away, timer: timer, now: s(at))
+        }
+        XCTAssertNotNil(shows(w, away: false, timer, 50_000)?.walk, "going: always the walk")
         w.stop(now: s(100))
-        XCTAssertNotNil(WalkRule.display(walk: w, timer: nil, now: s(100))?.walk)
-        XCTAssertEqual(WalkRule.display(walk: w, timer: timer, now: s(100)), timer, "a timer comes first")
-        XCTAssertNil(WalkRule.display(walk: w, timer: nil, now: s(101 + WalkBoard.quietLimit)))
-        XCTAssertEqual(WalkRule.display(walk: nil, timer: timer, now: s(0)), timer)
+        XCTAssertNotNil(shows(w, nil, 100)?.walk)
+        XCTAssertNil(shows(w, away: false, nil, 100), "finished on the screen: off the Lock Screen at once")
+        XCTAssertEqual(shows(w, timer, 100), timer, "a timer comes first")
+        XCTAssertNil(shows(w, nil, 101 + WalkBoard.quietLimit))
+        XCTAssertEqual(shows(nil, timer, 0), timer)
         XCTAssertTrue(WalkRule.acceptsTimerCommand(walk: w), "and it never holds a workout up")
     }
 
