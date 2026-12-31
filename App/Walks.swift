@@ -57,8 +57,10 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         manager.activityType = .fitness
         manager.desiredAccuracy = kCLLocationAccuracyBest
         // every fix, unfiltered: the board's own rules decide what counts (a distance filter here would hide the
-        // noise the smoother needs to see, and cut corners)
+        // noise the smoother needs to see, and cut corners). Tried again for the battery on Dec 29, 2026: 1.5, 2 and 3 m
+        // each broke a WalkAccuracyTests bound, for 10 to 25 percent fewer wake-ups at 2 m and the same GPS power
         manager.distanceFilter = kCLDistanceFilterNone
+        // never paused by iOS: with While Using the App it doesn't start again by itself, and the rest of the walk is lost
         manager.pausesLocationUpdatesAutomatically = false
     }
 
@@ -109,6 +111,7 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
             fixture = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.fixtureTick() }
             return
         }
+        manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = true
         session = CLBackgroundActivitySession()
@@ -121,6 +124,14 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
                 Task { @MainActor in Engine.shared.walkSteps(n, at: at) }
             }
         }
+    }
+
+    /// Paused: nothing is measured, so GPS is turned down (a rough place from cell and Wi-Fi). Updates never stop: that
+    /// keeps Virt running while locked, so the lock screen's Resume can bring GPS straight back.
+    func rest(_ paused: Bool) {
+        guard !testing else { return }
+        let want = paused ? kCLLocationAccuracyHundredMeters : kCLLocationAccuracyBest
+        if manager.desiredAccuracy != want { manager.desiredAccuracy = want }
     }
 
     func stop() {

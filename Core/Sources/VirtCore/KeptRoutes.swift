@@ -155,6 +155,10 @@ public struct KeptRoute: Codable, Equatable, Sendable {
         return points.contains { RouteGeometry.meters(a, $0) >= 5 }
     }
 
+    /// The line to draw: the kept points smoothed (RouteLine). Worked out each time, never written back, so walks kept by
+    /// earlier builds draw smooth too and their files stay as they were.
+    public var line: [[Double]] { RouteLine.drawn(points) }
+
     /// Every number usable and every list inside its cap; anything else is a damaged file (deleted at launch).
     public var sane: Bool {
         guard v >= 1, Limits.routeID(id) != nil, finishedAt.isFinite, finishedAt >= 0, finishedAt <= Limits.latestMs,
@@ -260,6 +264,12 @@ public enum RoutePlan {
     public static func fileName(id: String) -> String { id + ".json" }
 
     public static func pictureName(_ r: RoutePicture.Request) -> String {
+        "\(r.id).\(r.theme.rawValue).\(r.width)x\(r.height).smooth.png"
+    }
+
+    /// The name builds before the smooth line used: such a picture shows the jagged line, so it's never served, and it
+    /// goes once the new one is made.
+    public static func jaggedPictureName(_ r: RoutePicture.Request) -> String {
         "\(r.id).\(r.theme.rawValue).\(r.width)x\(r.height).png"
     }
 

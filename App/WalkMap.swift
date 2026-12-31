@@ -9,7 +9,13 @@ import VirtCore
     static let shared = WalkLive()
 
     @Published private(set) var board: WalkBoard?
-    @Published private(set) var points: [CLLocationCoordinate2D] = []
+    /// The route so far, smoothed for drawing (VirtCore's RouteLine).
+    @Published private(set) var line: [CLLocationCoordinate2D] = []
+    /// Goes up with each update from a fix (the map follows on it).
+    @Published private(set) var tick = 0
+    /// The live map is on the screen (the shell says). Without it nothing here is worked out on a fix.
+    var shown = false
+    private var updatedAt: Date?
     /// Finish: the whole route on screen for a moment before the summary.
     @Published var whole = false
     /// The sheet's state (Small or Open), kept for the walk across minimizing.
@@ -20,29 +26,27 @@ import VirtCore
     /// measured on. Smoothing is for distance only.
     @Published private(set) var here: CLLocationCoordinate2D?
 
-    private var walkID: String?
+    /// A fix came: the map hears it at most every 2 seconds, and only while it's up.
+    func moved(board: WalkBoard, route: [[Double]], now: Date) {
+        guard shown, updatedAt.map({ abs(now.timeIntervalSince($0)) >= 2 }) ?? true else { return }
+        update(board: board, route: route)
+    }
 
-    /// A new state of the walk. The route is only ever added to while a walk runs, so only the new points are copied.
+    /// A new state of the walk.
     func update(board: WalkBoard?, route: [[Double]]) {
         guard let b = board else { return clear() }
-        if b.id != walkID || route.count < points.count {
-            walkID = b.id
-            points = []
-        }
-        if route.count > points.count {
-            points.append(contentsOf: route[points.count...].compactMap { e in
-                e.count >= 2 ? CLLocationCoordinate2D(latitude: e[0], longitude: e[1]) : nil
-            })
-        }
+        updatedAt = Date()
+        line = RouteLine.drawn(route).map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
         self.board = b
         here = (b.lastRaw ?? b.anchor).map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        tick += 1
     }
 
     func clear() {
         board = nil
         here = nil
-        points = []
-        walkID = nil
+        line = []
+        updatedAt = nil
         whole = false
         sheetOpen = false
     }
@@ -93,6 +97,10 @@ struct WalkMapScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position: MapCameraPosition = .userLocation(fallback: .automatic)
     @State private var following = true
+    /// Where the camera was last put. It moves again only once you're `followStep` away: a camera gliding after every fix
+    /// kept the map drawing the whole walk.
+    @State private var centered: CLLocationCoordinate2D?
+    static let followStep: Double = 15
     @State private var confirmFinish = false
     @State private var drag: CGFloat = 0
 
@@ -132,8 +140,7 @@ struct WalkMapScreen: View {
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .onChange(of: live.points.count) { _, _ in follow(animated: true) }
-        .onChange(of: live.here?.latitude) { _, _ in if live.points.count < 2 { follow(animated: true) } }
+        .onChange(of: live.tick) { _, _ in follow(animated: true) }
         .onChange(of: position) { _, p in if p.positionedByUser { following = false } }
         .onChange(of: live.whole) { _, whole in if whole { showWhole() } }
         .onAppear { follow(animated: false) }
@@ -150,15 +157,15 @@ struct WalkMapScreen: View {
 
     private var map: some View {
         Map(position: $position, interactionModes: [.pan, .zoom]) {
-            if live.points.count >= 2 {
-                MapPolyline(coordinates: live.points)
+            if live.line.count >= 2 {
+                MapPolyline(coordinates: live.line)
                     .stroke(RouteStyle.line(dark: dark), style: StrokeStyle(lineWidth: RouteStyle.lineWidth, lineCap: .round, lineJoin: .round))
             }
-            if let s = live.points.first, live.points.count >= 2 {
+            if let s = live.line.first, live.line.count >= 2 {
                 Annotation("Start", coordinate: s, anchor: .center) { EndDot(dark: dark) }
                     .annotationTitles(.hidden)
             }
-            if let you = live.whole ? live.points.last : (live.here ?? live.points.last) {
+            if let you = live.whole ? live.line.last : (live.here ?? live.line.last) {
                 if live.whole {
                     Annotation("Finish", coordinate: you, anchor: .center) { EndDot(dark: dark) }
                         .annotationTitles(.hidden)
@@ -173,7 +180,10 @@ struct WalkMapScreen: View {
     }
 
     private func follow(animated: Bool) {
-        guard following, !live.whole, let last = live.here ?? live.points.last else { return }
+        guard following, !live.whole, let last = live.here ?? live.line.last else { return }
+        if animated, let c = centered,
+           RouteGeometry.meters([c.latitude, c.longitude], [last.latitude, last.longitude]) < Self.followStep { return }
+        centered = last
         let cam = MapCameraPosition.camera(MapCamera(centerCoordinate: last, distance: Self.liveDistance, heading: 0, pitch: 0))
         if animated && !reduceMotion {
             withAnimation(.easeInOut(duration: 0.6)) { position = cam }
@@ -184,7 +194,7 @@ struct WalkMapScreen: View {
 
     /// Finish: the whole route, zoomed out to smoothly (with Reduce Motion, just shown).
     private func showWhole() {
-        let pts = live.points.map { [$0.latitude, $0.longitude] }
+        let pts = live.line.map { [$0.latitude, $0.longitude] }
         guard !pts.isEmpty else { return }
         let rect = RoutePictures.frame(pts, size: CGSize(width: 390, height: 520))
         withAnimation(settle) { live.sheetOpen = false }
@@ -256,6 +266,7 @@ struct WalkMapScreen: View {
     private var recenter: some View {
         Button {
             following = true
+            centered = nil
             follow(animated: true)
         } label: {
             Image(systemName: "location.fill").font(.system(size: 16, weight: .semibold))
@@ -526,13 +537,19 @@ struct ClockReadout: View {
 struct RouteMapScreen: View {
     let route: KeptRoute
     let done: () -> Void
+    private let pts: [CLLocationCoordinate2D]
     @Environment(\.colorScheme) private var scheme
     @State private var position: MapCameraPosition = .automatic
+
+    init(route: KeptRoute, done: @escaping () -> Void) {
+        self.route = route
+        self.done = done
+        pts = route.line.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
+    }
 
     private var dark: Bool { scheme == .dark }
 
     var body: some View {
-        let pts = route.points.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
         let theme = WalkTheme(dark: dark)
         ZStack(alignment: .topTrailing) {
             Map(position: $position, interactionModes: [.pan, .zoom]) {

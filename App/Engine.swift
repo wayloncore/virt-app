@@ -58,18 +58,20 @@ import WidgetKit
     var walkWaiting: (id: String, title: String?, options: WalkStartOptions)?
     let walkTracker = WalkTracker()
     var walkFixesSinceSave = 0
-    /// When the walk file was last written: at least every 5 s while fixes come in (a kill loses at most that much).
+    /// When the walk file was last written: at least every 5 s while fixes come in with Virt
+    /// in front, 15 s with it away (a kill loses at most that much, and the straight line over the gap is added back).
     var walkSavedAt: Date?
     /// Precise Location is off for Virt (`walkPrecise`).
     var walkRough = false
     var walkEventTimer: Timer?
+    var walkEventTicks = 0
     /// Whether the finished walk's route was kept on the phone for the page's answer (nil: not finished yet).
     var walkRouteKept: Bool?
     /// A walk found going at launch: the live map comes up once Training does.
     var walkMapAtLaunch = false
     /// The map's Finish is showing the whole route for a moment (the shell lets go of it).
     var mapHeld = false
-    /// When the Live Activity was last given the walk (at most every 5 s from fixes).
+    /// When the Live Activity was last given the walk (at most every 10 s from fixes).
     var walkActivityAt: Date?
     /// Looks again when the sound keeper's rule lapses by itself (SoundKeeper.nextCheck).
     private var keeperStopTimer: Timer?
@@ -405,6 +407,12 @@ import WidgetKit
         PrefsHub.shared.cameForward()
         // and fasting's notifications go in place again (none while iOS has them off)
         FastingHub.shared.cameForward()
+        // a walk going: the map and the page have everything from while Virt was away, then the page once a second
+        if let w = walk, w.active {
+            if WalkLive.shared.shown { WalkLive.shared.update(board: w, route: walkRoute) }
+            sendWalkEvent()
+            armWalkEvents()
+        }
         // a walk waiting for iOS's answer about location: read it again (the answer may have come while Virt was away)
         // (still unanswered after a second look: the page hears the 0-second denied), and a walk going with location
         // unanswered (an Allow Once that ran out) is asked now, the only time iOS shows its question
@@ -421,7 +429,9 @@ import WidgetKit
     /// VirtCore's rule: on the workout screen when the page says which screen it's on; otherwise only while a
     /// countdown runs.
     func keepAwake(now: Date) -> Bool {
-        board.keepAwake(now: now, screen: pageScreen, screenSaidAt: pageScreenAt)
+        // never for a walk, a part of a workout or not: it measures with the phone locked, and a screen kept lit in a
+        // pocket is the biggest drain there is
+        walk?.active != true && board.keepAwake(now: now, screen: pageScreen, screenSaidAt: pageScreenAt)
     }
 
     private func applyAwake(now: Date) {
@@ -898,13 +908,23 @@ extension Engine {
         }
         walk = w
         walkFixesSinceSave += kept
-        // a full mile or kilometer passed: kept on the phone and told to the page now
-        let save = kept > 0 && (walkSavedAt.map { now.timeIntervalSince($0) >= 5 } ?? true) || w.fullUnits != units
-        if save { walkFixesSinceSave = 0; walkSavedAt = now }
-        if kept > 0 { WalkLive.shared.update(board: w, route: walkRoute) }
-        // the activity at most every 5 s (iOS budgets its updates), the page every second while Virt is open
-        let due = walkActivityAt.map { now.timeIntervalSince($0) >= 5 } ?? true
-        if due || save { walkChanged(now: now, save: save) }
+        // a full mile or kilometer passed: kept on the phone and told to everyone now
+        if w.fullUnits != units {
+            walkFixesSinceSave = 0
+            walkSavedAt = now
+            return walkChanged(now: now, save: true)
+        }
+        // otherwise as little as each needs (Dec 29, 2026, the battery): the file every 5 s in front and 15 s away (it
+        // holds the whole route), the map while it's up, the Live Activity every 10 s; the page has its own timer
+        let front = UIApplication.shared.applicationState == .active
+        if kept > 0, walkSavedAt.map({ now.timeIntervalSince($0) >= (front ? 5 : 15) }) ?? true {
+            walkFixesSinceSave = 0
+            walkSavedAt = now
+            WalkStore.save(WalkStore.File(board: w, route: walkRoute))
+            onChange?()
+        }
+        if kept > 0, front { WalkLive.shared.moved(board: w, route: walkRoute, now: now) }
+        if walkActivityAt.map({ now.timeIntervalSince($0) >= 10 }) ?? true { refresh() }
     }
 
     func walkSteps(_ n: Int, at: Date = Date()) {
@@ -1071,6 +1091,7 @@ extension Engine {
     /// After a change: kept on the phone (when `save`), the Live Activity, the live map, the page.
     func walkChanged(now: Date, save: Bool) {
         if save, let w = walk { WalkStore.save(WalkStore.File(board: w, route: walkRoute)) }
+        if let w = walk, w.active { walkTracker.rest(w.state == .paused) }
         refresh()
         WalkLive.shared.update(board: walk, route: walkRoute)
         sendWalkEvent()
@@ -1095,17 +1116,21 @@ extension Engine {
         refresh()
     }
 
-    /// Once a second while a walk goes and Virt is open, the page hears it (a page asleep in the background isn't
-    /// sent anything: it hears the walk when it loads or comes forward).
+    /// Once a second while a walk goes and Virt is open, the page hears it; every 5 s while the map covers it. A page
+    /// asleep in the background isn't sent anything (it hears the walk when it loads or comes forward), and the timer
+    /// stops there, so it never wakes the phone in a pocket; `becameActive` starts it again.
     func armWalkEvents() {
         guard walk != nil, walkEventTimer == nil else { return }
+        walkEventTicks = 0
         walkEventTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             Task { @MainActor in
-                guard Engine.shared.walk != nil else {
+                guard Engine.shared.walk != nil, UIApplication.shared.applicationState != .background else {
                     Engine.shared.walkEventTimer?.invalidate()
                     Engine.shared.walkEventTimer = nil
                     return
                 }
+                Engine.shared.walkEventTicks += 1
+                if WalkLive.shared.shown, Engine.shared.walkEventTicks % 5 != 0 { return }
                 if UIApplication.shared.applicationState == .active { Engine.shared.sendWalkEvent() }
             }
         }
@@ -1121,6 +1146,7 @@ extension Engine {
         // (an Allow Once that ran out while Virt was gone is asked again when Virt comes forward, `walkCameForward`:
         // iOS shows its question only then)
         walkTracker.start(since: w.startedAt)
+        walkTracker.rest(w.state == .paused)
         walkPrecise(walkTracker.precise)
         armWalkEvents()
         // already in front (a restore that lands after Virt came forward): asked now, once for this walk, the same as

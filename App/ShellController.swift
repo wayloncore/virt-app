@@ -1255,6 +1255,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// the phone's Light or Dark setting; nothing else in Virt does.
     func showWalkMap() {
         guard walkHost == nil, door != nil, doorsHost == nil, let w = Engine.shared.walk, w.active, w.walkOrRun else { return }
+        WalkLive.shared.shown = true
+        WalkLive.shared.update(board: w, route: Engine.shared.walkRoute)
         let screen = WalkMapScreen(live: WalkLive.shared,
                                    minimize: { [weak self] in self?.hideWalkMap() },
                                    pause: { Engine.shared.walkFromMap(.pause) },
@@ -1298,6 +1300,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     func hideWalkMap() {
         guard let h = walkHost else { return }
         walkHost = nil
+        WalkLive.shared.shown = false
+        // under the map the page heard the walk only now and then: the numbers as they are now
+        if Engine.shared.walk?.active == true { Engine.shared.sendWalkEvent() }
         h.willMove(toParent: nil)
         UIView.animate(withDuration: 0.2, animations: { h.view.alpha = 0 }, completion: { _ in
             h.view.removeFromSuperview()
