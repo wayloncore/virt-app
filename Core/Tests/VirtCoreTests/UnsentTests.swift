@@ -64,6 +64,36 @@ final class UnsentTests: XCTestCase {
         for u in [Unsent(refused: 1), Unsent(drafts: 1), Unsent(openWalks: 1)] { XCTAssertTrue(u.any && !u.canSend, "can't be sent, still said") }
     }
 
+    /// Refused walks (tyleralocke #1127: `walks` counts every walk, `walksRefused` how many the server said no to):
+    /// with nothing else waiting, no Try again that can't work. A page that doesn't say is as before.
+    func testOnlyRefusedWalksOffersNoTryAgain() {
+        func ask(_ more: [String: Any]) -> LeaveWarning? {
+            let m = ["type": "unsent", "id": "a1"].merging(more) { $1 } as [String: Any]
+            guard let u = UnsentAsk.answer(object: m)?.unsent else { return nil }
+            return LeaveWarning.ask(.signOut, left: u, asked: true, plain: plain)
+        }
+        let refused = ask(["walks": 2, "walksRefused": 2])
+        XCTAssertEqual(refused?.message, "2 walks haven't been saved to your account yet, and signing out erases them from this phone.", "counted once")
+        XCTAssertEqual(refused?.again, false)
+        XCTAssertEqual(refused?.stay, "Stay signed in")
+        XCTAssertEqual(ask(["walks": 2, "walksRefused": 2, "refused": 1, "drafts": 1])?.again, false, "none of it can be sent")
+        XCTAssertEqual(ask(["walks": 2, "walksRefused": 1])?.again, true, "one can")
+        XCTAssertEqual(ask(["walks": 2, "walksRefused": 2, "workouts": 1])?.again, true)
+        XCTAssertEqual(ask(["walks": 2])?.again, true, "an older page")
+        XCTAssertEqual(ask(["walks": 1, "walksRefused": 9])?.message, ask(["walks": 1, "walksRefused": 1])?.message)
+        XCTAssertNil(ask(["walks": 1, "walksRefused": -1]), "can't be read: can't tell")
+        XCTAssertNil(UnsentAsk.answer(object: ["type": "unsent", "id": "a1", "walksRefused": 0]), "not a count of its own")
+    }
+
+    /// A finished walk waiting for Save or Discard is waiting work too, and can't be sent by trying again.
+    func testAWalkWaitingForItsAnswerCounts() {
+        let w = LeaveWarning.ask(.signOut, left: Unsent(heldWalks: 1), asked: true, plain: plain)
+        XCTAssertEqual(w?.message, "1 walk hasn't been saved to your account yet, and signing out erases it from this phone.")
+        XCTAssertEqual(w?.again, false)
+        XCTAssertEqual(Unsent(walks: 1, heldWalks: 1).words, "2 walks")
+        XCTAssertEqual(KeptWork.leaving(.ranOut, left: Unsent(heldWalks: 1)), .ranOutKeeping)
+    }
+
     // MARK: - Signing out
 
     func testSigningOutWithSomethingWaitingWarns() {

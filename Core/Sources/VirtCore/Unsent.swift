@@ -6,7 +6,7 @@ import Foundation
 // Virt asks it:
 //
 //   app → page:  window event `kinetic:unsent`, detail { id, send }     (send: true = send what's waiting first)
-//   page → app:  { type: 'unsent', id, workouts, refused, walks, drafts, plan, notes }
+//   page → app:  { type: 'unsent', id, workouts, refused, walks, walksRefused?, drafts, plan, notes }
 //
 // A page that doesn't answer (older, not loaded, stuck) is "can't tell", never "nothing waiting". Counts only: nothing
 // about a workout itself comes over. The page's own `signOut` and `deleteAccount` may say `checked: true`: the page has
@@ -18,31 +18,38 @@ public struct Unsent: Equatable, Sendable {
     public var workouts: Int
     /// Workouts the server said no to, kept only on this phone.
     public var refused: Int
-    /// Saved walks waiting to be sent.
+    /// Saved walks not in the account, the refused ones included.
     public var walks: Int
+    /// How many of `walks` the server said no to, so trying again can't send them (tyleralocke #1127). An older page
+    /// doesn't say: 0.
+    public var walksRefused: Int
     /// Workouts in progress.
     public var drafts: Int
     /// A plan change waiting to be sent.
     public var plan: Bool
     /// Feedback notes waiting to be sent.
     public var notes: Int
-    /// Virt's own: a walk going, or finished and not saved or discarded yet. Never from the page.
+    /// Virt's own: a walk going. Never from the page.
     public var openWalks: Int
+    /// Virt's own: a finished walk still waiting for Save or Discard. Never from the page.
+    public var heldWalks: Int
 
-    public init(workouts: Int = 0, refused: Int = 0, walks: Int = 0, drafts: Int = 0, plan: Bool = false, notes: Int = 0, openWalks: Int = 0) {
+    public init(workouts: Int = 0, refused: Int = 0, walks: Int = 0, walksRefused: Int = 0, drafts: Int = 0,
+                plan: Bool = false, notes: Int = 0, openWalks: Int = 0, heldWalks: Int = 0) {
         self.workouts = workouts; self.refused = refused; self.walks = walks; self.drafts = drafts
-        self.plan = plan; self.notes = notes; self.openWalks = openWalks
+        self.plan = plan; self.notes = notes; self.openWalks = openWalks; self.heldWalks = heldWalks
+        self.walksRefused = min(walks, max(0, walksRefused))
     }
 
-    public var count: Int { workouts + refused + walks + drafts + (plan ? 1 : 0) + notes + openWalks }
+    public var count: Int { workouts + refused + walks + drafts + (plan ? 1 : 0) + notes + openWalks + heldWalks }
     public var any: Bool { count > 0 }
-    /// Trying again could send some of it (a workout or walk in progress, or a refused workout, can't be sent).
-    public var canSend: Bool { workouts > 0 || walks > 0 || plan || notes > 0 }
+    /// Trying again could send some of it (what's in progress, waiting for Save, or refused can't be sent).
+    public var canSend: Bool { workouts > 0 || walks > walksRefused || plan || notes > 0 }
 
     /// "2 workouts", "1 workout and 1 walk", "2 workouts, 1 walk and 1 note": the page's words, in its order.
     public var words: String {
         func n(_ n: Int, _ one: String) -> [String] { n > 0 ? ["\(n) \(one)\(n == 1 ? "" : "s")"] : [] }
-        let parts = n(workouts + refused, "workout") + n(drafts, "unfinished workout") + n(walks, "walk")
+        let parts = n(workouts + refused, "workout") + n(drafts, "unfinished workout") + n(walks + heldWalks, "walk")
             + n(openWalks, "unfinished walk") + n(plan ? 1 : 0, "plan change") + n(notes, "note")
         guard let last = parts.last, parts.count > 1 else { return parts.first ?? "" }
         return parts.dropLast().joined(separator: ", ") + " and " + last
@@ -78,13 +85,14 @@ public enum UnsentAsk {
         guard r.plan != nil || counts.contains(where: { $0 != nil }) else { return nil }
         do {
             let n = try counts.map { try Limits.whole($0) ?? 0 }
-            return (id, Unsent(workouts: n[0], refused: n[1], walks: n[2], drafts: n[3], plan: r.plan ?? false, notes: n[4]))
+            let no = try Limits.whole(r.walksRefused) ?? 0
+            return (id, Unsent(workouts: n[0], refused: n[1], walks: n[2], walksRefused: no, drafts: n[3], plan: r.plan ?? false, notes: n[4]))
         } catch { return nil }
     }
 
     private struct Raw: Decodable {
         var id: String?
-        var workouts, refused, walks, drafts, notes: Double?
+        var workouts, refused, walks, walksRefused, drafts, notes: Double?
         var plan: Bool?
     }
 

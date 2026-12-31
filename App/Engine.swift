@@ -408,8 +408,9 @@ import WidgetKit
         // and fasting's notifications go in place again (none while iOS has them off)
         FastingHub.shared.cameForward()
         // a walk going: the map and the page have everything from while Virt was away, then the page once a second
-        if let w = walk, w.active {
-            if WalkLive.shared.shown { WalkLive.shared.update(board: w, route: walkRoute) }
+        // (a finished walk still waiting for Save or Discard too: the page may have slept through its end)
+        if let w = walk {
+            if w.active, WalkLive.shared.shown { WalkLive.shared.update(board: w, route: walkRoute) }
             sendWalkEvent()
             armWalkEvents()
         }
@@ -534,9 +535,11 @@ import WidgetKit
             activityNote = "not allowed"
             return
         }
-        // a walk shows instead of the timer (they never run at once)
-        let display = walk.map { $0.display(now: now) } ?? board.display(now: now)
-        let step = activityPlan.next(display: display, workoutGoing: board.workout != nil || walk != nil, now: now)
+        // a walk shows instead of the timer (they never run at once); one that's finished only for a while, and never
+        // over a timer (VirtCore's WalkRule.display)
+        let shownWalk = walk.flatMap { $0.onLockScreen(now: now) ? $0 : nil }
+        let display = WalkRule.display(walk: walk, timer: board.display(now: now), now: now)
+        let step = activityPlan.next(display: display, workoutGoing: board.workout != nil || shownWalk != nil, now: now)
         walkActivityAt = now
         switch step {
         case .show(let d):
@@ -572,7 +575,7 @@ import WidgetKit
             activityNote = "on"
         } else if allowNew, dismissal.mayStart(key: activityKey(d)) {
             do {
-                activity = try Activity.request(attributes: VirtTimerAttributes(title: walk?.title ?? board.title),
+                activity = try Activity.request(attributes: VirtTimerAttributes(title: (d.walk == nil ? nil : walk?.title) ?? board.title),
                                                 content: ActivityContent(state: d, staleDate: stale), pushType: nil)
                 activityShownKey = activityKey(d)
                 activityNote = "on"
@@ -764,6 +767,9 @@ extension Engine {
                 if w.walkOrRun { page?.showWalkMap() }
                 return sendWalkEvent()
             }
+            // a finished walk still waiting for its answer: the page hears that one (its summary, to Save or Discard)
+            // instead of a start that would drop it
+            if let w = walk, w.waitsForAnswer(now: now) { return sendWalkEvent() }
             // a walk may be a part of an open workout, never while a countdown runs (VirtCore's WalkRule)
             guard WalkRule.canStartWalk(board: board, now: now) else {
                 return sendWalk(WalkEvent.refused(id: id, state: "busy", reason: "workout", now: now))
@@ -936,7 +942,7 @@ extension Engine {
     /// The walk starts: its board, its sensors, its Live Activity and, for a walk or run, its map. Only ever with
     /// location allowed, so its time counts from here (after iOS's question, when there was one).
     private func beginWalk(id: String, title: String?, options: WalkStartOptions, now: Date) {
-        // a finished walk the page hasn't answered yet goes from the board; its route waits in finished/
+        // a finished walk past its day (one still waiting for its answer never gets here: `receiveWalk`)
         if walk != nil { endWalk() }
         walk = WalkBoard(id: id, title: title ?? "Walk", now: now, options: options)
         walkRoute = []
@@ -1031,16 +1037,19 @@ extension Engine {
     /// No fix and no button for 30 minutes: it ends (the page hears `stopped`, or `finished` for a walk or run, with
     /// reason `quiet`).
     func checkWalkQuiet(now: Date) {
-        // finished from the lock screen and never saved by the page (it stayed asleep): gone after the same 30 minutes
-        // (a walk or run's route still waits its 24 hours)
-        if let w = walk, w.state == .stopped, let e = w.endedAt, now.timeIntervalSince(e) > WalkBoard.quietLimit { return endWalk() }
+        // finished and never answered by the page (it stayed asleep): it waits 24 hours, as its route does, then goes
+        if let w = walk, w.state == .stopped {
+            if !w.waitsForAnswer(now: now) { endWalk() }
+            return
+        }
         guard var w = walk, w.isQuiet(now: now) else { return }
         w.stop(now: now, reason: "quiet")
         walk = w
+        walkTracker.stop()
         finishRoute(w, now: now)
         page?.hideWalkMap()
-        sendWalkEvent()
-        endWalk()
+        // often with the phone in a pocket and the page asleep: it waits for its answer, as after a lock-screen Finish
+        walkChanged(now: now, save: true)
     }
 
     /// A walk or run that just ended: its route is written for the page's answer (Save walk or Discard), under the
@@ -1067,8 +1076,12 @@ extension Engine {
     /// The walk as it stands, to the page (`kinetic:walk`).
     func sendWalkEvent() {
         guard let w = walk else { return }
-        var e = w.event(now: Date())
-        if w.walkOrRun, w.state == .stopped { e.route = walkRouteKept ?? false }
+        let now = Date()
+        // finished more than a day ago: too late to answer, never shown again
+        if w.state == .stopped, !w.waitsForAnswer(now: now) { return endWalk() }
+        var e = w.event(now: now)
+        // after a relaunch, whether its route is still on the phone is read from the routes themselves
+        if w.walkOrRun, w.state == .stopped { e.route = walkRouteKept ?? (RouteStore.shared.find(w.id) != nil) }
         sendWalk(e)
     }
 
@@ -1141,6 +1154,8 @@ extension Engine {
         guard let w = WalkBoard.restored(f.board, now: now) else { return WalkStore.delete() }
         walk = w
         walkRoute = f.route
+        // finished before iOS ended Virt, and not answered yet: nothing to measure or draw, only the page to tell
+        guard w.active else { return armWalkEvents() }
         walkMapAtLaunch = w.walkOrRun
         WalkLive.shared.update(board: w, route: walkRoute)
         // (an Allow Once that ran out while Virt was gone is asked again when Virt comes forward, `walkCameForward`:

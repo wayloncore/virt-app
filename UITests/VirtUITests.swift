@@ -1707,6 +1707,61 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(again.webViews["studio"].staticTexts["walk: finished"].waitForExistence(timeout: 10), status(again))
     }
 
+    /// Finished from the Lock Screen and never answered, then iOS ends Virt (Dec 31, 2026): opened again, the page hears
+    /// the finished walk with its numbers and its route, so it can still be saved. A new start brings that summary back
+    /// instead of dropping it, signing out counts it, and the answer lets it go for good.
+    func testAWalkFinishedOnTheLockScreenWaitsThroughARelaunch() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "dark")
+            // the walk's id from what Virt says: after a relaunch the page doesn't remember it, and it answers `unsent`
+            .replacingOccurrences(of: "text('state', 'walk: ' + d.state);", with: "walkId = d.id; text('state', 'walk: ' + d.state);")
+            .replacingOccurrences(of: "function show() {", with: "addEventListener('kinetic:unsent', (e) => post({ type: 'unsent', id: e.detail.id, workouts: 0 }));\n    function show() {")
+        let env = ["VIRT_TEST_HTML": page, "VIRT_WALK_SPEED": "3", "VIRT_WALK_THEME": "dark", "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"]
+        let app = launch(env: env, args: ["-uitest-walk", "-uitest-door-friend"])
+        XCTAssertTrue(pageUp(app), status(app))
+        app.webViews["studio"].buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        sleep(12)
+        XCTAssertGreaterThan(walkMeters(app) ?? 0, 15, status(app))
+        element(app, "walk-minimize").tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        app.buttons["dbg-walkstop"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk stopped"), "it waits for its answer: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "finished 1"), status(app))
+        app.terminate()
+
+        let again = launch(env: env, args: ["-uitest-walk", "-uitest-door-friend"], reset: false)
+        let web = again.webViews["studio"]
+        XCTAssertTrue(pageUp(again), status(again))
+        XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 15), "the page hears it after the relaunch: \(status(again))")
+        XCTAssertTrue(web.staticTexts["final: 0 splits, last yes, route true"].waitForExistence(timeout: 5), "with its numbers and its route: \(status(again))")
+        XCTAssertTrue(status(again).contains("walkmap down"), "nothing is measured or drawn: \(status(again))")
+        shot("walk-waits-after-a-relaunch")
+
+        // a start doesn't drop it
+        web.buttons["Start walk or run"].tap()
+        sleep(2)
+        XCTAssertTrue(status(again).contains("walk stopped"), status(again))
+
+        // signing out counts it, with no Try again: only the person can answer it
+        again.buttons["dbg-settings"].tap()
+        XCTAssertTrue(again.buttons["switch-sign-in"].waitForExistence(timeout: 8))
+        again.buttons["switch-sign-in"].tap()
+        let warning = again.alerts["Not saved yet"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 8), status(again))
+        XCTAssertTrue(warning.staticTexts["1 walk hasn't been saved to your account yet, and signing out erases it from this phone."].exists)
+        XCTAssertFalse(warning.buttons["Try again"].exists)
+        shot("sign-out-walk-waiting")
+        warning.buttons["Stay signed in"].tap()
+        XCTAssertTrue(warning.waitForNonExistence(timeout: 5))
+        again.buttons["settings-done"].tap()
+
+        // Save walk: the route is kept and the walk goes
+        XCTAssertTrue(web.buttons["Save walk"].waitForExistence(timeout: 8))
+        web.buttons["Save walk"].tap()
+        XCTAssertTrue(waitStatus(again, contains: "routes kept 1 finished 0"), status(again))
+        XCTAssertTrue(waitStatus(again, contains: "walk none"), "answered: \(status(again))")
+    }
+
     /// Precise Location off: the walk goes on (the time counts), the map says so plainly with the way to Settings,
     /// and the distance reads "--", never a 0.00 that looks measured.
     func testPreciseLocationOffIsSaidPlainly() {

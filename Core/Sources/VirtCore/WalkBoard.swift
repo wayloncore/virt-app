@@ -391,6 +391,25 @@ public struct WalkBoard: Codable, Equatable, Sendable {
 
     public var active: Bool { state != .stopped }
 
+    /// How long a finished walk waits on the phone for the page's answer (Save or Discard): as long as its route does
+    /// (`RoutePlan.answerWindow`, 24 hours; it was 30 minutes, and never past a relaunch, before Dec 31, 2026).
+    public static let answerWindow = RoutePlan.answerWindow
+
+    /// Finished, with no answer from the page yet, and still in time for one. A clock set back up to a day keeps it, as
+    /// it keeps the route.
+    public func waitsForAnswer(now: Date) -> Bool {
+        guard state == .stopped, let e = endedAt else { return false }
+        return abs(now.timeIntervalSince(e)) <= Self.answerWindow
+    }
+
+    /// Whether the Lock Screen may show this walk: while it goes, and for 30 minutes once finished (as before), however
+    /// long it then waits for its answer. A timer on the board comes before a finished walk (`WalkRule.display`).
+    public func onLockScreen(now: Date) -> Bool {
+        guard state == .stopped else { return true }
+        guard let e = endedAt else { return false }
+        return abs(now.timeIntervalSince(e)) <= Self.quietLimit
+    }
+
     /// What the Live Activity shows. Readable by the build before (it knows no `walk` field): a stopwatch labeled
     /// "Walk" counting the moving time.
     public func display(now: Date) -> TimerDisplay {
@@ -428,10 +447,12 @@ public struct WalkBoard: Codable, Equatable, Sendable {
 
     // MARK: - Kept on the phone
 
-    /// The walk as it was kept, if it can still be one at `now`: every time and number usable, not stopped, and not
-    /// longer than `maxLength` ago. Otherwise nil (the app deletes the file).
+    /// The walk as it was kept, if it can still be one at `now`: every time and number usable, and started no longer
+    /// than `maxLength` ago, or finished and still waiting for the page's answer (`waitsForAnswer`). Otherwise nil (the
+    /// app deletes the file). A build before this one drops a finished walk here, as it always has.
     public static func restored(_ w: WalkBoard?, now: Date) -> WalkBoard? {
-        guard let w, w.state != .stopped, w.sane else { return nil }
+        guard let w, w.sane else { return nil }
+        if w.state == .stopped { return w.waitsForAnswer(now: now) ? w : nil }
         let age = now.timeIntervalSince(w.startedAt)
         guard age >= -Self.clockSlack, age <= Self.maxLength else { return nil }
         return w
@@ -609,6 +630,13 @@ public enum WalkRule {
     /// A timer button (the Live Activity's, Control Center's Log set, the test build's) or a rest from Siri during a
     /// walk: none. The walk's own Pause, Resume and Finish are `WalkCommand`s, not these.
     public static func acceptsTimerCommand(walk: WalkBoard?) -> Bool { !(walk?.active ?? false) }
+
+    /// What the Live Activity shows of the two: a walk that's going; otherwise the timer; otherwise a walk that just
+    /// finished, for its half hour. A finished walk waiting for its answer never hides a workout's timer.
+    public static func display(walk: WalkBoard?, timer: TimerDisplay?, now: Date) -> TimerDisplay? {
+        guard let w = walk, w.onLockScreen(now: now) else { return timer }
+        return w.active ? w.display(now: now) : timer ?? w.display(now: now)
+    }
 }
 
 /// How the Live Activity writes a walk's numbers (the page formats its own). Miles where the phone uses them.

@@ -614,7 +614,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                 self?.answerUnsent(id: id, nil)
             }
         }
-        if Engine.shared.walk != nil { answer?.openWalks = 1 }
+        if let w = Engine.shared.walk {
+            if w.active { answer?.openWalks = 1 } else if w.waitsForAnswer(now: Date()) { answer?.heldWalks = 1 }
+        }
         return answer
     }
 
@@ -1730,6 +1732,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         actions.append(("rest", { Engine.shared.startRest(seconds: 90) }))
         actions.append(("start", { Engine.shared.startToday() }))
         actions.append(("settings", { [weak self] in self?.showSettings() }))
+        // the Lock Screen's Finish for a walk, through the Live Activity's own intent
+        actions.append(("walkstop", { _ = Task { _ = try? await WalkCommandIntent(.stop).perform() } }))
         // the server says this sign-in is gone (the test build never asks it)
         actions.append(("ranout", { [weak self] in Task { @MainActor in await self?.signInRanOut(.ranOut) } }))
         // the page loaded again (the stand-in page can't reload itself: its address isn't really it)

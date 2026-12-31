@@ -71,9 +71,12 @@ Keys left out mean "not known". Treat any extra key as unknown and ignore it.
 - `running`, `paused`: as named.
 - `stopped`: the walk is over. With no `reason`: the page asked (`walk.stop`) or the lock screen's Finish was
   pressed. With `reason: 'quiet'`: no location fix and no button for 30 minutes, so Virt ended it. In both cases the
-  numbers are the final summary. **After a lock-screen Finish, Virt keeps the stopped walk until the page sends
-  `walk.stop` for it** (up to 30 minutes; then it's dropped), so a page that was asleep still gets the summary when it
-  loads. The page saves it (or discards it) and sends `walk.stop` with `keep`.
+  numbers are the final summary. **After a lock-screen Finish, or a quiet end, Virt keeps the
+  stopped walk until the page sends `walk.stop` for it** (up to 24 hours since Dec 31, 2026, through a relaunch too; then it's dropped. Builds up to 125:
+  30 minutes, and gone at a relaunch), so a page that was asleep still gets the summary when it loads or Virt comes
+  forward. The page saves it (or discards it) and sends `walk.stop` with `keep`. **A `walk.start` while one is waiting
+  starts nothing:** Virt answers with the waiting walk (its own `id`, `stopped` or `finished`), so the page shows its
+  summary to save or discard first.
 - `denied`: location is off for Virt (refused at the first ask, or turned off in Settings during the walk). With
   `reason: 'location'`. If it happened mid-walk, the numbers are what was measured, and the walk is over (the page
   may save that). Offer "Turn on Location" → `{ type: 'openLocationSettings' }`. Nothing is measured until the person
@@ -153,7 +156,10 @@ the fixes' noise. core.yml prints these with medians. A real walk is still the p
 
 ## Saved on the phone
 `Application Support/Walks/current.json` (the board and the route, file protection "until first unlock"), while the
-walk runs only. A file that can't be a walk any more (finished, over 12 hours old, damaged) is deleted at launch.
+walk runs, and while a finished one waits for the page's answer (24 hours at most). A file that can't be a walk any more
+(finished over 24 hours ago, going for over 12 hours, damaged) is deleted at launch. The app itself never sends a
+waiting walk anywhere: only the page can save it. Signing out or Delete account counts it as work that isn't saved
+(`docs/unsent-2026-12.md`) and then deletes it.
 
 
 ## Walk or run (Tyler, Dec 18, 2026; the native map and kept routes)
@@ -197,7 +203,7 @@ the map closes and the page hears `state: 'finished'` (`denied` stays `denied`) 
 there's nothing to draw, a guest, or the id can't name a file). The splits and the last part add up to `seconds`.
 - After the map's Finish, Virt drops the walk once the page has taken the event (otherwise it waits on the phone and
   goes to the page when it's up, as after a lock-screen Finish, which is unchanged: the walk waits until the page
-  answers, up to 30 minutes).
+  answers, up to 24 hours, through a relaunch too; an end by the quiet rule waits the same way).
 - The page's `walk.stop` with `keep: false` discards the route at once.
 
 ### The route on the phone
