@@ -1080,8 +1080,12 @@ extension Engine {
         // finished more than a day ago: too late to answer, never shown again
         if w.state == .stopped, !w.waitsForAnswer(now: now) { return endWalk() }
         var e = w.event(now: now)
-        // after a relaunch, whether its route is still on the phone is read from the routes themselves
-        if w.walkOrRun, w.state == .stopped { e.route = walkRouteKept ?? (RouteStore.shared.find(w.id) != nil) }
+        if w.walkOrRun, w.state == .stopped {
+            // after a relaunch, whether its route is still on the phone is read from the routes themselves, once
+            // someone is signed in
+            if walkRouteKept == nil, RouteStore.shared.owner != nil { walkRouteKept = RouteStore.shared.find(w.id) != nil }
+            e.route = walkRouteKept ?? false
+        }
         sendWalk(e)
     }
 
