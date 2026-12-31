@@ -14,7 +14,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
             for k in [Reminders.Key.enabled, Reminders.Key.movedTo, SoundBoard.Key.enabled, SoundBoard.Key.style, SharedStore.localKey,
                       SharedStore.localFastingKey, TimerBoard.Snapshot.key, LiveWorkout.Memory.key, PendingLogs.key, PendingLink.key,
-                      PushPlan.sentKey] {
+                      PushPlan.sentKey, KeptWork.key] {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             DoorStore.forget()

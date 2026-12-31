@@ -182,6 +182,14 @@ enum HandedMemory {
     }
 }
 
+/// Unsent work kept on this phone after a sign-in ran out (VirtCore's `KeptWork`): marks only, in UserDefaults (a new
+/// key), until the same person signs in again, someone chooses to erase it, or a sign-out or a delete.
+enum KeptMemory {
+    static var current: KeptWork? { KeptWork.decode(UserDefaults.standard.data(forKey: KeptWork.key)) }
+    static func keep(_ sessions: [FriendSession]) { UserDefaults.standard.set(KeptWork(sessions: sessions).encoded(), forKey: KeptWork.key) }
+    static func forget() { UserDefaults.standard.removeObject(forKey: KeptWork.key) }
+}
+
 /// Every account call refuses a redirect, so a session in the Authorization header can never follow one somewhere
 /// else: the redirect's own answer (a 3xx) is what the call gets.
 final class NoRedirects: NSObject, URLSessionTaskDelegate {

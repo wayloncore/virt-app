@@ -150,7 +150,7 @@ public enum LinkPlan {
     /// ran out, the next person to sign in on this phone never gets a link held for the one before, and the first
     /// screen doesn't say "Sign in to add your friend." for it. Kept only when the same person is asked to sign in again
     /// with the page's data kept (`signInAgain`, `signInToDelete`), as fasting is.
-    public static func forgetsHeld(after leave: AccountPlan.Leave) -> Bool { !leave.keepsPageData }
+    public static func forgetsHeld(after leave: AccountPlan.Leave) -> Bool { !leave.asksSamePerson }
 }
 
 /// Whether the page showing now listens: it has posted a `kinetic` message since it was loaded for whoever is signed in

@@ -14,6 +14,9 @@ struct SettingsAccount {
     var owner = false
     /// Switching waits until the workout's done.
     var midWorkout: Bool
+    /// The one question before a sign-out or Delete account, asked by the shell over this sheet: the ordinary
+    /// confirmation, or what isn't saved to the account yet (VirtCore's `LeaveWarning`). True to go ahead.
+    var mayLeave: (LeaveWarning.Kind) async -> Bool
     var leave: () -> Void
     /// Deletes a friend's account (VirtCore's `DeleteAnswer`): `.deleted` only on the server's own word, and then
     /// Virt has already left the door (the sheet goes with it); anything else says why, and may be tried again.
@@ -28,8 +31,8 @@ struct SettingsView: View {
     var account: SettingsAccount
     var done: () -> Void
 
-    @State private var confirmLeave = false
-    @State private var confirmDelete = false
+    /// Asking the page what isn't saved yet, or the question is up: neither button starts another.
+    @State private var asking = false
     @State private var deleting = false
     @State private var deleteNote: String?
     /// The last delete didn't go through and can be tried again: the alert offers it.
@@ -70,13 +73,13 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Signed in", value: account.owner ? "Tyler, with Apple" : account.door == .friend ? (account.name.isEmpty ? "With Apple" : account.name) : "Tyler's studio")
                         .accessibilityIdentifier("signed-in-as")
-                    Button("Sign out") { confirmLeave = true }
-                        .disabled(account.midWorkout || deleting)
+                    Button("Sign out") { ask(.signOut) { account.leave() } }
+                        .disabled(account.midWorkout || deleting || asking)
                         .accessibilityIdentifier("switch-sign-in")
                     if account.door == .friend && !account.owner {
-                        Button("Delete account", role: .destructive) { confirmDelete = true }
+                        Button("Delete account", role: .destructive) { ask(.delete) { runDelete() } }
                             .foregroundStyle(Color.virtDanger)  // red only for what can't be taken back
-                            .disabled(account.midWorkout || deleting)
+                            .disabled(account.midWorkout || deleting || asking)
                             .accessibilityIdentifier("delete-account")
                     }
                 } header: {
@@ -163,18 +166,6 @@ struct SettingsView: View {
         }
         .preferredColorScheme(.dark)
         .tint(.virtGold)
-        .alert(AccountCopy.signOutTitle, isPresented: $confirmLeave) {
-            Button("Sign out", role: .destructive) { account.leave() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(AccountCopy.signOutMessage(account.door))
-        }
-        .alert(AccountCopy.deleteTitle, isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive) { runDelete() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(AccountCopy.deleteMessage)
-        }
         // never "deleted" unless the server said so; a try that didn't go through is offered again
         .alert(AccountCopy.notDeletedTitle, isPresented: $retryDelete) {
             Button("Try again") { runDelete() }
@@ -190,6 +181,16 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
+    func ask(_ kind: LeaveWarning.Kind, then go: @escaping () -> Void) {
+        guard !asking else { return }
+        asking = true
+        Task {
+            let yes = await account.mayLeave(kind)
+            asking = false
+            if yes { go() }
+        }
+    }
+
     /// Apple's sheet, then the server (ShellController.deleteFriendAccount). When Virt has left the door the sheet is
     /// already going.
     func runDelete() {
@@ -216,16 +217,15 @@ extension SettingsView {
     }
 }
 
-/// The settings sheet's sign-out and Delete account confirmations. The page's own requests don't show them: the page
-/// asked already (Dec 5, ask once: VirtCore's `AccountAsk`).
+/// The words of the settings sheet's sign-out and Delete account confirmations (the shell shows them:
+/// `ShellController.mayLeave`, VirtCore's `LeaveWarning`). The page's own requests don't show them: the page asked
+/// already (Dec 5, ask once: VirtCore's `AccountAsk`), unless something isn't saved yet.
 enum AccountCopy {
-    static let signOutTitle = "Sign out of Virt?"
     static func signOutMessage(_ door: Door?) -> String {
         door == .friend
             ? "You're signed out on this phone and Virt goes back to its first screen. Your training stays in your account."
             : "This phone signs out of the studio and Virt goes back to its first screen. The copy on this phone stays."
     }
-    static let deleteTitle = "Delete your account?"
     static let deleteMessage = "This deletes your Virt account and all of your training, for good. Apple asks you to confirm it's you."
     static let notDeletedTitle = "Not deleted"
 }

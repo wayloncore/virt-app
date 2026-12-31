@@ -90,6 +90,12 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     private var walkHost: UIHostingController<WalkMapScreen>?
     private weak var routeHost: UIViewController?
 
+    /// The question to the page about what isn't saved yet, while Virt waits for its answer (VirtCore's `UnsentAsk`).
+    private var unsentAsk: (id: String, done: (Unsent?) -> Void)?
+    /// The question on the screen before a sign-out or Delete account (`mayLeave`), and how its answer goes back.
+    private weak var leaveAlert: UIAlertController?
+    private var leaveAnswer: ((LeaveChoice) -> Void)?
+
     init() {
         let env = ProcessInfo.processInfo.environment
         #if DEBUG
@@ -265,9 +271,12 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             case .virt: friendSession = virt
             case .old: friendSession = old
             case .neither:
+                // the sign-in ran out while Virt was closed: no page to ask, so what it kept stays for the next sign-in
+                let held = FriendKeeper.load()
+                KeptMemory.keep([held.virt, held.old].compactMap { $0 })
                 FriendKeeper.clearAll()
                 DoorStore.leave()
-                return openDoor(nil, note: AccountPlan.Leave.ranOut.note)
+                return openDoor(nil, note: AccountPlan.Leave.ranOutKeeping.note)
             }
             HandedMemory.last = use
         }
@@ -434,7 +443,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                     // the person left while it was asked: never kept, and ended on the server
                     await FriendAPI.signOut(v)
                 case .signInAgain:
-                    self.leaveDoor(why: .signInAgain)
+                    await self.signInRanOut(.signInAgain)
                 case .nothing:
                     break
                 }
@@ -457,12 +466,12 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             }
             return
         case .ranOut:
-            leaveDoor(why: .ranOut)
+            await signInRanOut(.ranOut)
         case .tryOld, .dropVirtUseOld:
-            guard let old else { return leaveDoor(why: .ranOut) }
+            guard let old else { return await signInRanOut(.ranOut) }
             let oldAnswer = await FriendAPI.check(old)
             guard door == .friend, friendSession == s else { return }
-            if AccountPlan.afterOldCheck(oldAnswer) == .ranOut { return leaveDoor(why: .ranOut) }
+            if AccountPlan.afterOldCheck(oldAnswer) == .ranOut { return await signInRanOut(.ranOut) }
             // the Virt session is gone for sure: its item goes, the page moves to the old one, and a later launch swaps
             // it again
             FriendKeeper.virt.clear()
@@ -514,11 +523,13 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// reminders and Siri's "today" start fresh, every session on this phone and the page's data here are gone, and
     /// Tyler's studio sign-in is gone (Training's own copy on the phone stays, so nothing he hasn't sent is lost).
     /// Only when the same person is asked to sign in again do the page's data and their day stay (a workout it
-    /// hasn't sent yet goes with the next sign-in).
+    /// hasn't sent yet goes with the next sign-in); a sign-in that ran out with something unsent keeps the page's data
+    /// alone (`ranOutKeeping`). Nothing is asked here: `mayLeave` and `signInRanOut` come first.
     func leaveDoor(why: AccountPlan.Leave = .signOut) {
         // a hidden load of the old page stops first, so it can't keep the session or set its cookie again after the wipe
         mover?.cancel()
         mover = nil
+        dropLeaveAlert()
         let was = door
         let session = friendSession
         // his Apple ID opened his Training on this phone (builds before this one didn't note it): remember, so the
@@ -534,7 +545,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         if LinkPlan.forgetsHeld(after: why) { LinkInbox.forget() }
         DoorStore.leave()
         installScripts()
-        if !why.keepsPageData { Engine.shared.startFresh() }
+        if !why.asksSamePerson { Engine.shared.startFresh(keepingWork: why.keepsPageData) }
+        if !why.keepsPageData { KeptMemory.forget() }
         // fasting's notifications, pending and delivered, and the Fasting widget's copy (VirtCore's AccountPlan.Leave)
         if why.clearsFasting { FastingHub.shared.clear() }
         if presentedViewController != nil { dismiss(animated: true) }
@@ -560,12 +572,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                 for s in each { await FriendAPI.signOut(s) }
             }
             if why.keepsPageData { break }
-            let all = WKWebsiteDataStore.allWebsiteDataTypes()
-            // every record but the studio's (VirtCore's AccountPlan.removesRecord): the page's data on either address
-            // and the bundle's own origin, whatever WebKit calls it, bundled this launch or not
-            data.fetchDataRecords(ofTypes: all) { records in
-                data.removeData(ofTypes: all, for: records.filter { AccountPlan.removesRecord(displayName: $0.displayName) }) {}
-            }
+            removePageData {}
             // and the page clears its own, in case the record goes by a name we didn't expect
             if wasBundled, Navigation.isBundled(web.url) { web.evaluateJavaScript(Self.forgetScript) { _, _ in } }
         case .tyler?:
@@ -575,6 +582,158 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         }
         web.load(URLRequest(url: URL(string: "about:blank")!))
         showDoors(note: why.note)
+    }
+
+    /// Everything the page kept on this phone: every record but the studio's (VirtCore's AccountPlan.removesRecord), so
+    /// the page's data on either address and the bundle's own origin, whatever WebKit calls it, bundled this launch or not.
+    private func removePageData(then done: @escaping () -> Void) {
+        let data = web.configuration.websiteDataStore
+        let all = WKWebsiteDataStore.allWebsiteDataTypes()
+        data.fetchDataRecords(ofTypes: all) { records in
+            data.removeData(ofTypes: all, for: records.filter { AccountPlan.removesRecord(displayName: $0.displayName) }) { done() }
+        }
+    }
+
+    // MARK: - Nothing unsent is erased without asking (Dec 30, 2026; docs/unsent-2026-12.md; VirtCore's Unsent.swift)
+
+    /// What isn't in the account yet, from the page (`send`: it sends what's waiting first), with Virt's own unanswered
+    /// walk added. nil when the page can't say: not Training, not loaded, an older page, or no answer in time.
+    private func unsentNow(send: Bool) async -> Unsent? {
+        unsentAsk?.done(nil)  // one question at a time
+        let id = UUID().uuidString
+        guard onTraining, errorHost == nil, let script = UnsentAsk.script(id: id, send: send) else { return nil }
+        var answer: Unsent? = await withCheckedContinuation { (k: CheckedContinuation<Unsent?, Never>) in
+            unsentAsk = (id, { [weak self] u in
+                self?.unsentAsk = nil  // before resuming: answered once
+                k.resume(returning: u)
+            })
+            web.evaluateJavaScript(script) { [weak self] _, error in
+                if error != nil { self?.answerUnsent(id: id, nil) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (send ? UnsentAsk.sendSeconds : UnsentAsk.lookSeconds)) { [weak self] in
+                self?.answerUnsent(id: id, nil)
+            }
+        }
+        if Engine.shared.walk != nil { answer?.openWalks = 1 }
+        return answer
+    }
+
+    /// The page's `unsent` message, or the time running out. A late answer to an earlier question is ignored.
+    func answerUnsent(id: String, _ u: Unsent?) {
+        guard let ask = unsentAsk, ask.id == id else { return }
+        ask.done(u)
+    }
+
+    enum LeaveChoice { case leave, stay, again }
+
+    /// Whether a sign-out or Delete account may go ahead: the page is asked what isn't saved yet, and the person is
+    /// asked whatever VirtCore's `LeaveWarning` says, over the settings sheet or the page. `asked`: the person confirmed
+    /// on the page already. Delete account is never held up, only asked about.
+    func mayLeave(_ kind: LeaveWarning.Kind, asked: Bool) async -> Bool {
+        let plain = kind == .delete ? AccountCopy.deleteMessage : AccountCopy.signOutMessage(door)
+        let who = friendSession
+        // the test build's studio door: its sign-out keeps the page's copy on the phone, so there's nothing to lose
+        var left: Unsent? = door == .friend ? await unsentNow(send: false) : Unsent()
+        var tried: LeaveWarning.Tried?
+        while true {
+            // someone left, or the page moved to another session, meanwhile
+            guard door != nil, friendSession?.token == who?.token else { return false }
+            guard let w = LeaveWarning.ask(kind, left: left, asked: asked, tried: tried, plain: plain) else { return true }
+            switch await choose(w) {
+            case .leave: return door != nil && friendSession?.token == who?.token
+            case .stay: return false
+            case .again:
+                let answer = await unsentNow(send: true)
+                let now = LeaveWarning.after(before: left ?? Unsent(), answer: answer)
+                left = now.left
+                tried = now.tried
+            }
+        }
+    }
+
+    /// Shows the question over whatever is up. Nothing to show it on, or a new question in its place, is "stay".
+    private func choose(_ w: LeaveWarning) async -> LeaveChoice {
+        dropLeaveAlert()
+        var top: UIViewController = self
+        while let p = top.presentedViewController, !p.isBeingDismissed { top = p }
+        guard view.window != nil, !(top is UIAlertController) else { return .stay }
+        return await withCheckedContinuation { k in
+            leaveAnswer = { [weak self] c in
+                self?.leaveAnswer = nil
+                k.resume(returning: c)
+            }
+            let a = UIAlertController(title: w.title, message: w.message, preferredStyle: .alert)
+            if w.again { a.addAction(UIAlertAction(title: "Try again", style: .default) { [weak self] _ in self?.leaveAnswer?(.again) }) }
+            a.addAction(UIAlertAction(title: w.leave, style: .destructive) { [weak self] _ in self?.leaveAnswer?(.leave) })
+            a.addAction(UIAlertAction(title: w.stay, style: .cancel) { [weak self] _ in self?.leaveAnswer?(.stay) })
+            leaveAlert = a
+            top.present(a, animated: true)
+        }
+    }
+
+    /// The question comes down unanswered (another one, the settings sheet opened again, Virt left the door): stay.
+    private func dropLeaveAlert() {
+        leaveAnswer?(.stay)
+        if let a = leaveAlert, !a.isBeingDismissed { a.dismiss(animated: false) }
+        leaveAlert = nil
+    }
+
+    /// The server no longer takes this sign-in. Nothing unsent goes: unless the page is sure nothing is waiting, what
+    /// Training keeps on this phone stays for the same person's next sign-in (VirtCore's `KeptWork`).
+    private func signInRanOut(_ why: AccountPlan.Leave) async {
+        let was = friendSession
+        let left = await unsentNow(send: false)
+        // a sign-out, or another session, meanwhile: that decided it
+        guard door == .friend, friendSession?.token == was?.token else { return }
+        let how = KeptWork.leaving(why, left: left)
+        if KeptWork.notes(how, left: left) {
+            let held = FriendKeeper.load()
+            KeptMemory.keep([held.virt, held.old, was].compactMap { $0 })
+        }
+        leaveDoor(why: how)
+    }
+
+    /// Signed in on the first screen. Over work kept for someone else, Virt asks first: going on erases it, going back
+    /// drops this sign-in and keeps it. The same person's, or nobody can tell: Training opens, and the page sends it (or
+    /// drops another account's, by the server's own account ids).
+    private func signedIn(_ d: Door) {
+        let held = FriendKeeper.load()
+        guard d == .friend, let kept = KeptMemory.current, let s = held.virt ?? held.old, kept.isSomeoneElse(s) else {
+            KeptMemory.forget()
+            return open(d)
+        }
+        Task { @MainActor in
+            let w = LeaveWarning(title: KeptWork.otherTitle, message: KeptWork.otherMessage, leave: "Erase and go on", stay: "Go back", again: false)
+            if await self.choose(w) == .leave {
+                self.eraseKept { self.open(d) }
+            } else {
+                FriendKeeper.clearAll()
+                self.showDoors(note: KeptWork.note)
+                await FriendAPI.signOut(s)
+            }
+        }
+    }
+
+    private func open(_ d: Door) {
+        DoorStore.choose(d)
+        openDoor(d)
+    }
+
+    /// The first screen's Sign out anyway, while work is kept for the last sign-in: asks, then erases it.
+    private func leaveKeptWork() {
+        Task { @MainActor in
+            let w = LeaveWarning(title: KeptWork.eraseTitle, message: KeptWork.eraseMessage, leave: "Sign out anyway", stay: "Cancel", again: false)
+            guard await self.choose(w) == .leave else { return }
+            self.eraseKept { self.showDoors(note: nil) }
+        }
+    }
+
+    private func eraseKept(then done: @escaping () -> Void) {
+        Engine.shared.startFresh()
+        removePageData {
+            KeptMemory.forget()
+            done()
+        }
     }
 
     /// Run on the bundled page as someone signs out: everything the page kept on this phone goes.
@@ -637,7 +796,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                 session = v
             case .signInFirst:
                 // the server won't swap it: nothing is deleted; the first screen says to sign in, then delete
-                if door == .friend { leaveDoor(why: .signInToDelete) }
+                if door == .friend { await signInRanOut(.signInToDelete) }
                 return .signInFirst
             case .notDeleted:
                 return .notDeleted
@@ -664,13 +823,17 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         hideDoors()
         // a friend's link waiting for the sign-in: the first screen says what it's for, when it has nothing else to say
         // (a held "/friends" from a push says nothing: PageLink.asksToSignIn)
-        let said = note ?? (LinkInbox.current().map { PageLink.asksToSignIn($0.path) } == true ? LinkPlan.signInNote : nil)
+        // work kept from a sign-in that ran out: the first screen says so (after a relaunch too), and its second button is
+        // the way to give it up instead of a guest's workout, whose page would share this phone's copy
+        let kept = !guest && KeptMemory.current != nil
+        let said = note ?? (kept ? KeptWork.note : nil) ?? (LinkInbox.current().map { PageLink.asksToSignIn($0.path) } == true ? LinkPlan.signInNote : nil)
         let host = UIHostingController(rootView: DoorsView(opened: { [weak self] d in
-            DoorStore.choose(d)
-            self?.openDoor(d)
-        }, note: said, studioUsed: DoorStore.studioUsed, tryLabel: guest ? "Back to the workout" : "Try a workout",
+            self?.signedIn(d)
+        }, note: said, studioUsed: DoorStore.studioUsed,
+           tryLabel: guest ? "Back to the workout" : kept ? "Sign out anyway" : "Try a workout",
            tryIt: { [weak self] in
                guard let self else { return }
+               if kept { return self.leaveKeptWork() }
                if self.guest { self.hideDoors(); self.updateStatusLine() } else { self.openGuest() }
            }))
         host.view.backgroundColor = .virtPage
@@ -867,7 +1030,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// What the page asked on the bridge (VirtCore's AppRequest; the handler has checked it's Training's own main
     /// frame). Sign out and Delete account follow the settings sheet's rules, with no second confirmation: the page
     /// asked already (Dec 5, ask once).
-    func pageAsked(_ r: AppRequest) {
+    /// `checked`: the page has looked for unsent work and asked about it (`UnsentAsk.checked`), so Virt doesn't.
+    func pageAsked(_ r: AppRequest, checked: Bool = false) {
         guard door != nil, doorsHost == nil else { return }
         let hub = PrefsHub.shared
         switch r {
@@ -881,7 +1045,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         case .signOut, .deleteAccount:
             let ask = AccountAsk.decide(r, door: door, owner: friendSession?.isOwner == true, guest: guest,
                                         midWorkout: Engine.shared.board.midWorkout(now: Date()))
-            accountAsk(ask)
+            accountAsk(ask, checked: checked)
         case .fastingAlertsAsk:
             // the person turned fasting notifications on: the one moment fasting may ask iOS (never for a guest)
             if !guest { FastingHub.shared.ask() }
@@ -906,10 +1070,13 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     private var deletingFromPage = false
+    private var askingForPage = false
 
     /// Ask once (Dec 5): the page confirmed before it posted, so sign out happens now and Delete account goes
     /// straight to Apple's sheet and the server (VirtCore's `AccountAsk`). Only "finish the workout first" is said.
-    private func accountAsk(_ ask: AccountAsk) {
+    /// A page that hasn't said it looked for unsent work (`checked`) is asked first (`mayLeave`): with nothing waiting
+    /// there's still no second question.
+    private func accountAsk(_ ask: AccountAsk, checked: Bool) {
         switch ask {
         case .ignore:
             return
@@ -918,11 +1085,23 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             a.addAction(UIAlertAction(title: "OK", style: .cancel))
             presentOrSkip(a) {}
         case .signOutNow:
-            leaveDoor()
+            guard !checked else { return leaveDoor() }
+            guard !askingForPage else { return }  // a second tap while the page is asked counts once
+            askingForPage = true
+            Task { @MainActor in
+                let go = await self.mayLeave(.signOut, asked: true)
+                self.askingForPage = false
+                if go { self.leaveDoor() }
+            }
         case .deleteNow:
             guard !deletingFromPage else { return }  // a second tap while Apple's sheet is up counts once
             deletingFromPage = true
             Task { @MainActor in
+                let go = checked ? true : await self.mayLeave(.delete, asked: true)
+                guard go else {
+                    self.deletingFromPage = false
+                    return
+                }
                 let answer = await self.deleteFriendAccount()
                 self.deletingFromPage = false
                 // deleted, or asked to sign in first: the first screen says so
@@ -932,7 +1111,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                 if answer.canRetry {
                     n.addAction(UIAlertAction(title: "Not now", style: .cancel))
                     // asked again the page's way (a workout started meanwhile waits)
-                    n.addAction(UIAlertAction(title: "Try again", style: .default) { [weak self] _ in self?.pageAsked(.deleteAccount) })
+                    n.addAction(UIAlertAction(title: "Try again", style: .default) { [weak self] _ in self?.pageAsked(.deleteAccount, checked: true) })
                 } else {
                     n.addAction(UIAlertAction(title: "OK", style: .cancel))
                 }
@@ -948,10 +1127,12 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     func showSettings() {
+        dropLeaveAlert()
         if let p = presentedViewController { p.dismiss(animated: false) }
         let account = SettingsAccount(door: door, name: friendSession?.name ?? "",
                                       owner: friendSession?.isOwner == true,
                                       midWorkout: Engine.shared.board.midWorkout(now: Date()),
+                                      mayLeave: { [weak self] kind in await self?.mayLeave(kind, asked: false) ?? false },
                                       leave: { [weak self] in self?.leaveDoor() },
                                       delete: { [weak self] in await self?.deleteFriendAccount() ?? .notHere },
                                       bundled: bundled,
@@ -1542,6 +1723,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         actions.append(("rest", { Engine.shared.startRest(seconds: 90) }))
         actions.append(("start", { Engine.shared.startToday() }))
         actions.append(("settings", { [weak self] in self?.showSettings() }))
+        // the server says this sign-in is gone (the test build never asks it)
+        actions.append(("ranout", { [weak self] in Task { @MainActor in await self?.signInRanOut(.ranOut) } }))
         // the page loaded again (the stand-in page can't reload itself: its address isn't really it)
         actions.append(("reload", { [weak self] in self?.loadStart() }))
         let buttons = UIStackView(arrangedSubviews: actions.map { name, run -> UIButton in
@@ -1637,7 +1820,12 @@ final class BridgeHandler: NSObject, WKScriptMessageHandler {
         // the You tab's settings, sign out and Delete account (VirtCore's AppRequest): a bad key or value is ignored,
         // and none of these ever goes to the Engine
         if AppRequest.isRequest(object: body) {
-            if let r = AppRequest.decode(object: body) { shell.pageAsked(r) }
+            if let r = AppRequest.decode(object: body) { shell.pageAsked(r, checked: UnsentAsk.checked(object: body)) }
+            return
+        }
+        // the page's answer about what isn't saved yet (docs/unsent-2026-12.md): for the question Virt asked, nothing else
+        if UnsentAsk.isAnswer(object: body) {
+            if let a = UnsentAsk.answer(object: body) { shell.answerUnsent(id: a.id, a.unsent) }
             return
         }
         // a walk (docs/walk-bridge.md): never the timer's path

@@ -206,16 +206,21 @@ import WidgetKit
     /// Someone signed out of a door (Virt's settings, or a friend's page): the widgets, Siri's "today" and the
     /// reminders forget that person's day, any timer and its Live Activity end, and the friendly reminders ask comes
     /// again for whoever signs in next.
-    func startFresh() {
+    /// `keepingWork`: a sign-in ran out with work not saved yet (VirtCore's `KeptWork`): a walk going, or finished and
+    /// not answered, and sets logged from the Lock Screen that the page hasn't heard, stay for the same person's next
+    /// sign-in.
+    func startFresh(keepingWork: Bool = false) {
         // a walk waiting for iOS's answer about location isn't the next person's
         walkAsk.cancel()
         walkWaiting = nil
-        endWalk()
+        if !keepingWork { endWalk() }
         page?.hideWalkMap()
         board = TimerBoard()
         queue = CommandQueue()
-        pendingLogs = PendingLogs()
-        keepPendingLogs()
+        if !keepingWork {
+            pendingLogs = PendingLogs()
+            keepPendingLogs()
+        }
         pageLive = nil
         pageLiveAt = nil
         pageScreen = nil

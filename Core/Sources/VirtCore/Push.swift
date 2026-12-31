@@ -188,7 +188,7 @@ public enum PushPlan {
     /// session (best effort, in the background, `leaveTimeout`), and the phone forgets what was sent at once. Asked to
     /// sign in again (the same person, the page's data kept): nothing (the next session's mark is new, so the token is
     /// sent again with it).
-    public static func deletesToken(after leave: AccountPlan.Leave) -> Bool { !leave.keepsPageData }
+    public static func deletesToken(after leave: AccountPlan.Leave) -> Bool { !leave.asksSamePerson }
 
     /// The tokens to delete when leaving, each once: the one a POST on its way was sending (leaving cancels it, but the
     /// server may have taken it already), then the one the server took last (`PushSent`, kept on the phone, so it's

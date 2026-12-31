@@ -472,9 +472,21 @@ the same contract in its docs/kinetic/bridge.md). All additive:
   confirms both before it posts (the gold You's "Sign out of Virt?" and "Delete your account?" dialogs, the older
   Account's Keep it / Delete account box), so Virt shows no second alert: sign out happens at once, and Delete
   account goes straight to Apple's sheet (which can still cancel it) and the server. The settings sheet's own Sign
-  out and Delete account keep their one native confirmation ("Sign out of Virt?", "Delete your account?"). The
+  out and Delete account keep their one native confirmation ("Sign out of Virt?", "Delete your account?"). Since
+  Dec 30 there's an exception, for work that isn't saved yet (next bullet). The
   website's docs/kinetic/bridge.md still says the app's alert confirms after the page's; that line is out of date.
   Unknown keys and values are ignored; only from Training's own main frame. Virt's sheet stays, on the same values.
+- **Nothing unsent is erased without asking** (Dec 30, 2026; `docs/unsent-2026-12.md`; VirtCore's `Unsent.swift`,
+  `UnsentTests`): before a sign-out or Delete account Virt asks the page what isn't in the account yet (window event
+  `kinetic:unsent`, `{ id, send }`; the page answers `{ type: 'unsent', id, workouts, refused, walks, drafts, plan,
+  notes }`), and warns with "Not saved yet": Try again, Sign out anyway, Cancel (`ShellController.mayLeave`,
+  `LeaveWarning`). No answer is "Virt can't check", never "nothing waiting". Delete account is warned the same way and
+  never held up. The page's `signOut` and `deleteAccount` with `checked: true` (it looked and asked) go straight on. A
+  sign-in that ran out goes through `signInRanOut`, never straight to `leaveDoor`: the page's data, a walk going and
+  held Log set presses stay for the same person's next sign-in (`Leave.ranOutKeeping`; `KeptWork`, `virt.kept.work`,
+  marks only) unless the page says nothing is waiting; someone else signing in is asked first, and the first screen's
+  second button is then "Sign out anyway", not "Try a workout". The test build's `dbg-ranout` stands in for the server's
+  401.
 - Sounds off is quiet everywhere Virt controls: no sound in the app and no sound keeper (so nothing on the Lock
   Screen either). The reminders keep iOS's sound.
 - The screen stays awake only in the workout (`TimerBoard.keepAwake`): `today` may carry `screen: 'workout'|'other'`;

@@ -485,7 +485,7 @@ final class VirtAccountTests: XCTestCase {
     // MARK: - Leaving: sign out, delete, ran out, sign in again
 
     func testLeavingDropsBothSessions() {
-        for l in [AccountPlan.Leave.signOut, .deleted, .ranOut, .signInAgain, .signInToDelete] {
+        for l in [AccountPlan.Leave.signOut, .deleted, .ranOut, .ranOutKeeping, .signInAgain, .signInToDelete] {
             XCTAssertEqual(Set(l.forgets), [SessionItems.virtService, SessionItems.oldService], "\(l): both items go")
         }
         XCTAssertTrue(AccountPlan.Leave.signOut.signsOutOnServer)
@@ -678,8 +678,9 @@ final class VirtAccountTests: XCTestCase {
         for line in yml.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
             XCTAssertFalse(line.lowercased().contains("time2play") && !line.contains("train.time2play.live"), line)
         }
+        for w in [KeptWork.note, KeptWork.eraseMessage, KeptWork.otherMessage] { XCTAssertFalse(w.lowercased().contains("time2play"), w) }
         let answers: [DeleteAnswer] = [.deleted, .notDeleted, .notFinished, .noAnswer, .signInInvalid, .cancelled, .notHere, .signInFirst]
-        let leaves: [AccountPlan.Leave] = [.signOut, .deleted, .ranOut, .signInAgain, .signInToDelete]
+        let leaves: [AccountPlan.Leave] = [.signOut, .deleted, .ranOut, .ranOutKeeping, .signInAgain, .signInToDelete]
         var words: [String] = answers.map { $0.message }
         words.append(contentsOf: leaves.compactMap { $0.note })
         for w in words { XCTAssertFalse(w.lowercased().contains("time2play"), w) }
