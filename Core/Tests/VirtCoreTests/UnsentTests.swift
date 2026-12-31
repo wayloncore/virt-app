@@ -197,7 +197,7 @@ final class UnsentTests: XCTestCase {
         XCTAssertTrue(settings.contains(#"Button("Sign out") { ask(.signOut) { account.leave() } }"#))
         XCTAssertTrue(settings.contains(#"Button("Delete account", role: .destructive) { ask(.delete) { runDelete() } }"#))
         XCTAssertTrue(shell.contains("guard !checked else { return leaveDoor() }"), "the page's own signOut: only one that looked goes straight on")
-        XCTAssertTrue(shell.contains("let go = checked ? true : await self.mayLeave(.delete, asked: true)"))
+        XCTAssertTrue(shell.contains("if !go { go = await self.mayLeave(.delete, asked: true) }"))
         for l in ["leaveDoor(why: .ranOut)", "leaveDoor(why: .signInAgain)", "leaveDoor(why: .signInToDelete)"] {
             XCTAssertFalse(shell.contains(l), "\(l): only through signInRanOut")
         }

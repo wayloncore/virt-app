@@ -633,7 +633,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         let plain = kind == .delete ? AccountCopy.deleteMessage : AccountCopy.signOutMessage(door)
         let who = friendSession
         // the test build's studio door: its sign-out keeps the page's copy on the phone, so there's nothing to lose
-        var left: Unsent? = door == .friend ? await unsentNow(send: false) : Unsent()
+        var left: Unsent? = Unsent()
+        if door == .friend { left = await unsentNow(send: false) }
         var tried: LeaveWarning.Tried?
         while true {
             // someone left, or the page moved to another session, meanwhile
@@ -1097,7 +1098,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             guard !deletingFromPage else { return }  // a second tap while Apple's sheet is up counts once
             deletingFromPage = true
             Task { @MainActor in
-                let go = checked ? true : await self.mayLeave(.delete, asked: true)
+                var go = checked
+                if !go { go = await self.mayLeave(.delete, asked: true) }
                 guard go else {
                     self.deletingFromPage = false
                     return

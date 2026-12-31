@@ -197,7 +197,7 @@ final class VirtUITests: XCTestCase {
     /// Two workouts the page hasn't sent: the settings sheet's Sign out says so; Try again says what happened each time;
     /// Delete account says so too and is never held up; the page's own signOut is asked about unless the page looked.
     func testSigningOutWithUnsentWorkAsksFirst() {
-        let app = launch(env: ["VIRT_TEST_HTML": Self.friendPage, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"], args: ["-uitest-door-friend"])
+        let app = launch(env: ["VIRT_TEST_HTML": Self.unsentPage, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"], args: ["-uitest-door-friend"])
         let web = app.webViews["studio"]
         XCTAssertTrue(pageUp(app), status(app))
         web.buttons["Keep two"].tap()
@@ -244,7 +244,7 @@ final class VirtUITests: XCTestCase {
 
     /// The page looked and asked already (`checked: true`): Virt signs out with no question of its own.
     func testAPageThatAskedAlreadyIsntAskedAgain() {
-        let app = launch(env: ["VIRT_TEST_HTML": Self.friendPage, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"], args: ["-uitest-door-friend"])
+        let app = launch(env: ["VIRT_TEST_HTML": Self.unsentPage, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"], args: ["-uitest-door-friend"])
         let web = app.webViews["studio"]
         XCTAssertTrue(pageUp(app), status(app))
         web.buttons["Keep two"].tap()
@@ -255,7 +255,7 @@ final class VirtUITests: XCTestCase {
     /// A sign-in that ran out keeps unsent work on the phone, through a relaunch, until the person signs in again or
     /// chooses to erase it on the first screen.
     func testASignInThatRanOutKeepsUnsentWork() {
-        let env = ["VIRT_TEST_HTML": Self.friendPage, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"]
+        let env = ["VIRT_TEST_HTML": Self.unsentPage, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"]
         let app = launch(env: env, args: ["-uitest-door-friend"])
         XCTAssertTrue(pageUp(app), status(app))
         app.webViews["studio"].buttons["Keep two"].tap()
@@ -2119,10 +2119,6 @@ final class VirtUITests: XCTestCase {
     <button onclick="fin()" style="font-size: 18px; padding: 10px 18px">Finish</button></p>
     <p><button onclick="post({ type: 'settings' })" style="font-size: 16px">Account and app settings</button></p>
     <p><button data-sign-out onclick="out()" style="font-size: 16px">Sign out here</button></p>
-    <p><button onclick="setWaiting(2)" style="font-size: 16px">Keep two</button>
-    <button onclick="post({ type: 'signOut' })" style="font-size: 16px">Page sign out</button>
-    <button onclick="post({ type: 'signOut', checked: true })" style="font-size: 16px">Page asked</button></p>
-    <p id="waiting" style="font-size: 13px; color: #6b5a4a">waiting: 0</p>
     <p id="session" style="font-size: 13px; color: #6b5a4a">session: none</p>
     <p id="has" style="font-size: 13px; color: #6b5a4a">handler: no</p>
     <script>
@@ -2151,6 +2147,18 @@ final class VirtUITests: XCTestCase {
     function out() { document.getElementById('session').textContent = 'signed out'; }
     </script></body></html>
     """
+
+    /// The friends' stand-in with unsent work: its exercise list gives way to buttons that keep two workouts in this
+    /// page's storage and sign out from the page, clear of the status line.
+    static let unsentPage: String = {
+        guard let a = friendPage.range(of: "<ol"), let b = friendPage.range(of: "</ol>") else { return friendPage }
+        return friendPage.replacingCharacters(in: a.lowerBound..<b.upperBound, with: """
+        <p><button onclick="setWaiting(2)" style="font-size: 16px">Keep two</button>
+        <button onclick="post({ type: 'signOut' })" style="font-size: 16px">Page sign out</button>
+        <button onclick="post({ type: 'signOut', checked: true })" style="font-size: 16px">Page asked</button></p>
+        <p id="waiting" style="font-size: 13px; color: #6b5a4a">waiting: 0</p>
+        """)
+    }()
 
     /// Talks to the app the way studio Training does (docs/kinetic/bridge.md on the website).
     static let page = """
