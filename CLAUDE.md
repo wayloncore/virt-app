@@ -237,7 +237,10 @@ while paused, and nothing redrawn off the screen, for the battery, Dec 29; the d
 the distance never change); the sensors are `App/Walks.swift` (`CLLocationManager` When In
 Use, `allowsBackgroundLocationUpdates`, `CLBackgroundActivitySession`, `CMPedometer`), the route and board are kept in
 `Application Support/Walks/current.json` (`completeUntilFirstUserAuthentication`), deleted on save or discard, never
-logged or sent. A walk and a workout timer never run at once (`WalkRule`: `busy` while a countdown runs or is paused, and timer
+logged or sent. However it ends (the map's, the page's or the Lock Screen's Finish, the quiet rule, Location off), a walk or run
+waits there up to 24 hours for the page's Save or Discard, through a relaunch (Dec 31, 2026; `WalkBoard.waitsForAnswer`,
+`stopIsTheAnswer`); hearing the event isn't an answer; a `walk.start` meanwhile brings its summary back; the Lock Screen
+shows only one that ended with Virt away, 30 minutes at most, never over a timer (`WalkRule.display`). A walk and a workout timer never run at once (`WalkRule`: `busy` while a countdown runs or is paused, and timer
 starts, resumes, buttons and Siri's rests ignored during a walk; since Dec 18 a walk may start with a workout open, as a part of it).
 The Live Activity shows a walk through an added optional `TimerDisplay.walk` (no new `kind`, so the build before reads
 it as a stopwatch labeled "Walk"), with Pause/Resume and Finish (`WalkCommandIntent`, the same lock-screen rules as
@@ -474,9 +477,21 @@ the same contract in its docs/kinetic/bridge.md). All additive:
   confirms both before it posts (the gold You's "Sign out of Virt?" and "Delete your account?" dialogs, the older
   Account's Keep it / Delete account box), so Virt shows no second alert: sign out happens at once, and Delete
   account goes straight to Apple's sheet (which can still cancel it) and the server. The settings sheet's own Sign
-  out and Delete account keep their one native confirmation ("Sign out of Virt?", "Delete your account?"). The
+  out and Delete account keep their one native confirmation ("Sign out of Virt?", "Delete your account?"). Since
+  Dec 30 there's an exception, for work that isn't saved yet (next bullet). The
   website's docs/kinetic/bridge.md still says the app's alert confirms after the page's; that line is out of date.
   Unknown keys and values are ignored; only from Training's own main frame. Virt's sheet stays, on the same values.
+- **Nothing unsent is erased without asking** (Dec 30, 2026; `docs/unsent-2026-12.md`; VirtCore's `Unsent.swift`,
+  `UnsentTests`): before a sign-out or Delete account Virt asks the page what isn't in the account yet (window event
+  `kinetic:unsent`, `{ id, send }`; the page answers `{ type: 'unsent', id, workouts, refused, walks, walksRefused?,
+  drafts, plan, notes }`), and warns with "Not saved yet": Try again, Sign out anyway, Cancel (`ShellController.mayLeave`,
+  `LeaveWarning`). No answer is "Virt can't check", never "nothing waiting". Delete account is warned the same way and
+  never held up. The page's `signOut` and `deleteAccount` with `checked: true` (it looked and asked) go straight on. A
+  sign-in that ran out goes through `signInRanOut`, never straight to `leaveDoor`: the page's data, a walk going and
+  held Log set presses stay for the same person's next sign-in (`Leave.ranOutKeeping`; `KeptWork`, `virt.kept.work`,
+  marks only) unless the page says nothing is waiting; someone else signing in is asked first, and the first screen's
+  second button is then "Sign out anyway", not "Try a workout". The test build's `dbg-ranout` stands in for the server's
+  401, and `dbg-walkstop` is the Lock Screen's Finish for a walk.
 - Sounds off is quiet everywhere Virt controls: no sound in the app and no sound keeper (so nothing on the Lock
   Screen either). The reminders keep iOS's sound.
 - The screen stays awake only in the workout (`TimerBoard.keepAwake`): `today` may carry `screen: 'workout'|'other'`;

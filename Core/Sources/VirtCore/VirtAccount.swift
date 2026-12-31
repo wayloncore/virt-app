@@ -305,6 +305,9 @@ public enum AccountPlan {
         case deleted
         /// The server said the session in use is gone (`me` answered 401, and no old session works).
         case ranOut
+        /// The same, with work on this phone that isn't in the account yet (or the page couldn't say): it stays here for
+        /// the next sign-in (Dec 30, 2026; `KeptWork`). Everything else goes as it does for `ranOut`.
+        case ranOutKeeping
         /// The server wouldn't swap the old session (`exchange` answered 401): Sign in with Apple once more.
         case signInAgain
         /// Delete account found an old session the server won't swap: nothing was deleted; sign in, then delete.
@@ -320,12 +323,16 @@ public enum AccountPlan {
 
         /// The page's own data on the phone (a workout it hasn't sent yet) stays: only when the same person is asked to
         /// sign in again, never on a sign-out or a delete.
-        public var keepsPageData: Bool { self == .signInAgain || self == .signInToDelete }
+        /// A session that ran out keeps it only with something unsent (`ranOutKeeping`).
+        public var keepsPageData: Bool { asksSamePerson || self == .ranOutKeeping }
+
+        /// The same person is asked to sign in again right away, so nothing of theirs on the phone goes.
+        public var asksSamePerson: Bool { self == .signInAgain || self == .signInToDelete }
 
         /// Fasting's pending and delivered notifications and the Fasting widget's copy go (Dec 15, 2026): on a sign-out, a
         /// delete or a session that ran out, so the next person sees nothing of the last one's fast. Kept only when the
         /// same person is asked to sign in again (their fast is still going, and the page still has it).
-        public var clearsFasting: Bool { !keepsPageData }
+        public var clearsFasting: Bool { !asksSamePerson }
 
         /// What the first screen says.
         public var note: String? {
@@ -333,6 +340,7 @@ public enum AccountPlan {
             case .signOut: return nil
             case .deleted: return DeleteAnswer.deleted.message
             case .ranOut: return "Your sign-in ran out. Sign in again."
+            case .ranOutKeeping: return KeptWork.note
             case .signInAgain: return "Sign in with Apple again to keep going."
             case .signInToDelete: return "Nothing was deleted. Sign in with Apple again, then you can delete your account in Settings."
             }

@@ -192,6 +192,102 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Delete account"].exists, "cancelled: still signed in, the sheet still up")
     }
 
+    // MARK: - Nothing unsent is erased without asking (Dec 30, 2026)
+
+    /// Two workouts the page hasn't sent: the settings sheet's Sign out says so; Try again says what happened each time;
+    /// Delete account says so too and is never held up; the page's own signOut is asked about unless the page looked.
+    func testSigningOutWithUnsentWorkAsksFirst() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.unsentPage, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"], args: ["-uitest-door-friend"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), status(app))
+        web.buttons["Keep two"].tap()
+        XCTAssertTrue(web.staticTexts["waiting: 2"].waitForExistence(timeout: 5))
+
+        // the page's own signOut, from a page that didn't say it looked
+        web.buttons["Page sign out"].tap()
+        let warning = app.alerts["Not saved yet"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 8), status(app))
+        XCTAssertTrue(warning.staticTexts["2 workouts haven't been saved to your account yet, and signing out erases them from this phone."].exists)
+        warning.buttons["Cancel"].tap()
+        XCTAssertTrue(warning.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(status(app).contains("door friend"), "still signed in: \(status(app))")
+
+        web.buttons["Account and app settings"].tap()
+        let del = app.buttons["Delete account"]
+        XCTAssertTrue(del.waitForExistence(timeout: 8))
+        del.tap()
+        let gone = app.alerts["Delete your account?"]
+        XCTAssertTrue(gone.waitForExistence(timeout: 8))
+        XCTAssertTrue(gone.staticTexts.element(matching: NSPredicate(format: "label CONTAINS %@", "2 workouts haven't been saved")).exists)
+        XCTAssertTrue(gone.buttons["Delete"].exists, "never held up")
+        shot("delete-unsent")
+        gone.buttons["Cancel"].tap()
+        XCTAssertTrue(gone.waitForNonExistence(timeout: 5))
+
+        app.buttons["switch-sign-in"].tap()
+        XCTAssertTrue(warning.waitForExistence(timeout: 8))
+        shot("sign-out-unsent")
+        func says(_ start: String) -> Bool {
+            app.alerts.staticTexts.element(matching: NSPredicate(format: "label BEGINSWITH %@", start)).waitForExistence(timeout: 8)
+        }
+        warning.buttons["Try again"].tap()
+        XCTAssertTrue(says("That didn't go through. 2 workouts haven't"))
+        app.alerts.buttons["Try again"].tap()
+        XCTAssertTrue(says("1 saved. 1 workout hasn't"))
+        shot("sign-out-one-saved")
+        app.alerts.buttons["Try again"].tap()
+        XCTAssertTrue(says("Everything is saved to your account now."))
+        app.alerts["Sign out of Virt?"].buttons["Sign out"].tap()
+        XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 15), "signed out: the first screen")
+        XCTAssertFalse(app.staticTexts["doors-problem"].exists)
+    }
+
+    /// The page looked and asked already (`checked: true`): Virt signs out with no question of its own.
+    func testAPageThatAskedAlreadyIsntAskedAgain() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.unsentPage, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"], args: ["-uitest-door-friend"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), status(app))
+        web.buttons["Keep two"].tap()
+        web.buttons["Page asked"].tap()
+        XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 10), "signed out at once")
+    }
+
+    /// A sign-in that ran out keeps unsent work on the phone, through a relaunch, until the person signs in again or
+    /// chooses to erase it on the first screen.
+    func testASignInThatRanOutKeepsUnsentWork() {
+        let env = ["VIRT_TEST_HTML": Self.unsentPage, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"]
+        let app = launch(env: env, args: ["-uitest-door-friend"])
+        XCTAssertTrue(pageUp(app), status(app))
+        app.webViews["studio"].buttons["Keep two"].tap()
+        XCTAssertTrue(app.webViews["studio"].staticTexts["waiting: 2"].waitForExistence(timeout: 5))
+        app.buttons["dbg-ranout"].tap()
+        XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.staticTexts["doors-problem"].label, "Your sign-in ran out. Sign in again to save what's still on this phone.")
+        XCTAssertEqual(app.buttons["try-workout"].label, "Sign out anyway")
+        sleep(1)
+        shot("ran-out-kept")
+        app.terminate()
+
+        // signed in again (the test build's made-up session): it's all still there
+        let again = launch(env: env, args: ["-uitest-door-friend"], reset: false)
+        XCTAssertTrue(pageUp(again), status(again))
+        XCTAssertTrue(again.webViews["studio"].staticTexts["waiting: 2"].exists, "kept: \(status(again))")
+        again.buttons["dbg-ranout"].tap()
+        XCTAssertTrue(again.staticTexts["welcome-line"].waitForExistence(timeout: 15))
+        again.buttons["try-workout"].tap()
+        let erase = again.alerts["Erase what's on this phone?"]
+        XCTAssertTrue(erase.waitForExistence(timeout: 8))
+        shot("ran-out-erase")
+        erase.buttons["Sign out anyway"].tap()
+        let plain = NSPredicate(format: "label == %@", "Try a workout")
+        expectation(for: plain, evaluatedWith: again.buttons["try-workout"])
+        waitForExpectations(timeout: 10)
+        again.terminate()
+        let after = launch(env: env, args: ["-uitest-door-friend"], reset: false)
+        XCTAssertTrue(pageUp(after), status(after))
+        XCTAssertTrue(after.webViews["studio"].staticTexts["waiting: 0"].exists, "erased: \(status(after))")
+    }
+
     /// A friend's phone (never used the studio): no studio sign-in anywhere on the first screen.
     func testAFriendsPhoneHasNoStudioDoor() {
         let app = launch(args: ["-uitest-door-none"])
@@ -299,7 +395,10 @@ final class VirtUITests: XCTestCase {
         signOut.tap()
         let leave = app.alerts["Sign out of Virt?"]
         XCTAssertTrue(leave.waitForExistence(timeout: 8))
-        leave.buttons["Sign out"].tap()
+        // this page never answers, as an older one wouldn't: Virt says it can't check, and the person chooses
+        XCTAssertTrue(leave.staticTexts["Virt can't check whether everything on this phone is saved to your account. Signing out erases anything that isn't."].exists)
+        shot("sign-out-cannot-check")
+        leave.buttons["Sign out anyway"].tap()
         XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 15), "signed out: the first screen")
         sleep(1)
         XCTAssertFalse(app.staticTexts["doors-problem"].exists, "the first screen doesn't ask anyone to sign in for the last person's link")
@@ -1481,11 +1580,14 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 10), status(app))
         XCTAssertTrue(web.staticTexts["final: 1 splits, last yes, route true"].waitForExistence(timeout: 5), status(app))
         XCTAssertTrue(waitStatus(app, contains: "routes kept 0 finished 1"), status(app))
-        XCTAssertTrue(waitStatus(app, contains: "walk none"), "the page heard it, so the board goes: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "walk stopped"), "it waits for Save or Discard: \(status(app))")
+        // the workout around it is still open: its card stays, saying what's next, as between any two of its steps
+        XCTAssertTrue(waitStatus(app, contains: "activity on (between)"), "the finished walk isn't on the Lock Screen: \(status(app))")
 
         // Save walk: kept; its picture loads in an <img>, and the page's scripts can't read its pixels
         web.buttons["Save walk"].tap()
         XCTAssertTrue(waitStatus(app, contains: "routes kept 1 finished 0"), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "walk none"), "answered, so it goes: \(status(app))")
         XCTAssertTrue(web.staticTexts["picture: loaded"].waitForExistence(timeout: 30), "the picture address answers: \(status(app))")
         XCTAssertTrue(web.staticTexts["pixels: blocked"].waitForExistence(timeout: 5), "no CORS: the page can show it, not read it")
         XCTAssertTrue(web.staticTexts["other: error"].waitForExistence(timeout: 10), "a route that isn't there is a 404")
@@ -1606,6 +1708,96 @@ final class VirtUITests: XCTestCase {
         shot("walk-back-after-a-kill")
         finishOnTheMap(again)
         XCTAssertTrue(again.webViews["studio"].staticTexts["walk: finished"].waitForExistence(timeout: 10), status(again))
+    }
+
+    /// Finished on the map, and iOS closes Virt before Save (Dec 31, 2026): opened again, the summary is back with the
+    /// same numbers and its route, nothing is on the Lock Screen, and Discard lets it go for good.
+    func testAWalkFinishedOnTheMapIsBackAfterAKillBeforeSave() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "dark")
+            .replacingOccurrences(of: "text('state', 'walk: ' + d.state);",
+                                  with: "walkId = d.id; text('state', 'walk: ' + d.state); if (d.state === 'finished') text('row', 'numbers: ' + [d.id, d.meters, d.seconds, d.startedAt, d.endedAt].join(' '));")
+        let env = ["VIRT_TEST_HTML": page, "VIRT_WALK_SPEED": "3", "VIRT_WALK_THEME": "dark", "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"]
+        let app = launch(env: env, args: ["-uitest-walk", "-uitest-door-friend"])
+        XCTAssertTrue(pageUp(app), status(app))
+        app.webViews["studio"].buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        sleep(12)
+        finishOnTheMap(app)
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        let isNumbers = NSPredicate(format: "label BEGINSWITH 'numbers: walk_'")
+        let first = app.webViews["studio"].staticTexts.element(matching: isNumbers)
+        XCTAssertTrue(first.waitForExistence(timeout: 10), status(app))
+        let numbers = first.label
+        XCTAssertTrue(status(app).contains("walk stopped"), "waiting for Save: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "activity off", 5), "off the Lock Screen at once: \(status(app))")
+        app.terminate()
+
+        let again = launch(env: env, args: ["-uitest-walk", "-uitest-door-friend"], reset: false)
+        let web = again.webViews["studio"]
+        XCTAssertTrue(pageUp(again), status(again))
+        XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 15), "the summary is back: \(status(again))")
+        XCTAssertEqual(web.staticTexts.element(matching: isNumbers).label, numbers, "the same numbers")
+        XCTAssertTrue(web.staticTexts["final: 0 splits, last yes, route true"].exists, status(again))
+        XCTAssertTrue(waitStatus(again, contains: "activity off", 5), status(again))
+        shot("walk-back-before-save")
+        web.buttons["Discard"].tap()
+        XCTAssertTrue(waitStatus(again, contains: "routes kept 0 finished 0"), status(again))
+        XCTAssertTrue(waitStatus(again, contains: "walk none"), "answered: \(status(again))")
+    }
+
+    /// Finished from the Lock Screen and never answered, then iOS ends Virt (Dec 31, 2026): opened again, the page hears
+    /// the finished walk with its numbers and its route, so it can still be saved. A new start brings that summary back
+    /// instead of dropping it, signing out counts it, and the answer lets it go for good.
+    func testAWalkFinishedOnTheLockScreenWaitsThroughARelaunch() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: "dark")
+            // the walk's id from what Virt says: after a relaunch the page doesn't remember it, and it answers `unsent`
+            .replacingOccurrences(of: "text('state', 'walk: ' + d.state);", with: "walkId = d.id; text('state', 'walk: ' + d.state);")
+            .replacingOccurrences(of: "function show() {", with: "addEventListener('kinetic:unsent', (e) => post({ type: 'unsent', id: e.detail.id, workouts: 0 }));\n    function show() {")
+        let env = ["VIRT_TEST_HTML": page, "VIRT_WALK_SPEED": "3", "VIRT_WALK_THEME": "dark", "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789"]
+        let app = launch(env: env, args: ["-uitest-walk", "-uitest-door-friend"])
+        XCTAssertTrue(pageUp(app), status(app))
+        app.webViews["studio"].buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        sleep(12)
+        XCTAssertGreaterThan(walkMeters(app) ?? 0, 15, status(app))
+        element(app, "walk-minimize").tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        app.buttons["dbg-walkstop"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walk stopped"), "it waits for its answer: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "finished 1"), status(app))
+        app.terminate()
+
+        let again = launch(env: env, args: ["-uitest-walk", "-uitest-door-friend"], reset: false)
+        let web = again.webViews["studio"]
+        XCTAssertTrue(pageUp(again), status(again))
+        XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 15), "the page hears it after the relaunch: \(status(again))")
+        XCTAssertTrue(web.staticTexts["final: 0 splits, last yes, route true"].waitForExistence(timeout: 5), "with its numbers and its route: \(status(again))")
+        XCTAssertTrue(status(again).contains("walkmap down"), "nothing is measured or drawn: \(status(again))")
+        shot("walk-waits-after-a-relaunch")
+
+        // a start doesn't drop it
+        web.buttons["Start walk or run"].tap()
+        sleep(2)
+        XCTAssertTrue(status(again).contains("walk stopped"), status(again))
+
+        // signing out counts it, with no Try again: only the person can answer it
+        again.buttons["dbg-settings"].tap()
+        XCTAssertTrue(again.buttons["switch-sign-in"].waitForExistence(timeout: 8))
+        again.buttons["switch-sign-in"].tap()
+        let warning = again.alerts["Not saved yet"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 8), status(again))
+        XCTAssertTrue(warning.staticTexts["1 walk hasn't been saved to your account yet, and signing out erases it from this phone."].exists)
+        XCTAssertFalse(warning.buttons["Try again"].exists)
+        shot("sign-out-walk-waiting")
+        warning.buttons["Stay signed in"].tap()
+        XCTAssertTrue(warning.waitForNonExistence(timeout: 5))
+        again.buttons["settings-done"].tap()
+
+        // Save walk: the route is kept and the walk goes
+        XCTAssertTrue(web.buttons["Save walk"].waitForExistence(timeout: 8))
+        web.buttons["Save walk"].tap()
+        XCTAssertTrue(waitStatus(again, contains: "routes kept 1 finished 0"), status(again))
+        XCTAssertTrue(waitStatus(again, contains: "walk none"), "answered: \(status(again))")
     }
 
     /// Precise Location off: the walk goes on (the time counts), the map says so plainly with the way to Settings,
@@ -1994,6 +2186,8 @@ final class VirtUITests: XCTestCase {
     const allowed = (p) => { if (p && typeof p.pushAllowed === 'boolean') document.getElementById('allowed').textContent = 'pushAllowed: ' + p.pushAllowed; };
     allowed(k.prefs);
     addEventListener('kinetic:prefs', (e) => allowed(e.detail));
+    // what isn't saved yet (docs/unsent-2026-12.md): nothing
+    addEventListener('kinetic:unsent', (e) => post({ type: 'unsent', id: e.detail.id, workouts: 0 }));
     // Training's first message as it opens, after its listeners (with kineticApp.links, `ready`; tyleralocke #1060): a
     // link held on the phone comes after it
     post({ type: 'ready' });
@@ -2002,6 +2196,7 @@ final class VirtUITests: XCTestCase {
 
     /// The friends stand-in page, but it never posts anything (its listeners are there): a held link stays held.
     static let friendsQuietPage = friendsPage.replacingOccurrences(of: "post({ type: 'ready' });", with: "")
+        .replacingOccurrences(of: "addEventListener('kinetic:unsent'", with: "addEventListener('kinetic:not-known'")
 
     static let friendPage = """
     <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -2026,6 +2221,18 @@ final class VirtUITests: XCTestCase {
     const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kinetic;
     document.getElementById('has').textContent = h ? 'handler: yes' : 'handler: no';
     const post = (m) => h && h.postMessage(m);
+    // what isn't saved yet (docs/unsent-2026-12.md): nothing, unless the test put something in this page's storage
+    let waiting = 0;
+    try { waiting = Number(localStorage.getItem('uitest.waiting') || 0); } catch (e) {}
+    const showWaiting = () => { const w = document.getElementById('waiting'); if (w) w.textContent = 'waiting: ' + waiting; };
+    const setWaiting = (n) => { waiting = n; try { localStorage.setItem('uitest.waiting', String(n)); } catch (e) {} showWaiting(); };
+    showWaiting();
+    let sends = 0;
+    addEventListener('kinetic:unsent', (e) => {
+      // the first send doesn't get through, the second sends one, the next the rest
+      if (e.detail.send) { sends += 1; if (sends === 2) setWaiting(waiting - 1); else if (sends > 2) setWaiting(0); }
+      post({ type: 'unsent', id: e.detail.id, workouts: waiting, refused: 0, walks: 0, drafts: 0, plan: false, notes: 0 });
+    });
     let start = 0, end = 0;
     function go() { start = Date.now(); end = start + 90000; post({ type: 'workout.start', title: 'Full body A' });
       post({ type: 'timer.start', id: 'rest:' + start, kind: 'rest', label: 'Rest', endsAt: end, startedAt: start }); }
@@ -2033,6 +2240,18 @@ final class VirtUITests: XCTestCase {
     function out() { document.getElementById('session').textContent = 'signed out'; }
     </script></body></html>
     """
+
+    /// The friends' stand-in with unsent work: its exercise list gives way to buttons that keep two workouts in this
+    /// page's storage and sign out from the page, clear of the status line.
+    static let unsentPage: String = {
+        guard let a = friendPage.range(of: "<ol"), let b = friendPage.range(of: "</ol>") else { return friendPage }
+        return friendPage.replacingCharacters(in: a.lowerBound..<b.upperBound, with: """
+        <p><button onclick="setWaiting(2)" style="font-size: 16px">Keep two</button>
+        <button onclick="post({ type: 'signOut' })" style="font-size: 16px">Page sign out</button>
+        <button onclick="post({ type: 'signOut', checked: true })" style="font-size: 16px">Page asked</button></p>
+        <p id="waiting" style="font-size: 13px; color: #6b5a4a">waiting: 0</p>
+        """)
+    }()
 
     /// Talks to the app the way studio Training does (docs/kinetic/bridge.md on the website).
     static let page = """
