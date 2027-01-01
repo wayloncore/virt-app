@@ -15,18 +15,33 @@ import VirtCore
 /// screens. Nothing typed here is logged or kept on the phone but the session itself; the address is sent only to
 /// app.virtstrength.com. No AI, no analytics.
 
-/// The calls to the email paths. The test build never asks the real server: with `-uitest-email` a stand-in answers
-/// (`EmailStandIn`), and without it the answer is a 404, so every older test sees the first screen as it always was.
+/// Since Jan 1, 2027 the same two screens also add an email to the account someone is signed in to (Settings' "Add an
+/// email"; VirtCore's `EmailLink`): `EmailFlow.Link` is the session it goes with and what happens after.
+
+/// The calls to the email paths. The test build never asks the real server: with `-uitest-email` (or
+/// `-uitest-email-link`) a stand-in answers (`EmailStandIn`), and without it the answer is a 404, so every older test sees
+/// the first screen as it always was.
 enum EmailAPI {
-    private static func post(_ url: URL, _ body: Data) async -> (Int, Data) {
+    private static func post(_ url: URL, _ body: Data, token: String? = nil) async -> (Int, Data) {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-uitest") {
-            guard args.contains("-uitest-email") else { return (404, Data()) }
-            return await EmailStandIn.answer(url, body)
+            guard args.contains("-uitest-email") || args.contains("-uitest-email-link") else { return (404, Data()) }
+            return await EmailStandIn.answer(url, body, token: token)
         }
         #endif
-        return await FriendAPI.send(url, body: body)
+        return await FriendAPI.send(url, body: body, token: token)
+    }
+
+    /// Adding an email to the signed-in account (VirtCore's `EmailLink`): the session goes as a Bearer token.
+    static func linkStart(email: String, token: String) async -> EmailLink.StartAnswer {
+        let (status, data) = await post(EmailLink.startURL, EmailSignIn.startBody(email: email), token: token)
+        return EmailLink.startAnswer(status: status, body: data)
+    }
+
+    static func linkVerify(email: String, code: String, token: String) async -> EmailLink.VerifyAnswer {
+        let (status, data) = await post(EmailLink.verifyURL, EmailSignIn.verifyBody(email: email, code: code), token: token)
+        return EmailLink.verifyAnswer(status: status, body: data, email: email)
     }
 
     /// Whether this server offers email (VirtCore's `EmailOffer`): nil when it can't be told.
@@ -83,11 +98,31 @@ enum EmailAPI {
     }
 }
 
-/// The flow behind "Continue with email": which screen, what's typed, and what the server said.
+/// Whether the settings sheet's one card about adding an email is done with on this phone (VirtCore's `EmailNudge`).
+@MainActor enum EmailNudgeMemory {
+    static var done: Bool { UserDefaults.standard.bool(forKey: EmailNudge.key) }
+    static func finish() { UserDefaults.standard.set(true, forKey: EmailNudge.key) }
+}
+
+/// The flow behind "Continue with email", and behind Settings' "Add an email" (`link`): which screen, what's typed, and
+/// what the server said.
 @MainActor final class EmailFlow: ObservableObject {
-    enum Stage: Equatable { case email, code, profile }
-    /// How the flow ends, for the first screen.
+    /// `profile` is only for signing in; `added` and `refused` only for adding an email.
+    enum Stage: Equatable { case email, code, profile, added, refused(EmailLink.Refusal) }
+    /// How the flow ends, for the screen it came from.
     enum End: Equatable { case signedIn, back, notOffered, tooYoung }
+
+    /// Adding an email to the account that's signed in.
+    struct Link {
+        /// The Virt session it's for.
+        let token: String
+        /// The account has an email now: how it's shown, or nil when only that there is one is known.
+        let has: @MainActor (_ masked: String?) -> Void
+        /// The server refused the session: the shell checks it and, when it's really gone, goes to the first screen with
+        /// anything unsent kept (`signInRanOut`). True when Virt has moved on; false when nothing changed.
+        let signInGone: @MainActor () async -> Bool
+    }
+    let link: Link?
 
     @Published var stage = Stage.email
     @Published var typedEmail = ""
@@ -105,7 +140,10 @@ enum EmailAPI {
 
     var end: @MainActor (End) -> Void = { _ in }
 
-    init(still: Bool = false) { self.still = still }
+    init(link: Link? = nil, still: Bool = false) {
+        self.link = link
+        self.still = still
+    }
 
     var emailOk: Bool { EmailSignIn.cleanEmail(typedEmail) != nil }
     var profile: EmailSignIn.Profile? { EmailSignIn.Profile(name: name, age13: age13) }
@@ -123,19 +161,47 @@ enum EmailAPI {
         busy = true
         problem = nil
         Task {
+            guard await askForCode(e) else { return }
+            email = e
+            code = EmailCode(sentAt: Date())
+            stage = .code
+        }
+    }
+
+    /// Asks for a code for this address, to sign in or to add it. True when it's on its way; anything else is already
+    /// said (or has left the screen). `busy` is over when it answers.
+    private func askForCode(_ e: String) async -> Bool {
+        guard let link else {
             let answer = await EmailAPI.start(email: e)
             busy = false
             switch answer {
-            case .sent:
-                email = e
-                code = EmailCode(sentAt: Date())
-                stage = .code
-            case .notOffered:
-                leaveNotOffered()
-            default:
+            case .sent: return true
+            case .notOffered: leaveNotOffered()
+            case .badEmail:
+                stage = .email
                 problem = EmailSignIn.says(answer)
+            default: problem = EmailSignIn.says(answer)
             }
+            return false
         }
+        let answer = await EmailAPI.linkStart(email: e, token: link.token)
+        // still busy while the shell checks the sign-in, so nothing else is tapped meanwhile
+        if answer == .signInAgain, await link.signInGone() { return false }
+        busy = false
+        if let r = EmailLink.refusal(answer) {
+            refused(r)
+            return false
+        }
+        if answer == .badEmail { stage = .email }
+        problem = EmailLink.says(answer)
+        return answer == .sent
+    }
+
+    private func refused(_ r: EmailLink.Refusal) {
+        if r == .has { link?.has(nil) }
+        if r == .notOffered { EmailOfferMemory.turnedOff() }
+        problem = nil
+        stage = .refused(r)
     }
 
     // MARK: The code
@@ -155,16 +221,7 @@ enum EmailAPI {
         busy = true
         problem = nil
         Task {
-            let answer = await EmailAPI.start(email: email)
-            busy = false
-            switch answer {
-            case .sent: code.resent(now: Date())
-            case .notOffered: leaveNotOffered()
-            case .badEmail:
-                stage = .email
-                problem = EmailSignIn.says(answer)
-            default: problem = EmailSignIn.says(answer)
-            }
+            if await askForCode(email) { code.resent(now: Date()) }
         }
     }
 
@@ -190,6 +247,7 @@ enum EmailAPI {
 
     /// One try with the server, from the code screen (no profile) or the profile screen.
     private func verify(_ profile: EmailSignIn.Profile? = nil) {
+        if let link { return verifyLink(link) }
         let e = email, c = code.digits
         Task {
             let answer = await EmailAPI.verify(email: e, code: c, profile: profile)
@@ -223,6 +281,31 @@ enum EmailAPI {
         }
     }
 
+    /// One try at adding the address, from the code screen.
+    private func verifyLink(_ link: Link) {
+        let e = email, c = code.digits
+        Task {
+            let answer = await EmailAPI.linkVerify(email: e, code: c, token: link.token)
+            if answer == .signInAgain {
+                if await link.signInGone() { return }
+                // nobody was signed out: the digits stay, with Try again
+                return code.linkAnswered(.failed, now: Date())
+            }
+            code.linkAnswered(answer, now: Date())
+            if let r = EmailLink.refusal(answer) { return refused(r) }
+            switch answer {
+            case .added(let masked):
+                link.has(masked)
+                stage = .added
+            case .badEmail:
+                stage = .email
+                problem = EmailSignIn.says(.badEmail)
+            default:
+                break  // the code screen says which (`EmailCode.says`)
+            }
+        }
+    }
+
     private func leaveNotOffered() {
         EmailOfferMemory.turnedOff()
         end(.notOffered)
@@ -230,13 +313,24 @@ enum EmailAPI {
 
     func back() {
         guard !busy, !code.checking else { return }
-        if stage == .email { end(.back) } else { differentEmail() }
+        switch stage {
+        case .email, .added, .refused: end(.back)
+        case .code, .profile: differentEmail()
+        }
+    }
+
+    /// The profile step's "Back to sign-in options": the first screen, with Sign in with Apple. Nothing was made.
+    func backToOptions() {
+        guard !busy, !code.checking else { return }
+        end(.back)
     }
 
     #if DEBUG
     /// One state, drawn still, for the gallery (`-uitest-signin`).
     static func picture(_ name: String) -> EmailFlow {
-        let f = EmailFlow(still: true)
+        // "link-…": the same screens adding an email to the account that's signed in
+        let linking = name.hasPrefix("link-")
+        let f = EmailFlow(link: linking ? Link(token: "", has: { _ in }, signInGone: { false }) : nil, still: true)
         let now = Date()
         f.typedEmail = "sam@example.com"
         f.email = "sam@example.com"
@@ -280,6 +374,19 @@ enum EmailAPI {
             f.code.answered(.needsProfile, now: now)
             f.name = "Sam"
             f.age13 = true
+        case "link-email":
+            f.typedEmail = ""
+        case "link-code":
+            f.stage = .code
+            f.code = EmailCode(sentAt: now)
+        case "link-added":
+            f.stage = .added
+        case "link-taken":
+            f.stage = .refused(.taken)
+        case "link-has":
+            f.stage = .refused(.has)
+        case "link-not-offered":
+            f.stage = .refused(.notOffered)
         default:
             break
         }
@@ -317,6 +424,8 @@ struct EmailFlowView: View {
                     case .email: emailStage
                     case .code: codeStage
                     case .profile: profileStage
+                    case .added: addedStage
+                    case .refused(let r): refusedStage(r)
                     }
                 }
                 .padding(.top, 20)
@@ -345,6 +454,9 @@ struct EmailFlowView: View {
         case .email: f = .email
         case .code: f = .code
         case .profile: f = .name
+        case .added, .refused:
+            focus = nil
+            return
         }
         // after the screen is in, so the keyboard comes up with it
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focus = f }
@@ -377,7 +489,11 @@ struct EmailFlowView: View {
 
     private var emailStage: some View {
         VStack(alignment: .leading, spacing: 0) {
-            heading("What's your email?", Text("We'll send a 6-digit code to sign you in, or to create your account if you're new."))
+            if flow.link != nil {
+                heading("Add your email", Text("We'll send a 6-digit code to make sure it's yours. Then you can sign in with your email or with Apple, on any device."))
+            } else {
+                heading("What's your email?", Text("We'll send a 6-digit code to sign you in, or to create your account if you're new."))
+            }
             TextField("", text: $flow.typedEmail, prompt: Text("name@example.com").foregroundStyle(Color.virtMuted.opacity(0.7)))
                 .textContentType(.emailAddress)
                 .keyboardType(.emailAddress)
@@ -399,7 +515,9 @@ struct EmailFlowView: View {
             says(flow.problem, id: "email-problem")
             GoldButton(title: "Continue", id: "email-continue", busy: flow.busy, enabled: flow.emailOk, action: { flow.sendEmail() })
                 .padding(.top, 20)
-            SmallWords(words: "For ages 13 and up. [Terms](https://virtstrength.com/terms) · [Privacy](https://virtstrength.com/privacy)")
+            SmallWords(words: flow.link != nil
+                       ? "Virt uses this email only to sign you in. [Privacy](https://virtstrength.com/privacy)"
+                       : "For ages 13 and up. [Terms](https://virtstrength.com/terms) · [Privacy](https://virtstrength.com/privacy)")
                 .padding(.top, 22)
         }
     }
@@ -506,11 +624,62 @@ struct EmailFlowView: View {
             .accessibilityAddTraits(flow.age13 ? .isSelected : [])
             .accessibilityIdentifier("email-age13")
             says(flow.problem, id: "email-profile-problem")
+            // someone who already has an account with Apple lands here too (the server can't tell): the way back, said
+            // quietly; creating a new account stays the next tap
+            VStack(alignment: .leading, spacing: 0) {
+                Text(EmailSignIn.alreadyWithApple).font(.footnote).foregroundStyle(Color.virtMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("email-already-apple")
+                Button { flow.backToOptions() } label: {
+                    Text(EmailSignIn.backToOptions).font(.footnote.weight(.semibold)).underline()
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .foregroundStyle(Color.virtText)
+                .disabled(flow.busy)
+                .accessibilityIdentifier("email-back-to-options")
+            }
+            .padding(.top, 14)
             GoldButton(title: "Create account", id: "email-create", busy: flow.busy, enabled: flow.profile != nil, action: { flow.createAccount() })
-                .padding(.top, 18)
+                .padding(.top, 8)
             SmallWords(words: "By creating an account you agree to Virt's [Terms](https://virtstrength.com/terms) and [Privacy Policy](https://virtstrength.com/privacy).")
                 .padding(.top, 22)
         }
+    }
+
+    // MARK: Adding an email: how it ended
+
+    private var addedStage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(Color.virtDone)
+                .padding(.bottom, 18)
+                .accessibilityHidden(true)
+            heading(EmailLink.addedTitle, Text(EmailLink.addedWords))
+            GoldButton(title: "Done", id: "email-link-done", busy: false, enabled: true, action: { flow.back() })
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("email-link-added")
+    }
+
+    private func refusedStage(_ r: EmailLink.Refusal) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            heading(r.title, Text(r.words))
+            if r == .taken {
+                GoldButton(title: "Use a different email", id: "email-link-different", busy: false, enabled: true, action: { flow.differentEmail() })
+            } else {
+                GoldButton(title: "Done", id: "email-link-done", busy: false, enabled: true, action: { flow.back() })
+            }
+            if r.pointsToSupport {
+                // a SwiftUI link, so it opens in Safari
+                Link(destination: EmailLink.supportURL) {
+                    Text("Get help from Support").font(.body.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .foregroundStyle(Color.virtText.opacity(0.8))
+                .padding(.top, 14)
+                .accessibilityIdentifier("email-link-support")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("email-link-refused")
     }
 }
 
@@ -553,12 +722,14 @@ private struct SmallWords: View {
 /// The test build's stand-in for the email paths (`-uitest-email`; no network): any well-formed address is sent a
 /// code, and the code is always 123456. An address starting "new" has no account yet; "slow" is asked to wait;
 /// "offline" gets no answer. 000000 is "too many tries"; any other code is wrong. `VIRT_EMAIL_OFFER`: `off` answers
-/// 404 (email not offered) and `none` never answers.
+/// 404 (email not offered) and `none` never answers. Adding an email (`-uitest-email-link`; only with a session, like the
+/// server): "has" is an account that has one, "taken" belongs to an account with training, "gone" is a session the server
+/// no longer takes.
 enum EmailStandIn {
     static let code = "123456"
     static let token = "Vacct" + String(repeating: "e1", count: 32)
 
-    static func answer(_ url: URL, _ body: Data) async -> (Int, Data) {
+    static func answer(_ url: URL, _ body: Data, token: String? = nil) async -> (Int, Data) {
         try? await Task.sleep(nanoseconds: 300_000_000)
         switch ProcessInfo.processInfo.environment["VIRT_EMAIL_OFFER"] {
         case "off": return (404, Data())
@@ -569,7 +740,16 @@ enum EmailStandIn {
         let email = (j["email"] as? String ?? "").lowercased()
         guard EmailSignIn.cleanEmail(email) != nil else { return (400, Data(#"{"error":"email"}"#.utf8)) }
         if email.hasPrefix("offline") { return (0, Data()) }
-        if url == EmailSignIn.startURL {
+        if url == EmailLink.startURL || url == EmailLink.verifyURL {
+            guard let token, VirtAccount.isVirtToken(token), !email.hasPrefix("gone") else { return (401, Data(#"{"ok":false,"error":"session","code":"session"}"#.utf8)) }
+            if email.hasPrefix("has") { return (409, Data(#"{"ok":false,"error":"has"}"#.utf8)) }
+            if url == EmailLink.verifyURL {
+                guard j["code"] as? String == code else { return (401, Data(#"{"ok":false,"error":"code"}"#.utf8)) }
+                if email.hasPrefix("taken") { return (409, Data(#"{"ok":false,"error":"taken"}"#.utf8)) }
+                return (200, (try? JSONSerialization.data(withJSONObject: ["ok": true, "email": email])) ?? Data())
+            }
+        }
+        if url == EmailSignIn.startURL || url == EmailLink.startURL {
             if email.hasPrefix("slow") { return (429, Data(#"{"error":"slow","retryAfter":40}"#.utf8)) }
             return (200, Data(#"{"ok":true}"#.utf8))
         }

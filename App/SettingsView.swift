@@ -16,6 +16,13 @@ struct SettingsAccount {
     var email = false
     /// Switching waits until the workout's done.
     var midWorkout: Bool
+    /// A workout or a walk is going: no card about email, and adding one waits.
+    var busy = false
+    /// How this account can be signed in to, asked again after an email is added (VirtCore's `SignInMethods`): the
+    /// argument is whether the server offers email. nil: the section doesn't show.
+    var methods: @MainActor (Bool) -> SignInMethods? = { _ in nil }
+    /// What adding an email goes with (the Virt session, and what happens after); nil when it can't be added here.
+    var link: EmailFlow.Link?
     /// The one question before a sign-out or Delete account, asked by the shell over this sheet: the ordinary
     /// confirmation, or what isn't saved to the account yet (VirtCore's `LeaveWarning`). True to go ahead.
     var mayLeave: (LeaveWarning.Kind) async -> Bool
@@ -45,6 +52,78 @@ struct SettingsView: View {
     @State private var remindersOn = Reminders.shared.enabled == true
     @State private var alertsDenied = false
     private let today = Engine.shared.today
+    /// The server offers email (VirtCore's `EmailOffer`, the first screen's own rule and memory).
+    @State private var emailOffered = EmailOfferMemory.showsNow
+    @State private var nudgeDone = EmailNudgeMemory.done
+    @State private var addingEmail = false
+    /// Counts up after the add-an-email screens close, so the methods are read again.
+    @State private var methodsRead = 0
+
+    private var methods: SignInMethods? {
+        _ = methodsRead
+        return account.methods(emailOffered)
+    }
+
+    /// The one quiet card about adding an email (VirtCore's `EmailNudge`): here only, never over Training.
+    private var nudge: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "envelope.fill").font(.body).foregroundStyle(Color.virtGold)
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+                Text(EmailNudge.words).font(.body).foregroundStyle(Color.virtText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("email-nudge")
+                Spacer(minLength: 0)
+                Button {
+                    EmailNudgeMemory.finish()
+                    withAnimation { nudgeDone = true }
+                } label: {
+                    Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Color.virtMuted)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .padding(.top, -12).padding(.trailing, -12)
+                .accessibilityLabel("Dismiss")
+                .accessibilityIdentifier("email-nudge-dismiss")
+            }
+            Button { addingEmail = true } label: {
+                Text("Add an email").font(.body.weight(.semibold)).foregroundStyle(Color.virtOnGold)
+                    .frame(maxWidth: .infinity).frame(minHeight: 44)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.virtGold))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(deleting || asking)
+            .accessibilityIdentifier("email-nudge-add")
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func methodsSection(_ m: SignInMethods) -> some View {
+        Section {
+            if m.apple {
+                LabeledContent("Apple", value: "Connected").accessibilityIdentifier("method-apple")
+            }
+            if let e = m.email {
+                LabeledContent("Email", value: e).accessibilityIdentifier("method-email")
+            }
+            if m.canAdd, account.link != nil {
+                Button("Add an email") { addingEmail = true }
+                    .disabled(account.busy || deleting || asking)
+                    .accessibilityIdentifier("add-email")
+            }
+        } header: {
+            Text("Sign-in methods")
+        } footer: {
+            if m.canAdd {
+                Text(account.busy ? "You can add an email once your workout or walk is done."
+                     : "With an email on your account, you can sign in with a code we send you, on any device.")
+            } else if m.apple {
+                Text("You can sign in to this account with either.")
+            }
+        }
+    }
 
     /// One style in the list: its name and what it does, a check on the chosen one.
     private func styleRow(_ s: SoundStyle) -> some View {
@@ -72,6 +151,10 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                if EmailNudge.shows(methods: methods, done: nudgeDone, busy: account.busy), account.link != nil {
+                    Section { nudge }
+                }
+
                 Section {
                     LabeledContent("Signed in", value: account.owner ? "Tyler, with Apple" : account.door == .friend ? (account.name.isEmpty ? (account.email ? "With email" : "With Apple") : account.name) : "Tyler's studio")
                         .accessibilityIdentifier("signed-in-as")
@@ -89,6 +172,8 @@ struct SettingsView: View {
                 } footer: {
                     Text(signInFooter)
                 }
+
+                if let m = methods { methodsSection(m) }
 
                 Section {
                     Toggle("Sounds", isOn: $soundsOn)
@@ -178,6 +263,22 @@ struct SettingsView: View {
         .task {
             let s = await UNUserNotificationCenter.current().notificationSettings()
             alertsDenied = s.authorizationStatus == .denied
+        }
+        .task {
+            // the same question the first screen asks, once a launch, and only for an account that could have an email
+            guard account.link != nil, let shows = await EmailOfferMemory.ask() else { return }
+            emailOffered = shows
+        }
+        .fullScreenCover(isPresented: $addingEmail) {
+            EmailFlowView(flow: EmailFlow(link: account.link)) { _ in
+                // added, refused or given up: back to settings, which reads what's known again
+                addingEmail = false
+                emailOffered = EmailOfferMemory.showsNow
+                nudgeDone = EmailNudgeMemory.done
+                methodsRead += 1
+            }
+            .preferredColorScheme(.dark)
+            .tint(.virtGold)
         }
     }
 }

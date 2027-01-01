@@ -13,6 +13,8 @@ import VirtCore
 /// - `email-empty`, `email`, `email-error`, `code`, `code-typing`, `code-filled`, `code-error`, `code-too-many`,
 ///   `code-offline`, `profile`, `profile-filled`: `EmailFlow.picture`. A `-small` or `-large` ending draws it at the
 ///   small size, or there with very large text.
+/// - `link-email`, `link-code`, `link-added`, `link-taken`, `link-has`, `link-not-offered`: Settings' "Add an email"
+///   (`EmailFlow.picture`). `settings-nudge`, `settings-both`: the settings sheet with the card, and with both methods.
 struct SignInGallery: View {
     let page: String
 
@@ -43,11 +45,23 @@ struct SignInGallery: View {
         .accessibilityIdentifier("signin-gallery-\(page)")
     }
 
+    /// Someone signed in with Apple, with no email yet or with one.
+    private var settings: SettingsAccount {
+        let both = name.hasSuffix("-both")
+        return SettingsAccount(door: .friend, name: "Sam", midWorkout: false,
+                               methods: { _ in SignInMethods(apple: true, email: both ? "t••••@example.com" : nil, canAdd: !both) },
+                               link: EmailFlow.Link(token: "", has: { _ in }, signInGone: { false }),
+                               mayLeave: { _ in false }, leave: {}, delete: { .notHere })
+    }
+
     @ViewBuilder private var screen: some View {
         let sized = large ? DynamicTypeSize.accessibility3 : DynamicTypeSize.large
         if name.hasPrefix("first") {
             DoorsView(opened: { _ in }, note: name.hasSuffix("-note") ? AccountPlan.Leave.ranOut.note : nil,
                       tryIt: {}, emailPill: !name.contains("-apple"))
+                .dynamicTypeSize(sized)
+        } else if name.hasPrefix("settings") {
+            SettingsView(account: settings) {}
                 .dynamicTypeSize(sized)
         } else {
             EmailFlowView(flow: EmailFlow.picture(name), end: { _ in })

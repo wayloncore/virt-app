@@ -344,6 +344,217 @@ final class VirtUITests: XCTestCase {
         }
     }
 
+    // MARK: - Adding an email to an account made with Apple (Jan 1, 2027)
+
+    static let appleToken = "Vacct" + String(repeating: "0a", count: 32)
+
+    /// Someone signed in with Apple (a made-up Virt session), on a server that offers email (`-uitest-email-link`).
+    func launchSignedInWithApple(offered: Bool = true, env: [String: String] = [:], reset: Bool = true) -> XCUIApplication {
+        var e = ["VIRT_TEST_HTML": Self.friendPage]
+        if reset { e["VIRT_ACCOUNT_TOKEN"] = Self.appleToken }
+        let app = launch(env: e.merging(env) { $1 }, args: ["-uitest-door-friend"] + (offered ? ["-uitest-email-link"] : []), reset: reset)
+        XCTAssertTrue(app.webViews["studio"].staticTexts["session: handed over"].waitForExistence(timeout: 20), status(app))
+        return app
+    }
+
+    func openSettings(_ app: XCUIApplication) {
+        app.webViews["studio"].buttons["Account and app settings"].tap()
+        XCTAssertTrue(app.buttons["settings-done"].waitForExistence(timeout: 8), "Virt's settings sheet")
+    }
+
+    /// The address screen: types an address over whatever is there, and Continue.
+    func sendEmail(_ app: XCUIApplication, _ address: String) {
+        let field = app.textFields["email-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8), "the address screen")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 24))
+        field.typeText(address)
+        app.buttons["email-continue"].tap()
+    }
+
+    func typeCode(_ app: XCUIApplication, _ digits: String) {
+        let code = app.textFields["email-code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 8), "the code screen")
+        code.tap()
+        code.typeText(digits)
+    }
+
+    /// Settings' "Sign-in methods": Apple alone with the one card, Add an email, an address that belongs to another
+    /// account with training (`taken`: nothing changed), a different one, a wrong code, the right one, then both methods,
+    /// no card and nothing more to add, on the next launch too.
+    func testAddingAnEmailToAnAppleAccount() {
+        let app = launchSignedInWithApple()
+        openSettings(app)
+        XCTAssertTrue(element(app, "email-nudge").waitForExistence(timeout: 8), "the card, once the server has said it offers email")
+        XCTAssertEqual(element(app, "email-nudge").label, "Add an email so you can sign in on any device.")
+        XCTAssertTrue(element(app, "method-apple").exists)
+        XCTAssertFalse(element(app, "method-email").exists)
+        XCTAssertTrue(app.buttons["add-email"].isEnabled)
+        sleep(1)
+        shot("link-01-settings-apple-only")
+        app.buttons["add-email"].tap()
+
+        XCTAssertTrue(app.staticTexts["Add your email"].waitForExistence(timeout: 8))
+        sleep(1)
+        shot("link-02-add-email")
+        sendEmail(app, "taken@example.com")
+        typeCode(app, "123456")
+        XCTAssertTrue(app.staticTexts["That email is in use"].waitForExistence(timeout: 8), "taken: its own screen")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Nothing was changed'")).firstMatch.exists)
+        XCTAssertTrue(element(app, "email-link-support").exists, "the way to Support")
+        sleep(1)
+        shot("link-03-taken")
+
+        app.buttons["email-link-different"].tap()
+        sendEmail(app, "tyler@example.com")
+        XCTAssertTrue(app.textFields["email-code"].waitForExistence(timeout: 8))
+        sleep(1)
+        shot("link-04-code")
+        typeCode(app, "111111")
+        XCTAssertTrue(element(app, "email-code-problem").waitForExistence(timeout: 8), "a wrong code says so, as signing in does")
+        typeCode(app, "123456")
+        XCTAssertTrue(app.staticTexts["Email added."].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["You can now sign in with either."].exists)
+        sleep(1)
+        shot("link-05-added")
+        app.buttons["email-link-done"].tap()
+
+        let email = element(app, "method-email")
+        XCTAssertTrue(email.waitForExistence(timeout: 8), "settings again, with the email")
+        XCTAssertTrue(app.staticTexts["t••••@example.com"].exists || email.label.contains("t••••@example.com"), email.label)
+        XCTAssertTrue(element(app, "method-apple").exists)
+        XCTAssertFalse(app.buttons["add-email"].exists, "one email, added once")
+        XCTAssertFalse(element(app, "email-nudge").exists)
+        sleep(1)
+        shot("link-06-settings-apple-and-email")
+
+        // the same session, still in the Keychain item an Apple sign-in uses, and what was learned with it
+        app.terminate()
+        let again = launchSignedInWithApple(reset: false)
+        XCTAssertTrue(waitStatus(again, contains: "account virt"), status(again))
+        openSettings(again)
+        XCTAssertTrue(element(again, "method-email").waitForExistence(timeout: 8))
+        XCTAssertFalse(again.buttons["add-email"].exists)
+        XCTAssertFalse(element(again, "email-nudge").exists)
+    }
+
+    /// An account that has an email already (`has`) says so and Settings remembers it; a session the server no longer
+    /// takes goes to the first screen to sign in again.
+    func testAddingAnEmailWhenThereIsOneOrTheSignInRanOut() {
+        let app = launchSignedInWithApple()
+        openSettings(app)
+        XCTAssertTrue(app.buttons["add-email"].waitForExistence(timeout: 8))
+        app.buttons["add-email"].tap()
+        sendEmail(app, "has@example.com")
+        XCTAssertTrue(app.staticTexts["This account already has an email"].waitForExistence(timeout: 8))
+        sleep(1)
+        shot("link-07-has")
+        app.buttons["email-link-done"].tap()
+        XCTAssertTrue(element(app, "method-email").waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["add-email"].exists)
+        XCTAssertFalse(element(app, "email-nudge").exists)
+        app.terminate()
+
+        let gone = launchSignedInWithApple()
+        openSettings(gone)
+        XCTAssertTrue(gone.buttons["add-email"].waitForExistence(timeout: 8))
+        gone.buttons["add-email"].tap()
+        sendEmail(gone, "gone@example.com")
+        XCTAssertTrue(gone.staticTexts["welcome-line"].waitForExistence(timeout: 20), "the first screen, to sign in again")
+        XCTAssertTrue(gone.staticTexts["doors-problem"].waitForExistence(timeout: 5))
+        XCTAssertEqual(gone.staticTexts["doors-problem"].label, "Your sign-in ran out. Sign in again.")
+        sleep(1)
+        shot("link-08-sign-in-again")
+    }
+
+    /// The card shows once: dismissed, it never comes back on this phone, and Add an email stays in its section. Never
+    /// with a timer going, and nothing about email at all on a server that doesn't offer it.
+    func testTheEmailCardShowsOnceAndNeverDuringAWorkout() {
+        let app = launchSignedInWithApple()
+        openSettings(app)
+        XCTAssertTrue(element(app, "email-nudge").waitForExistence(timeout: 8))
+        app.buttons["email-nudge-dismiss"].tap()
+        XCTAssertTrue(element(app, "email-nudge").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["add-email"].exists, "the row stays")
+        sleep(1)
+        shot("link-09-card-dismissed")
+        app.terminate()
+        let again = launchSignedInWithApple(reset: false)
+        openSettings(again)
+        XCTAssertTrue(again.buttons["add-email"].waitForExistence(timeout: 8))
+        XCTAssertFalse(element(again, "email-nudge").exists, "remembered on the phone")
+        again.terminate()
+
+        let busy = launchSignedInWithApple()
+        busy.webViews["studio"].buttons["Start rest"].tap()
+        XCTAssertTrue(waitStatus(busy, contains: "ends at"), status(busy))
+        openSettings(busy)
+        XCTAssertTrue(busy.buttons["add-email"].waitForExistence(timeout: 8))
+        XCTAssertFalse(busy.buttons["add-email"].isEnabled, "waits for the workout")
+        XCTAssertFalse(element(busy, "email-nudge").exists, "no card during a workout")
+        busy.terminate()
+
+        let off = launchSignedInWithApple(offered: false)
+        openSettings(off)
+        sleep(2)
+        XCTAssertFalse(element(off, "email-nudge").exists)
+        XCTAssertFalse(off.buttons["add-email"].exists)
+        XCTAssertFalse(element(off, "method-apple").exists, "settings as it was before email")
+    }
+
+    /// The profile step ("You're new here") says what to do for someone who already has an account with Apple, and the way
+    /// back goes to the first screen; creating an account is still there.
+    func testTheNewAccountStepPointsAppleUsersBack() {
+        let app = launch(args: ["-uitest-door-none", "-uitest-email"])
+        XCTAssertTrue(app.buttons["email-sign-in"].waitForExistence(timeout: 15))
+        app.buttons["email-sign-in"].tap()
+        sendEmail(app, "new@example.com")
+        typeCode(app, "123456")
+        let line = element(app, "email-already-apple")
+        XCTAssertTrue(line.waitForExistence(timeout: 8))
+        XCTAssertTrue(line.label.hasPrefix("Already use Virt with Apple?"), line.label)
+        XCTAssertTrue(app.buttons["email-create"].exists, "a new account can still be made")
+        XCTAssertLessThan(line.frame.maxY, app.buttons["email-create"].frame.minY, "above Create account")
+        sleep(1)
+        shot("link-10-profile-step")
+        app.buttons["email-back-to-options"].tap()
+        XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["apple-sign-in"].exists || app.buttons["Sign in with Apple"].exists)
+    }
+
+    /// The website's Open app (`VIRT_TEST_LINK` stands in for iOS, cold and with Virt running): Virt comes forward and
+    /// nothing else happens. The page is never handed anything, and a signed-out phone's first screen says nothing.
+    func testTheWebsitesOpenAppOnlyBringsVirtForward() {
+        for (name, env) in [("cold", [String: String]()), ("warm", ["VIRT_TEST_LINK_AFTER": "12"])] {
+            let app = launch(env: ["VIRT_TEST_HTML": Self.friendsPage, "VIRT_ACCOUNT_TOKEN": Self.appleToken,
+                                   "VIRT_TEST_LINK": "https://virtstrength.com/open?next=/f/Ab12-cd#x"].merging(env) { $1 },
+                             args: ["-uitest-door-friend"])
+            XCTAssertTrue(pageUp(app), "\(name): \(status(app))")
+            XCTAssertTrue(waitStatus(app, contains: "opens 1"), "\(name): \(status(app))")
+            sleep(1)
+            XCTAssertTrue(app.webViews["studio"].staticTexts["link: none"].exists, "\(name): the page isn't handed it")
+            XCTAssertTrue(status(app).contains("link none · links sent 0"), "\(name): \(status(app))")
+            app.terminate()
+        }
+        let out = launch(env: ["VIRT_TEST_LINK": "https://app.virtstrength.com/open"], args: ["-uitest-door-none"])
+        XCTAssertTrue(out.staticTexts["welcome-line"].waitForExistence(timeout: 15), "signed out: the first screen")
+        XCTAssertFalse(out.staticTexts["doors-problem"].exists, "which says nothing about it")
+    }
+
+    /// The add-an-email screens and the settings sheet in still states (`-uitest-signin`), the smallest iPhone and very
+    /// large text included.
+    func testAddEmailGallery() {
+        let pages = ["settings-nudge", "settings-both", "link-email", "link-code", "link-added", "link-taken", "link-has",
+                     "link-not-offered", "link-email-small", "link-taken-small", "link-taken-small-large", "profile-small",
+                     "profile-small-large", "settings-nudge-small", "settings-nudge-small-large"]
+        for (i, page) in pages.enumerated() {
+            let app = launch(env: ["VIRT_SIGNIN_PAGE": page], args: ["-uitest-signin"])
+            sleep(1)
+            shot(String(format: "addemail-%02d-%@", i + 1, page))
+            app.terminate()
+        }
+    }
+
     /// You's "Account and app settings" row (the page's `settings` message) opens Virt's own settings sheet, where
     /// sign out and Delete account are: one tap from inside the app, not only from the Home Screen icon's menu.
     func testThePageOpensVirtsSettings() {

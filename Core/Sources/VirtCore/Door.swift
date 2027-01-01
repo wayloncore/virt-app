@@ -96,6 +96,11 @@ public struct FriendSession: Codable, Equatable, Sendable {
     /// 2026; `EmailSignIn.via`). nil for every Apple sign-in and every session from before. Only Delete account reads it
     /// (`AccountPlan.deleteAsksApple`). Added field (optional).
     public var via: String?
+    /// The account's email as Settings shows it ("t••••@example.com"; `EmailLink.masked`), never the address itself: from
+    /// an emailed-code sign-in, or an email added here (Jan 1, 2027). Added field (optional).
+    public var emailMasked: String?
+    /// An email is on this account: added here, or the server said so (409 `has`). Added field (optional).
+    public var emailLinked: Bool?
 
     public init(token: String, name: String, expires: Double? = nil, owner: Bool? = nil, from: String? = nil, accountMark: String? = nil) {
         self.token = token
@@ -108,6 +113,18 @@ public struct FriendSession: Codable, Equatable, Sendable {
 
     /// Signed in with the emailed code, not with Apple.
     public var isEmail: Bool { via == EmailSignIn.via }
+
+    /// This account has an email, as far as this phone knows.
+    public var hasEmail: Bool { isEmail || emailLinked == true }
+
+    /// The same session, now that its account has an email. `masked`: nil when only that there is one is known (then an
+    /// earlier one, if any, stays).
+    public func withEmail(masked: String?) -> FriendSession {
+        var s = self
+        s.emailLinked = true
+        if let masked, !masked.isEmpty { s.emailMasked = masked }
+        return s
+    }
 
     /// An owner session (Tyler's own Training).
     public var isOwner: Bool { owner == true }

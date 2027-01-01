@@ -21,8 +21,9 @@ jobs:
       group: mac-build-${{ github.ref }}
       cancel-in-progress: true
     runs-on: macos-15
-    # the full UI suite ran about 33 minutes on Dec 16; the friends tests add about 2 (Dec 17), push's about 3 (Dec 18)
-    timeout-minutes: 55
+    # the full UI suite ran about 33 minutes on Dec 16; the friends tests add about 2 (Dec 17), push's about 3 (Dec 18);
+    # with the email tests the whole suite took 54 minutes on Jan 1, and adding an email adds about 6
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v7
       - name: Versions

@@ -86,6 +86,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// For the test build's status line: links handed to the page this launch, and the last scan's answer.
     private var linksSent = 0
     private var scanNote = "none"
+    /// For the test build's status line: times the website's Open app brought Virt forward this launch.
+    private var opensFromWebsite = 0
     /// Walk or run's live map over Training (App/WalkMap.swift), while it's up, and a kept route's full-screen map.
     private var walkHost: UIHostingController<WalkMapScreen>?
     private weak var routeHost: UIViewController?
@@ -1139,10 +1141,18 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     func showSettings() {
         dropLeaveAlert()
         if let p = presentedViewController { p.dismiss(animated: false) }
+        let virt = linkSession
+        let link = virt.map { s in
+            EmailFlow.Link(token: s.token, has: { [weak self] masked in self?.emailIsOn(token: s.token, masked: masked) },
+                           signInGone: { [weak self] in await self?.linkSignInGone(token: s.token) ?? true })
+        }
         let account = SettingsAccount(door: door, name: friendSession?.name ?? "",
                                       owner: friendSession?.isOwner == true,
                                       email: friendSession?.isEmail == true,
                                       midWorkout: Engine.shared.board.midWorkout(now: Date()),
+                                      busy: Engine.shared.board.midWorkout(now: Date()) || trainingBusy(atLaunch: false),
+                                      methods: { [weak self] offered in SignInMethods.of(self?.linkSession, emailOffered: offered) },
+                                      link: link,
                                       mayLeave: { [weak self] kind in await self?.mayLeave(kind, asked: false) ?? false },
                                       leave: { [weak self] in self?.leaveDoor() },
                                       delete: { [weak self] in await self?.deleteFriendAccount() ?? .notHere },
@@ -1153,6 +1163,56 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // didn't reach a sheet presented from UIKit: its rows drew light on the Dec 4 Mac run)
         host.overrideUserInterfaceStyle = .dark
         present(host, animated: true)
+    }
+
+    // MARK: - Adding an email to this account (Jan 1, 2027; VirtCore's EmailLink.swift)
+
+    /// The Virt session an email is added with (VirtCore's `EmailLink.canLink`): the page's own, or the one kept from a
+    /// swap while the page still has the old session. Never a guest's, the studio door's or Tyler's owner session.
+    private var linkSession: FriendSession? {
+        guard door == .friend, !guest, let s = friendSession, !s.isOwner else { return nil }
+        let v = s.isVirt ? s : FriendKeeper.load().virt
+        return EmailLink.canLink(v) ? v : nil
+    }
+
+    /// This account has an email now (added here, or the server said it has one): kept on its session, so Settings says
+    /// so and the card never comes back on this phone. Only how it's shown is kept, never the address.
+    private func emailIsOn(token: String, masked: String?) {
+        EmailNudgeMemory.finish()
+        if let v = FriendKeeper.load().virt, v.token == token { FriendKeeper.virt.save(v.withEmail(masked: masked)) }
+        if let s = friendSession, s.token == token { friendSession = s.withEmail(masked: masked) }
+    }
+
+    /// The server refused this session while an email was being added. Nobody is signed out on that word alone: the
+    /// server is asked whether it has Virt's accounts and then `me`, as at launch, and a sign-in that's really gone
+    /// leaves through `signInRanOut`, with anything unsent kept. True when Virt has moved on (the first screen, or the
+    /// old session).
+    private func linkSignInGone(token: String) async -> Bool {
+        guard door == .friend, let s = friendSession, s.token == token else { return door == nil }
+        if testing {
+            await signInRanOut(.ranOut)  // the stand-in's word is the server's
+            return door == nil
+        }
+        let server = await FriendAPI.server()
+        AccountsMemory.remember(server)
+        guard door == .friend, friendSession == s else { return door == nil }
+        guard server == .virt else { return false }
+        await check(s)
+        guard friendSession?.token != token else { return false }
+        // the page went back to the old session (the Virt one is gone): the settings sheet was for the one before
+        if door != nil, presentedViewController != nil { dismiss(animated: true) }
+        return true
+    }
+
+    // MARK: - The website's Open app (VirtCore's OpenLink)
+
+    /// A link to /open: Virt is in front now, and that's all it does. Signed in, Training's front page (never off a
+    /// workout, and not reloaded when it's there already); signed out, the first screen stays. Nothing of the link is
+    /// read, kept or handed to the page.
+    func openedFromWebsite() {
+        opensFromWebsite += 1
+        Engine.shared.openToday()
+        updateStatusLine()
     }
 
     // MARK: - A friend's link and the scanner (Tyler, Dec 17, 2026; VirtCore's FriendLink.swift)
@@ -1526,6 +1586,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if action.shouldPerformDownload { return decisionHandler(.download) }
         let main = action.targetFrame?.isMainFrame ?? true
+        // the website's Open app, tapped inside Virt: it's open already
+        if main, OpenLink.matches(action.request.url) {
+            openedFromWebsite()
+            return decisionHandler(.cancel)
+        }
         // bundled: a link to one of the site's pages that the bundle has (Privacy, Terms) opens from the bundle
         if bundled, main, let page = bundledPage(for: action.request.url) {
             webView.load(URLRequest(url: page))
@@ -1662,7 +1727,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // window.open and target=_blank: Training's own pages open here; outside, only web pages, mail and phone
         // numbers go to iOS (audit M4); anything else is dropped
         if let url = action.request.url {
-            if bundled, let page = bundledPage(for: url) {
+            if OpenLink.matches(url) {
+                openedFromWebsite()
+            } else if bundled, let page = bundledPage(for: url) {
                 webView.load(URLRequest(url: page))
             } else {
                 switch Navigation.choose(url, mainFrame: true, door: door ?? .friend, bundled: bundled) {
@@ -1788,7 +1855,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         l.text = (l.text ?? "") + " · " + fasting + " · loaded \(loadsFinished) · restarts \(contentRestarts)"
         // a friend's link (held on the phone, or none) and the scanner (Dec 17, 2026)
         let link = LinkInbox.current() != nil ? "held" : "none"
-        l.text = (l.text ?? "") + " · link \(link) · links sent \(linksSent) · scan \(scanNote)"
+        l.text = (l.text ?? "") + " · link \(link) · links sent \(linksSent) · scan \(scanNote) · opens \(opensFromWebsite)"
         // walk or run's maps (Dec 18, 2026)
         l.text = (l.text ?? "") + " · walkmap \(walkHost != nil ? "up" : "down") · routemap \(routeHost != nil ? "up" : "down")"
         // over the live map the line stays readable by the UI tests but out of the screenshots and out of the way of
