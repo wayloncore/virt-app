@@ -12,6 +12,8 @@ struct SettingsAccount {
     var name: String
     /// Tyler's own Training, signed in with Apple (#732).
     var owner = false
+    /// Signed in with the emailed code, not with Apple (Dec 31, 2026).
+    var email = false
     /// Switching waits until the workout's done.
     var midWorkout: Bool
     /// The one question before a sign-out or Delete account, asked by the shell over this sheet: the ordinary
@@ -71,7 +73,7 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    LabeledContent("Signed in", value: account.owner ? "Tyler, with Apple" : account.door == .friend ? (account.name.isEmpty ? "With Apple" : account.name) : "Tyler's studio")
+                    LabeledContent("Signed in", value: account.owner ? "Tyler, with Apple" : account.door == .friend ? (account.name.isEmpty ? (account.email ? "With email" : "With Apple") : account.name) : "Tyler's studio")
                         .accessibilityIdentifier("signed-in-as")
                     Button("Sign out") { ask(.signOut) { account.leave() } }
                         .disabled(account.midWorkout || deleting || asking)
@@ -211,6 +213,9 @@ extension SettingsView {
         if deleting { return "Deleting…" }
         if let n = deleteNote { return n }
         if account.owner { return "Your own account, signed in with Apple. Only your Apple ID opens it." }
+        if account.door == .friend && account.email {
+            return "Signed in with email to your Virt account. Only you see your training: no AI and no analytics."
+        }
         return account.door == .friend
             ? "Signed in with Apple to your Virt account. Only you see your training: no AI and no analytics."
             : "Studio Training (the test build's door only: everyone else signs in with Apple)."
@@ -227,6 +232,8 @@ enum AccountCopy {
             : "This phone signs out of the studio and Virt goes back to its first screen. The copy on this phone stays."
     }
     static let deleteMessage = "This deletes your Virt account and all of your training, for good. Apple asks you to confirm it's you."
+    /// For an account signed in with email: no Apple sheet follows, so this is the one question.
+    static let deleteMessageEmail = "This deletes your Virt account and all of your training, for good. It can't be undone."
     static let notDeletedTitle = "Not deleted"
 }
 

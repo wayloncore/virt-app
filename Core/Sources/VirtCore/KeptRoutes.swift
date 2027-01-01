@@ -26,6 +26,15 @@ public enum RouteOwner {
         return SHA256Hex.of("virt-account:apple:" + u)
     }
 
+    /// From the address an email sign-in's code went to (Dec 31, 2026), the same every time that address signs in:
+    /// trimmed and lowercased, salted and hashed like the Apple mark, never the address itself. Used only until the
+    /// server names the account (`marked`).
+    public static func emailMark(_ email: String) -> String? {
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !e.isEmpty, e.count <= 254 else { return nil }
+        return SHA256Hex.of("virt-account:email:" + e)
+    }
+
     /// For a session signed in before this build (no `accountMark`): from the session's own line, so it stays the
     /// same when an old session is swapped for a Virt one (the swapped one's `from` is the old one's swap mark).
     public static func sessionMark(_ s: FriendSession) -> String {

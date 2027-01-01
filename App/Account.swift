@@ -349,8 +349,10 @@ enum FriendAPI {
 
 // MARK: - The first screen: Sign in with Apple (#730, #732)
 
-/// The first screen on a new phone (and after signing out): one way in, Sign in with Apple. The server decides whose
+/// The first screen on a new phone (and after signing out): Sign in with Apple. The server decides whose
 /// Training it is: Tyler's linked Apple ID opens his own (an owner session), anyone else their own Virt account.
+/// Since Dec 31, 2026, when the server offers it (VirtCore's `EmailOffer`; never otherwise), a second pill under it,
+/// "Continue with email": sign in or sign up with an emailed 6-digit code (App/EmailSignIn.swift).
 /// The studio's Cloudflare sign-in is gone from Virt (Tyler, Nov 23); only the test build still opens that door.
 struct DoorsView: View {
     /// Signed in: `.friend` (an owner or Virt session is in FriendKeeper), or `.tyler` (the studio's sign-in).
@@ -363,11 +365,13 @@ struct DoorsView: View {
     /// guest came here from the page's own Sign in). nil hides it.
     var tryLabel = "Try a workout"
     var tryIt: (() -> Void)?
+    /// The test build's gallery only: the email pill shown or hidden whatever the server says (nil: the server's word).
+    var emailPill: Bool?
 
     /// Sign in with Apple is on the first screen, and nothing comes before or after it but a new person's name
     /// (Tyler, Nov 23: no age question). The first screen says Virt is for 13 and up, and signing in confirms it.
     /// (The unreachable age question screens were removed in Dec 2026.)
-    private enum Step: Equatable { case welcome, name, notLinked(String) }
+    private enum Step: Equatable { case welcome, name, notLinked(String), email }
     @State private var step: Step = .welcome
     @State private var busy = false
     @State private var problem: String?
@@ -375,10 +379,18 @@ struct DoorsView: View {
     /// The Apple ID's account mark from the last Sign in with Apple here (VirtCore's `RouteOwner.appleMark`).
     @State private var appleMark: String?
     @State private var typedName = ""
+    /// The server offers email (VirtCore's `EmailOffer`): the kept answer at first, then this launch's.
+    @State private var emailOffered = EmailOfferMemory.showsNow
+    private var showsEmail: Bool { emailPill ?? emailOffered }
 
     var body: some View {
         Group {
-            if step == .welcome { first } else { steps }
+            if step == .welcome { first } else if step == .email { EmailFlowView(end: emailEnded) } else { steps }
+        }
+        .task {
+            // asked once a launch, while the screen is already up; only the server's own yes shows the pill
+            guard emailPill == nil, let shows = await EmailOfferMemory.ask() else { return }
+            emailOffered = shows
         }
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
@@ -390,6 +402,17 @@ struct DoorsView: View {
     /// The flat cream VIRT wordmark (docs/brand/virt-wordmark-flat.svg, cropped only, never re-lettered; official since
     /// Dec 4), one line under it, and Sign in with Apple at the bottom with the small print. Nothing else.
     private var first: some View {
+        // as tall as the screen, so it lays out exactly as it always has; it scrolls only when very large text on a
+        // small iPhone wouldn't fit, so nothing is ever cut
+        GeometryReader { geo in
+            ScrollView {
+                firstContent.frame(minHeight: geo.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var firstContent: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
             Image("VirtWord").resizable().scaledToFit()
@@ -410,13 +433,22 @@ struct DoorsView: View {
                         .accessibilityIdentifier("doors-problem")
                 }
                 if busy { ProgressView().tint(.virtGold).accessibilityIdentifier("doors-busy") }
-                appleButton
+                if showsEmail {
+                    // the two ways to sign in, one shape: Apple's own button first, untouched but for its corners
+                    appleButton.clipShape(RoundedRectangle(cornerRadius: 8))
+                    emailButton
+                } else {
+                    appleButton
+                }
                 if let tryIt {
                     Button(action: tryIt) {
-                        Text(tryLabel).font(.system(size: 19, weight: .medium)).frame(maxWidth: .infinity).frame(height: 52)
+                        Text(tryLabel).font(.system(size: 19, weight: .medium)).frame(maxWidth: .infinity).frame(height: showsEmail ? 44 : 52)
+                            .contentShape(Rectangle())
                     }
                     .foregroundStyle(.white)
-                    .background(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.35), lineWidth: 1))
+                    // with two sign-in pills above it, the way in without an account is plain words, so the screen
+                    // has two buttons and a link, not three boxes; with Apple alone it's the outlined button as before
+                    .background(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(showsEmail ? 0 : 0.35), lineWidth: 1))
                     .disabled(busy)
                     .accessibilityIdentifier("try-workout")
                 }
@@ -429,7 +461,46 @@ struct DoorsView: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The second pill (Dec 31, 2026): the same height, width and corners as Sign in with Apple above it, on the
+    /// brand's dark surface with cream words, so Apple's white button stays the first and brightest thing to tap.
+    /// One button for signing in and signing up: the flow works out which.
+    private var emailButton: some View {
+        Button {
+            problem = nil
+            step = .email
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "envelope.fill").font(.system(size: 16, weight: .medium))
+                Text("Continue with email").font(.system(size: 19, weight: .medium))
+            }
+            .frame(maxWidth: .infinity).frame(height: 52)
+            .contentShape(Rectangle())
+        }
+        .foregroundStyle(Color.virtText)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.virtSurface2))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .disabled(busy)
+        .accessibilityIdentifier("email-sign-in")
+    }
+
+    /// The email flow is over: signed in (the session is kept already), back, or back with something to say.
+    private func emailEnded(_ how: EmailFlow.End) {
+        switch how {
+        case .signedIn:
+            opened(.friend)
+        case .back:
+            step = .welcome
+        case .notOffered:
+            emailOffered = false
+            step = .welcome
+            problem = EmailSignIn.notOfferedNote
+        case .tooYoung:
+            step = .welcome
+            problem = EmailSignIn.tooYoungNote
+        }
     }
 
     /// What can follow the first screen: a new person's name, or (Tyler's phone only) linking his studio.
@@ -440,7 +511,7 @@ struct DoorsView: View {
                     .padding(.top, 36)
                     .accessibilityHidden(true)
                 switch step {
-                case .welcome: EmptyView()
+                case .welcome, .email: EmptyView()
                 case .name: name
                 case .notLinked(let code): notLinked(code)
                 }

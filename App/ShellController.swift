@@ -632,7 +632,9 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// asked whatever VirtCore's `LeaveWarning` says, over the settings sheet or the page. `asked`: the person confirmed
     /// on the page already. Delete account is never held up, only asked about.
     func mayLeave(_ kind: LeaveWarning.Kind, asked: Bool) async -> Bool {
-        let plain = kind == .delete ? AccountCopy.deleteMessage : AccountCopy.signOutMessage(door)
+        let plain = kind == .delete
+            ? (friendSession?.isEmail == true ? AccountCopy.deleteMessageEmail : AccountCopy.deleteMessage)
+            : AccountCopy.signOutMessage(door)
         let who = friendSession
         // the test build's studio door: its sign-out keeps the page's copy on the phone, so there's nothing to lose
         var left: Unsent? = Unsent()
@@ -753,7 +755,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     /// Delete account (Virt's settings or the page's own, a friend only): a fresh Sign in with Apple so the server can
-    /// revoke it, then a fresh word from the server on its accounts, then the delete on the path VirtCore's
+    /// revoke it (only for an account signed in with Apple: VirtCore's `AccountPlan.deleteAsksApple`), then a fresh word from the server on its accounts, then the delete on the path VirtCore's
     /// `AccountPlan.deletePlan` says: Virt's own with a Virt session; with only an old session, swapped first, so a
     /// delete in Virt deletes only Virt; the old path only on a server without Virt's accounts. Only the server's
     /// `deleted: true` is a delete (`DeleteAnswer`); then every session on this phone goes. Anything else says what
@@ -761,12 +763,16 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
     func deleteFriendAccount() async -> DeleteAnswer {
         guard door == .friend, !guest, let page = friendSession, !page.isOwner else { return .notHere }
         var code: String?
-        do {
-            let c = try await AppleAuth().request()
-            code = c.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
-        } catch {
-            if (error as? ASAuthorizationError)?.code == .canceled { return .cancelled }
-            // no fresh code: the server still deletes everything, it just can't revoke Sign in with Apple
+        // an account made with the emailed code has no Sign in with Apple to revoke, and its person may have no Apple
+        // ID in Virt at all: no Apple sheet, and the one confirmation already given stands (Dec 31, 2026)
+        if AccountPlan.deleteAsksApple(page: page) {
+            do {
+                let c = try await AppleAuth().request()
+                code = c.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
+            } catch {
+                if (error as? ASAuthorizationError)?.code == .canceled { return .cancelled }
+                // no fresh code: the server still deletes everything, it just can't revoke Sign in with Apple
+            }
         }
         dropVirtIfNotTheirs()
         let held = FriendKeeper.load()
@@ -1135,6 +1141,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         if let p = presentedViewController { p.dismiss(animated: false) }
         let account = SettingsAccount(door: door, name: friendSession?.name ?? "",
                                       owner: friendSession?.isOwner == true,
+                                      email: friendSession?.isEmail == true,
                                       midWorkout: Engine.shared.board.midWorkout(now: Date()),
                                       mayLeave: { [weak self] kind in await self?.mayLeave(kind, asked: false) ?? false },
                                       leave: { [weak self] in self?.leaveDoor() },

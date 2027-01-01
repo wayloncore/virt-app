@@ -92,6 +92,10 @@ public struct FriendSession: Codable, Equatable, Sendable {
     /// Marks this account's routes were kept under before (an Apple mark, an old session's), so they move under
     /// `accountMark` when it opens (`RouteOwner.marks`). At most 8. Added field (optional).
     public var marksBefore: [String]?
+    /// How this session was made, when it wasn't Sign in with Apple: "email" for one from the emailed code (Dec 31,
+    /// 2026; `EmailSignIn.via`). nil for every Apple sign-in and every session from before. Only Delete account reads it
+    /// (`AccountPlan.deleteAsksApple`). Added field (optional).
+    public var via: String?
 
     public init(token: String, name: String, expires: Double? = nil, owner: Bool? = nil, from: String? = nil, accountMark: String? = nil) {
         self.token = token
@@ -101,6 +105,9 @@ public struct FriendSession: Codable, Equatable, Sendable {
         self.from = from
         self.accountMark = accountMark
     }
+
+    /// Signed in with the emailed code, not with Apple.
+    public var isEmail: Bool { via == EmailSignIn.via }
 
     /// An owner session (Tyler's own Training).
     public var isOwner: Bool { owner == true }

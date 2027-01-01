@@ -279,6 +279,12 @@ public enum AccountPlan {
         }
     }
 
+    /// Whether Delete account shows Apple's sheet first (a fresh authorization code, so the server can revoke Sign in
+    /// with Apple): for every session made with Apple, and never for one made with the emailed code, whose person may
+    /// have no Apple ID in Virt at all. `page`: the session the page has (a swap first changes nothing: only sessions
+    /// made with Apple are ever swapped).
+    public static func deleteAsksApple(page: FriendSession) -> Bool { !page.isEmail }
+
     /// What a delete does with the swap it asked for first.
     public enum DeleteSwapStep: Equatable, Sendable {
         /// Keep it (if the person is still here) and delete with it on Virt's own path.

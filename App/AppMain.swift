@@ -14,7 +14,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
             for k in [Reminders.Key.enabled, Reminders.Key.movedTo, SoundBoard.Key.enabled, SoundBoard.Key.style, SharedStore.localKey,
                       SharedStore.localFastingKey, TimerBoard.Snapshot.key, LiveWorkout.Memory.key, PendingLogs.key, PendingLink.key,
-                      PushPlan.sentKey, KeptWork.key] {
+                      PushPlan.sentKey, KeptWork.key, EmailOffer.key] {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             DoorStore.forget()
@@ -123,6 +123,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-uitest-widgets") {
             w.rootViewController = UIHostingController(rootView: WidgetGallery())
+        }
+        // the sign-in screens, one still state per launch (VIRT_SIGNIN_PAGE), for the Mac run's screenshots
+        if ProcessInfo.processInfo.arguments.contains("-uitest-signin") {
+            w.rootViewController = UIHostingController(rootView: SignInGallery(page: ProcessInfo.processInfo.environment["VIRT_SIGNIN_PAGE"] ?? "first"))
         }
         #endif
         w.tintColor = .virtGold
