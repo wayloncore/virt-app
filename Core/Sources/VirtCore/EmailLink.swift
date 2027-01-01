@@ -191,6 +191,12 @@ public struct SignInMethods: Equatable, Sendable {
     /// "Add an email" shows.
     public var canAdd: Bool
 
+    public init(apple: Bool, email: String?, canAdd: Bool) {
+        self.apple = apple
+        self.email = email
+        self.canAdd = canAdd
+    }
+
     /// nil: the section doesn't show (email isn't offered, or this isn't a Virt account session: the studio's door, a
     /// guest, Tyler's owner session, a session from before Virt's accounts that hasn't been swapped yet).
     public static func of(_ s: FriendSession?, emailOffered: Bool) -> SignInMethods? {
