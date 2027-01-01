@@ -10,13 +10,14 @@ additive: an older Virt never sets `kineticApp.walks`, so the page hides walks t
 - Distances in **meters**, times in **seconds** (whole numbers), moments in **epoch milliseconds**, pace in **seconds
   per kilometer**. The page formats them (km or miles, as it likes). Virt's own Live Activity formats its own copy
   (miles where the phone uses US units).
-- **The route never leaves the phone.** No coordinates are ever sent to the page, in any message, ever. The page gets
+- **The route leaves the phone only when the person sends a walk to a friend with its map**
+  (Jan 1, 2027; `docs/walk-send-map.md`: the app sends it, never the page). No coordinates are ever sent to the page, in any message, ever. The page gets
   numbers only. The route is kept in one file on the phone while the walk runs; since walk or run (Dec 18, 2026, below)
   a walk-or-run page's route is then kept on the phone for its map, after Save walk, and the page gets a picture it can
   show but not read.
 - **The map's tiles come from Apple.** To draw a map (the live map, the full-screen map, the route's picture), MapKit
   asks Apple's map service for the area on screen, as every app with an Apple map does. Virt sends Apple nothing else,
-  and the route itself never leaves the phone.
+  and the route itself never goes to Apple.
 - No HealthKit: Virt doesn't read or write Apple Health.
 
 ## Does this Virt do walks?
@@ -228,7 +229,8 @@ there's nothing to draw, a guest, or the id can't name a file). The splits and t
 - Pictures are a cache beside their route: past 48 MB in all, the oldest routes' pictures go down to 24 MB (drawn again
   if asked for). Kept routes themselves are never capped.
 - The file: `{ v: 1, id, finishedAt, points: [[lat, lon]], unit?, startedAt?, endedAt?, meters?, seconds? }`,
-  fields only ever added. Never logged, never sent, never in UserDefaults or the page's storage.
+  fields only ever added (`received?`, Jan 1, 2027: a friend sent it). Never logged, never in UserDefaults or the page's
+  storage; sent only as `docs/walk-send-map.md` says.
 
 ### The picture
 `<img src="virt-app://route/<id>.png?theme=dark|light&w=<px>">`, `w` 320 to 1290 (780 when left out), and an

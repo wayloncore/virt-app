@@ -1,8 +1,8 @@
 import Foundation
 
 // Walk or run's kept routes (Tyler, Dec 18, 2026: "I want the route kept"; the contract is docs/walk-bridge.md).
-// The route is kept after the walk, on this phone only: never sent to the server, never in the page's storage, never
-// to an AI or anyone else. The page gets numbers, plus a picture it can show in an <img> but whose pixels its scripts
+// The route is kept after the walk, on this phone. It leaves only when the person sends the walk to a friend with its map
+// (Jan 1, 2027; RouteShare.swift, docs/walk-send-map.md): never in the page's storage, never to an AI or anyone else. The page gets numbers, plus a picture it can show in an <img> but whose pixels its scripts
 // can't read. These are the rules, tested on Linux; the app's side is App/Routes.swift.
 //
 // Where it lives: Application Support/Walks/
@@ -13,7 +13,7 @@ import Foundation
 // - beside each, its pictures (<id>.<theme>.<w>x<h>.png), made on the phone and deleted with it: Apple's map with one
 //   line and a small plain dot at each end, nothing else (Tyler, Dec 18, 12:40 PM: "just simple").
 // Every file is written "until first unlock" (completeUntilFirstUserAuthentication). Device backups may carry them.
-// Never logged, never sent, never in UserDefaults.
+// Never logged, never in UserDefaults; sent only by RouteShare.
 
 /// Whose routes: the account mark, a salted SHA-256 (64 hex), never a token. A sign-out keeps an account's routes
 /// under its mark; another account on the phone has another mark and never sees them.
@@ -136,12 +136,17 @@ public struct KeptRoute: Codable, Equatable, Sendable {
     public var endedAt: Double?
     public var meters: Double?
     public var seconds: Int?
+    /// A friend sent it with their walk (Jan 1, 2027; RouteShare.swift): its points are already the drawn line, and it's
+    /// never sent on. Left out for a route of this person's own. A build before reads the file without it.
+    public var received: Bool?
 
     public init(id: String, finishedAt: Double, points: [[Double]], unit: String? = nil,
-                startedAt: Double? = nil, endedAt: Double? = nil, meters: Double? = nil, seconds: Int? = nil) {
+                startedAt: Double? = nil, endedAt: Double? = nil, meters: Double? = nil, seconds: Int? = nil,
+                received: Bool? = nil) {
         v = Self.version
         self.id = id; self.finishedAt = finishedAt; self.points = points; self.unit = unit
         self.startedAt = startedAt; self.endedAt = endedAt; self.meters = meters; self.seconds = seconds
+        self.received = received
     }
 
     /// The route of a walk that just ended, from the board and its fixes on the phone ([lat, lon, t, meters] each;
@@ -166,7 +171,7 @@ public struct KeptRoute: Codable, Equatable, Sendable {
 
     /// The line to draw: the kept points smoothed (RouteLine). Worked out each time, never written back, so walks kept by
     /// earlier builds draw smooth too and their files stay as they were.
-    public var line: [[Double]] { RouteLine.drawn(points) }
+    public var line: [[Double]] { received == true ? points : RouteLine.drawn(points) }
 
     /// Every number usable and every list inside its cap; anything else is a damaged file (deleted at launch).
     public var sane: Bool {

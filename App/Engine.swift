@@ -745,6 +745,7 @@ import WidgetKit
         // walk or run: full units so far, and the kept routes (App/Routes.swift)
         parts.append("units \(walk?.fullUnits ?? 0)")
         parts.append(RouteStore.shared.status)
+        parts.append(RouteCourier.shared.status)
         parts.append("pictures \(RoutePictures.shared.served)/\(RoutePictures.shared.refused)")
         #if DEBUG
         parts.append("locked-read \(LockedRead.summary)")

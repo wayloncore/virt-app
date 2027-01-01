@@ -14,7 +14,8 @@ working, and saved data stays readable by the build before.
 ### What the user sees
 A walk starts only from a tap on Training's page (never by itself, never from a notification). While it runs: the
 Live Activity and Dynamic Island show time, distance and pace (the timer's own activity type, a new `kind`), the page
-shows the same, and the lock screen buttons are Pause/Resume and Finish. The route never leaves the phone.
+shows the same, and the lock screen buttons are Pause/Resume and Finish. The route leaves the phone only as
+`docs/walk-send-map.md` says.
 
 ### Info.plist (project.yml, `Virt` target `info.properties`)
 - `NSLocationWhenInUseUsageDescription`: "Virt uses your location only during a walk you start, to measure its

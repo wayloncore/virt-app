@@ -59,10 +59,11 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
 - `Privacy/App/PrivacyInfo.xcprivacy` and `Privacy/Widget/PrivacyInfo.xcprivacy`: the privacy manifests, resources
   in project.yml. No tracking, no tracking domains; UserDefaults CA92.1 only (no file timestamp API is used). The
   app's collected data types are the App Privacy answers as published (the website's docs/virt/app-store/listing.md):
-  Name, Email Address, Health, Fitness, Customer Support, Other User Content, User ID, Other Diagnostic Data, each
+  Name, Email Address, Health, Fitness, Precise Location, Customer Support, Other User Content, User ID, Other Diagnostic Data, each
   linked, App Functionality, not tracking. Change both together. The widget declares none (it sends nothing).
-  Walk or run (Dec 18, 2026) changes nothing here: the route and location are processed and kept on the phone only
-  (not "collected"). The map's tiles come from Apple through MapKit: to draw a map, the phone asks Apple's map service
+  Precise Location (Jan 1, 2027) is declared, linked, App Functionality, not tracking: a walk's route leaves the phone
+  when the person sends the walk to a friend with its map (`docs/walk-send-map.md`). Nothing else about location is
+  collected. Tyler adds the same answer in App Store Connect before a build with it goes out. The map's tiles come from Apple through MapKit: to draw a map, the phone asks Apple's map service
   for the area on screen, as every app with an Apple map does; Virt sends Apple nothing else.
   Friends' push token (Dec 18, 2026) is declared as Identifiers → Device ID in the app's manifest (Tyler, Dec 20, 2026:
   linked, App Functionality, not tracking). The App Privacy answer in App Store Connect is Tyler's to add, when a build
@@ -389,6 +390,13 @@ and `App/Scanner.swift`). The contract with the website's builder, fixed both wa
   scan after `VIRT_SCAN_AFTER` seconds (2), through the same check; a later scan waits for Cancel;
   `VIRT_SCAN_CAMERA=off` stands in for camera access off. The status line says `link held|none · links sent <n> · scan
   <last answer>`.
+A sent walk's map (Tyler, Jan 1, 2027; `docs/walk-send-map.md` is the contract; VirtCore's `RouteShare.swift`,
+`RouteShareTests`; the app's `App/RouteShare.swift`): `kineticApp.walkSendMap = true` on the friends' door, never a guest.
+The page posts `walk.route.send` or `walk.route.get` with `{ id, item }` and hears `kinetic:walk-route` `{ op, id, item,
+state }` (`sent`, `none`, `stored`, `gone`, `failed`). The app posts, fetches and then deletes the line (an encoded
+polyline, 5 decimals, 2,000 points at most) at `/live/train/friends/walk-map`. A received route is a `KeptRoute` with
+`received: true`, in the friend's own `kept/`. The test build keeps a stand-in server in memory; the status line says
+`map sent <n> got <n> done <n> (<last>)`.
 Friends' push (Tyler, Dec 18, 2026: an invite arrives with Virt closed; `docs/push-2026-12.md`; VirtCore's `Push.swift`,
 `PushTests`; the app's `App/Push.swift`). The contract with the website's server, fixed both ways:
 - **Asking.** `window.kineticApp.push = true` before every load on the friends' door (a friend, or Tyler's owner session
@@ -656,11 +664,14 @@ the same contract in its docs/kinetic/bridge.md). All additive:
   to the page that asked.
 - **No silent pushes** (Dec 18, 2026): no remote-notification background mode, no `didReceiveRemoteNotification`. The
   push token goes only to app.virtstrength.com with the session, and push asks iOS only on the page's `pushAsk`.
-- **The route never leaves the phone.** A walk's fixes go only to its file on the phone. Since walk or run (Tyler,
-  Dec 18, 2026: "I want the route kept") a walk-or-run route is kept on the phone after the walk, per account
-  (`Walks/finished/`, then `kept/` after Save walk), and deleted on Discard, after 24 hours unanswered, on History's
-  delete or with the account; never sent, logged or put in the page's storage. The page and the Live Activity get
-  numbers only, plus a picture the page can show in an <img> but not read.
+- **The route leaves the phone only when you send a walk to a friend, and it reaches their phone only when they confirm
+  they were with you** (Tyler, Jan 1, 2027; before, never; `docs/walk-send-map.md`). Live walking together is time and
+  distance only. A walk's fixes go only to its file on the phone; a walk-or-run route is kept there after the walk (Tyler,
+  Dec 18, 2026: "I want the route kept"), per account (`Walks/finished/`, then `kept/` after Save walk), and deleted on
+  Discard, after 24 hours unanswered, on History's delete or with the account. `App/RouteShare.swift` is the one file that
+  sends or takes in a route: app.virtstrength.com only, with the session, never logged, never sent on by the friend who
+  got it. The page never holds a point: it gets numbers, a picture it can show in an <img> but not read, and one word
+  about a send. Never in the Live Activity.
 - **Keys only in GitHub secrets**, never in the repo, an issue, a comment or a log.
 - **Saved data stays readable by the previous version:** add fields (optional ones), never rename or remove them in
   the same release. That includes the Live Activity's content (`TimerDisplay`) and the Keychain sign-in copy.
