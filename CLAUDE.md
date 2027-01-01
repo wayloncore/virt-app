@@ -79,6 +79,9 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   end more than 3 h away is ignored by the board; a saved board with an unusable time is dropped at launch. Bridge
   messages count only from the main frame on the door's Training origin (`Navigation.isTrainingOrigin`).
 - `App/Bundle/`: Training's screens for the build to embed (filled by `scripts/fetch_bundle.py`; see the bundle below).
+- `App/EmailSignIn.swift` (Dec 31, 2026): sign in or sign up with email, the first screen's second pill (`EmailAPI`,
+  `EmailOfferMemory`, `EmailFlow`, `EmailFlowView`; the test build's `EmailStandIn`). `App/SignInGallery.swift`: the
+  test build's still pictures of the sign-in screens. See "The email door" under the two doors.
 - `UITests/`: run in the iPhone simulator. `project.yml`: the XcodeGen spec (the project file isn't kept).
 - `.github/workflows/mac.yml`: the batched Mac run (VirtCore tests, build, UI tests, screenshots printed into the log).
   `core.yml`: VirtCore's tests on Linux on every push that changes `Core/` (free, about a minute).
@@ -158,6 +161,21 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
   (Tyler, Nov 23): one sign-in screen for everyone.** Only the test build still opens that door, for its stand-in
   pages (`Door.atLaunch`, `studioAllowed`). On Tyler's phone a sign-in that can't reach his Training says so, and an
   unlinked Apple ID is asked to link in the studio on the web, never made a friend's account (`Door.ownerStep`).
+- **The email door (Tyler, Dec 31, 2026; `docs/email-signin-2026-12.md`; VirtCore's `EmailSignIn.swift`,
+  `EmailSignInTests`; the app's `App/EmailSignIn.swift`):** under Sign in with Apple, a second pill of the same size,
+  "Continue with email" (dark surface, cream words; Apple's white button stays first), for signing in and signing up
+  with an emailed 6-digit code, no password. `POST app.virtstrength.com/live/train/account/email/start` `{ email }`,
+  then `email/verify` `{ email, code, name?, age13? }`; an address with no account gets one more step (first name,
+  "I'm 13 or older", Terms and Privacy, Create account). The code screen's rules are `EmailCode` (six digits, sent on
+  the sixth, a new code after 30 s, good for 10 minutes). The answer is a Virt session kept by `FriendKeeper.signedIn`
+  like Apple's, with one added optional field, `via: "email"`: Delete account shows Apple's sheet only for a session
+  made with Apple (`AccountPlan.deleteAsksApple`), and Settings says "Signed in with email". **The pill shows only on
+  the server's word** (`EmailOffer`: an empty-address `start` asked once a launch from the first screen, 400 `email` is
+  yes, 404 is no, kept a day in `virt.email.offer`; no answer and nothing kept: no pill), so until the server's switch
+  is on the first screen is exactly as before. With the pill up, "Try a workout" is plain words under the two pills.
+  The test build never asks the real server: `-uitest-email` is a stand-in (code 123456; `VIRT_EMAIL_OFFER` `off` or
+  `none`), and `-uitest-signin` with `VIRT_SIGNIN_PAGE` draws one still state of the sign-in screens per launch
+  (`App/SignInGallery.swift`). Tyler's owner session is never made here.
 - "Try a workout" (website #806, switch `training-guest`): the first screen's second button opens
   app.virtstrength.com/try (or the bundle's /try) on the friends' door with no session (`guest`, never saved). The
   page's own Sign in with Apple sends `{ type: 'signIn' }` on the bridge, and Virt shows its first screen over the

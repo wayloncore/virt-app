@@ -160,6 +160,190 @@ final class VirtUITests: XCTestCase {
         XCTAssertFalse(app.buttons["apple-sign-in"].exists, "the first screen is gone")
     }
 
+    // MARK: - Sign in or sign up with email (Tyler, Dec 31, 2026)
+
+    /// With email not offered, the first screen is exactly as it was before email: Sign in with Apple, the outlined
+    /// "Try a workout" and the small print, and no email pill. Three ways to be "not offered": the test build's plain
+    /// answer (a 404), a stand-in server that says 404, and no answer at all (offline).
+    func testWithEmailNotOfferedTheFirstScreenIsAsBefore() {
+        let cases: [(String, [String: String], [String])] = [("plain", [:], []),
+                                                             ("404", ["VIRT_EMAIL_OFFER": "off"], ["-uitest-email"]),
+                                                             ("no-answer", ["VIRT_EMAIL_OFFER": "none"], ["-uitest-email"])]
+        for (name, env, args) in cases {
+            let app = launch(env: env, args: ["-uitest-door-none"] + args)
+            XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 15), name)
+            XCTAssertTrue(app.buttons["apple-sign-in"].exists || app.buttons["Sign in with Apple"].exists, name)
+            sleep(3)  // longer than the stand-in takes to answer
+            XCTAssertFalse(app.buttons["email-sign-in"].exists, "\(name): no email pill")
+            XCTAssertFalse(app.buttons["Continue with email"].exists, name)
+            XCTAssertEqual(app.buttons["try-workout"].label, "Try a workout", name)
+            XCTAssertTrue(element(app, "first-small-print").exists, name)
+            if name == "plain" { shot("first-screen-no-email") }
+            app.terminate()
+        }
+    }
+
+    /// Someone with an account: "Continue with email" under Sign in with Apple, the address, the code (a wrong one
+    /// says so and clears; the right one signs in by itself on the sixth digit), then Training with a Virt session
+    /// handed over, exactly as after Sign in with Apple. Settings says email, and Delete account's question doesn't
+    /// mention Apple. The stand-in server (`-uitest-email`): the code is always 123456.
+    func testSigningInWithEmail() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.friendPage], args: ["-uitest-door-none", "-uitest-email"])
+        let pill = app.buttons["email-sign-in"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 15), "the server offers email: the second pill")
+        XCTAssertEqual(pill.label, "Continue with email")
+        let apple = app.buttons["apple-sign-in"].exists ? app.buttons["apple-sign-in"] : app.buttons["Sign in with Apple"]
+        XCTAssertTrue(apple.exists, "Sign in with Apple is still there")
+        XCTAssertLessThan(apple.frame.minY, pill.frame.minY, "and still first")
+        XCTAssertEqual(apple.frame.height, pill.frame.height, accuracy: 2, "the same height (the pill's hairline edge adds a point to its frame)")
+        XCTAssertEqual(apple.frame.width, pill.frame.width, accuracy: 1, "the same width")
+        XCTAssertTrue(app.buttons["try-workout"].exists, "Try a workout stays")
+        XCTAssertTrue(element(app, "first-small-print").exists)
+        sleep(1)
+        shot("email-1-first-screen")
+        pill.tap()
+
+        // 1. the address
+        let field = app.textFields["email-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8), "the email screen")
+        XCTAssertFalse(app.buttons["apple-sign-in"].exists)
+        field.tap()
+        field.typeText("sam@example")
+        XCTAssertFalse(app.buttons["email-continue"].isEnabled, "not an address yet")
+        field.typeText(".com")
+        XCTAssertTrue(app.buttons["email-continue"].isEnabled)
+        sleep(1)
+        shot("email-2-address")
+        app.buttons["email-continue"].tap()
+
+        // 2. the code
+        let code = app.textFields["email-code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 8), "the code screen")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'sam@example.com'")).firstMatch.exists, "it says where the code went")
+        XCTAssertTrue(app.buttons["email-resend"].label.hasPrefix("Send a new code in 0:"), app.buttons["email-resend"].label)
+        XCTAssertFalse(app.buttons["email-resend"].isEnabled, "a new code only after 30 seconds")
+        sleep(1)
+        shot("email-3-code")
+        code.tap()
+        code.typeText("111111")
+        let wrong = element(app, "email-code-problem")
+        XCTAssertTrue(wrong.waitForExistence(timeout: 8), "a wrong code says so")
+        XCTAssertTrue(wrong.label.contains("isn't right"), wrong.label)
+        shot("email-4-wrong-code")
+        code.tap()
+        code.typeText("123456")
+
+        // signed in by itself on the sixth digit: Training, with a Virt session handed over
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["session: handed over"].waitForExistence(timeout: 20), "the page got the session: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "account virt"), status(app))
+        XCTAssertTrue(status(app).contains("door friend"), status(app))
+        XCTAssertFalse(status(app).contains("guest"), status(app))
+        XCTAssertFalse(app.textFields["email-code"].exists, "the sign-in screens are gone")
+
+        // settings: signed in with email, and Delete account's one question has no Apple in it
+        web.buttons["Account and app settings"].tap()
+        XCTAssertTrue(app.buttons["Delete account"].waitForExistence(timeout: 8), "Virt's settings sheet")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Signed in with email'")).firstMatch.exists)
+        sleep(1)
+        shot("email-5-settings")
+        app.buttons["Delete account"].tap()
+        let del = app.alerts["Delete your account?"]
+        XCTAssertTrue(del.waitForExistence(timeout: 8))
+        XCTAssertTrue(del.staticTexts["This deletes your Virt account and all of your training, for good. It can't be undone."].exists,
+                      "no Apple sheet follows for an email account, so the question doesn't promise one")
+        del.buttons["Cancel"].tap()
+        XCTAssertTrue(del.waitForNonExistence(timeout: 5))
+
+        // the next launch opens Training: the session is in the Keychain item an Apple sign-in uses
+        app.terminate()
+        let again = launch(env: ["VIRT_TEST_HTML": Self.friendPage], args: ["-uitest-door-friend", "-uitest-email"], reset: false)
+        XCTAssertTrue(again.webViews["studio"].staticTexts["session: handed over"].waitForExistence(timeout: 20), status(again))
+        XCTAssertTrue(waitStatus(again, contains: "account virt"), status(again))
+    }
+
+    /// Someone new: the same button and code, then (only for an address with no account) a first name and "I'm 13 or
+    /// older" with the Terms and Privacy links, and Create account. On the way: an address asked to wait says so, and
+    /// "Use a different email" goes back.
+    func testSigningUpWithEmail() {
+        let app = launch(env: ["VIRT_TEST_HTML": Self.friendPage], args: ["-uitest-door-none", "-uitest-email"])
+        XCTAssertTrue(app.buttons["email-sign-in"].waitForExistence(timeout: 15))
+        app.buttons["email-sign-in"].tap()
+        let field = app.textFields["email-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("slow@example.com")
+        app.buttons["email-continue"].tap()
+        let slow = element(app, "email-problem")
+        XCTAssertTrue(slow.waitForExistence(timeout: 8), "too many codes asked for says so")
+        XCTAssertTrue(slow.label.contains("Try again in 40 seconds"), slow.label)
+
+        // back to the first screen and in again: a fresh start
+        app.buttons["email-back"].tap()
+        XCTAssertTrue(app.buttons["email-sign-in"].waitForExistence(timeout: 8), "back: the first screen")
+        app.buttons["email-sign-in"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("sam@example.com")
+        app.buttons["email-continue"].tap()
+        XCTAssertTrue(app.textFields["email-code"].waitForExistence(timeout: 8))
+        app.buttons["email-different"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8), "Use a different email: the address again")
+        // the address typed before is still there (to fix a typo): the caret to its end, and clear it
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
+        field.typeText("new@example.com")
+        app.buttons["email-continue"].tap()
+        let code = app.textFields["email-code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 8))
+        code.tap()
+        code.typeText("123456")
+
+        // 3. only for a new address: a name and the 13-and-up confirmation
+        let name = app.textFields["email-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8), "no account yet: the profile step")
+        XCTAssertFalse(app.buttons["email-create"].isEnabled)
+        name.tap()
+        name.typeText("Sam")
+        XCTAssertFalse(app.buttons["email-create"].isEnabled, "not without the 13-or-older confirmation")
+        app.buttons["email-age13"].tap()
+        XCTAssertTrue(app.buttons["email-create"].isEnabled)
+        XCTAssertTrue(app.links["Terms"].exists || element(app, "email-small-print").exists, "the Terms and Privacy links")
+        sleep(1)
+        shot("email-6-profile")
+        app.buttons["email-create"].tap()
+
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["session: handed over"].waitForExistence(timeout: 20), "the new account's Training: \(status(app))")
+        XCTAssertTrue(waitStatus(app, contains: "account virt"), status(app))
+
+        // signing out goes back to the first screen, with the email pill there at once (the answer is kept for a day)
+        web.buttons["Sign out here"].tap()
+        XCTAssertTrue(app.staticTexts["welcome-line"].waitForExistence(timeout: 10), "signed out: the first screen")
+        XCTAssertTrue(app.buttons["email-sign-in"].waitForExistence(timeout: 5))
+    }
+
+    /// The sign-in screens, one still state per launch (`-uitest-signin`), for the screenshots: the first screen with
+    /// both pills (this iPhone, the smallest iPhone, and the smallest with very large text), with Apple alone, and
+    /// every state of the email, code and profile screens.
+    func testSignInGallery() {
+        let pages = ["first", "first-small", "first-small-large", "first-apple", "first-small-apple", "first-note-small",
+                     "email-empty", "email", "email-error", "code", "code-typing", "code-filled", "code-error",
+                     "code-too-many", "code-offline", "profile", "profile-filled",
+                     "email-error-small-large", "code-error-small-large", "profile-filled-small-large"]
+        for (i, page) in pages.enumerated() {
+            let app = launch(env: ["VIRT_SIGNIN_PAGE": page], args: ["-uitest-signin"])
+            sleep(1)
+            if page.hasPrefix("first") {
+                XCTAssertEqual(app.buttons["email-sign-in"].exists, !page.contains("-apple"), page)
+                XCTAssertTrue(app.buttons["try-workout"].exists, page)
+                XCTAssertTrue(app.buttons["apple-sign-in"].exists || app.buttons["Sign in with Apple"].exists, page)
+            }
+            shot(String(format: "signin-%02d-%@", i + 1, page))
+            app.terminate()
+        }
+    }
+
     /// You's "Account and app settings" row (the page's `settings` message) opens Virt's own settings sheet, where
     /// sign out and Delete account are: one tap from inside the app, not only from the Home Screen icon's menu.
     func testThePageOpensVirtsSettings() {
