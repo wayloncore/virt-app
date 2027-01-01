@@ -378,7 +378,7 @@ final class PushTests: XCTestCase {
     /// and before the account goes, a tap through the held link for someone signed in, clearing as the page moves.
     func testTheShellsSide() throws {
         let shell = try XCTUnwrap(source("App/ShellController.swift"), "the app's sources aren't next to the package")
-        XCTAssertTrue(shell.contains("push: PushPlan.tellsPage(door: door, guest: guest)),"), "the start script")
+        XCTAssertTrue(shell.contains("push: PushPlan.tellsPage(door: door, guest: guest),"), "the start script")
         XCTAssertTrue(shell.contains("case .pushAsk:\n            // the person turned Friends' invites on: the one moment push may ask iOS (the friends' door, never a guest)\n            if PushPlan.tellsPage(door: door, guest: guest) { PushHub.shared.ask() }"))
         let leave = try XCTUnwrap(body("    func leaveDoor(", in: shell))
         let push = try XCTUnwrap(leave.range(of: "let deleting = PushHub.shared.leave(session, why: why)"))
