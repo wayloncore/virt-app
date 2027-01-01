@@ -135,6 +135,7 @@ public enum EmailSignIn {
             // the same success shape as `apple`, and only ever a Virt session (`VirtAccount.outcome`)
             guard case .signedIn(var s) = VirtAccount.outcome(status: status, body: body) else { return .failed }
             s.via = via
+            s.emailMasked = EmailLink.masked(email)
             if s.accountMark == nil { s.accountMark = RouteOwner.emailMark(email) }
             return .signedIn(s, new: (j["new"] as? Bool) == true)
         case 401: return .wrongCode
@@ -180,6 +181,10 @@ public enum EmailSignIn {
 
     /// What the first screen says when the server turns out not to offer email after all.
     public static let notOfferedNote = "Email sign-in isn't available right now. Sign in with Apple instead."
+    /// The profile step's quiet line: the server found no account for this address, which is also what happens to someone
+    /// who already has one with Apple (Jan 1, 2027). Creating a new account stays one tap away.
+    public static let alreadyWithApple = "Already use Virt with Apple? Go back and sign in with Apple, then add your email in Settings."
+    public static let backToOptions = "Back to sign-in options"
     public static let tooYoungNote = "Virt is for 13 and up. Nothing was saved."
 }
 

@@ -51,7 +51,8 @@ targets:
         # A friend's link opens Virt, not the website (Dec 17, 2026; Core/Sources/VirtCore/FriendLink.swift): universal
         # links for /f/* on both addresses, from the website's apple-app-site-association (appID
         # 6WK983RXJT.com.tyleralocke.virt). The app only, never the timer extension. scripts/asc.py's `ready` turns
-        # the App ID's capability on; only a signed build (TestFlight) carries it.
+        # the App ID's capability on; only a signed build (TestFlight) carries it. Since Jan 1, 2027 also /open, the
+        # website's "Open app" (VirtCore's OpenLink), once the website's file names it.
         com.apple.developer.associated-domains:
           - applinks:app.virtstrength.com
           - applinks:virtstrength.com

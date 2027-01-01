@@ -176,6 +176,19 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
   The test build never asks the real server: `-uitest-email` is a stand-in (code 123456; `VIRT_EMAIL_OFFER` `off` or
   `none`), and `-uitest-signin` with `VIRT_SIGNIN_PAGE` draws one still state of the sign-in screens per launch
   (`App/SignInGallery.swift`). Tyler's owner session is never made here.
+- **Adding an email to the account you have (Jan 1, 2027; `docs/email-signin-2026-12.md`; VirtCore's `EmailLink.swift`,
+  `EmailLinkTests`):** so someone with an Apple account doesn't make a second one by email. The settings sheet's "Sign-in
+  methods" (only when email is offered, only for a Virt session, never the owner's) shows Apple and/or the masked email, and
+  "Add an email": the email door's own screens with a `link`, `POST account/email/link/start` and `link/verify` with the
+  session as a Bearer token. `has` and `taken` get their own screens (nothing was changed; accounts with training are never
+  merged); `401 session` is checked with the server first, then leaves through `signInRanOut`. The server can't say which
+  methods an account has, so Virt shows what the session and this phone know (two added optional session fields,
+  `emailLinked` and `emailMasked`, never the address). One dismissible card at the top of that sheet only (`EmailNudge`,
+  `virt.email.nudge.done`), never with a workout or walk going. The profile step points Apple users back. The test build:
+  `-uitest-email-link`.
+- **The website's "Open app" (Jan 1, 2027; VirtCore's `OpenLink`):** `/open` and `/open/*` on both hosts only bring Virt
+  forward (Training, or the first screen). Nothing of the link is read, held or handed to the page. A page on
+  virtstrength.com must link to app.virtstrength.com/open: iOS keeps a same-domain link in Safari.
 - "Try a workout" (website #806, switch `training-guest`): the first screen's second button opens
   app.virtstrength.com/try (or the bundle's /try) on the friends' door with no session (`guest`, never saved). The
   page's own Sign in with Apple sends `{ type: 'signIn' }` on the bridge, and Virt shows its first screen over the

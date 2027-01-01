@@ -14,7 +14,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
             for k in [Reminders.Key.enabled, Reminders.Key.movedTo, SoundBoard.Key.enabled, SoundBoard.Key.style, SharedStore.localKey,
                       SharedStore.localFastingKey, TimerBoard.Snapshot.key, LiveWorkout.Memory.key, PendingLogs.key, PendingLink.key,
-                      PushPlan.sentKey, KeptWork.key, EmailOffer.key] {
+                      PushPlan.sentKey, KeptWork.key, EmailOffer.key, EmailNudge.key] {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             DoorStore.forget()
@@ -108,13 +108,23 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let ws = scene as? UIWindowScene else { return }
         // a friend's link that opened Virt (a cold launch): held before Training starts, so the page gets it after its
         // first message, and a signed-out phone's first screen says what it's for
+        // the website's Open app (VirtCore's OpenLink) needs nothing here: Virt is opening to where it always does
         for a in options.userActivities { if let path = Self.friendPath(a) { LinkInbox.hold(path) } }
+        var openedByLink = options.userActivities.contains { Self.isOpenLink($0) }
         #if DEBUG
         // the test build: VIRT_TEST_LINK stands in for iOS opening Virt with that link (the simulator's unsigned build
-        // has no Associated Domains)
-        if ProcessInfo.processInfo.arguments.contains("-uitest"), let s = ProcessInfo.processInfo.environment["VIRT_TEST_LINK"],
-           let u = URL(string: s), let path = FriendLink.path(from: u) {
-            LinkInbox.hold(path)
+        // has no Associated Domains): at once, or after VIRT_TEST_LINK_AFTER seconds with Virt running (a warm launch),
+        // through the same calls as the real thing
+        let env = ProcessInfo.processInfo.environment
+        if ProcessInfo.processInfo.arguments.contains("-uitest"), let s = env["VIRT_TEST_LINK"], let u = URL(string: s) {
+            let a = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+            a.webpageURL = u
+            if let after = env["VIRT_TEST_LINK_AFTER"].flatMap(Double.init), after > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in self?.scene(scene, continue: a) }
+            } else {
+                if let path = Self.friendPath(a) { LinkInbox.hold(path) }
+                openedByLink = openedByLink || Self.isOpenLink(a)
+            }
         }
         #endif
         let w = UIWindow(windowScene: ws)
@@ -134,6 +144,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window = w
         shell = s
         cover.attach(to: ws, over: w)
+        if openedByLink { DispatchQueue.main.async { s.openedFromWebsite() } }
         // opened from a widget, a link or a quick action
         if let url = options.urlContexts.first?.url { open(url) }
         if let item = options.shortcutItem, let link = AppLink.quickAction(item.type) { DispatchQueue.main.async { self.go(link) } }
@@ -144,7 +155,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     /// A friend's link while Virt is running (a warm launch): held, and handed to the page now if it can take it.
+    /// The website's Open app only brings Virt forward: to Training, or the first screen.
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        if Self.isOpenLink(userActivity) {
+            shell?.openedFromWebsite()
+            return
+        }
         guard let path = Self.friendPath(userActivity) else { return }
         if let shell { shell.linkArrived(path) } else { LinkInbox.hold(path) }
     }
@@ -154,6 +170,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private static func friendPath(_ a: NSUserActivity) -> String? {
         guard a.activityType == NSUserActivityTypeBrowsingWeb, let url = a.webpageURL else { return nil }
         return FriendLink.path(from: url)
+    }
+
+    /// The website's Open app link (VirtCore's OpenLink: https on the same two hosts, /open). Nothing in it is read.
+    private static func isOpenLink(_ a: NSUserActivity) -> Bool {
+        a.activityType == NSUserActivityTypeBrowsingWeb && OpenLink.matches(a.webpageURL)
     }
 
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
