@@ -245,6 +245,11 @@ final class VirtUITests: XCTestCase {
         web.buttons["Account and app settings"].tap()
         XCTAssertTrue(app.buttons["Delete account"].waitForExistence(timeout: 8), "Virt's settings sheet")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Signed in with email'")).firstMatch.exists)
+        // its methods (Jan 1, 2027): the email, masked; Apple isn't claimed, and there's nothing to add
+        XCTAssertTrue(element(app, "method-email").exists)
+        XCTAssertFalse(element(app, "method-apple").exists)
+        XCTAssertFalse(app.buttons["add-email"].exists)
+        XCTAssertFalse(element(app, "email-nudge").exists)
         sleep(1)
         shot("email-5-settings")
         app.buttons["Delete account"].tap()

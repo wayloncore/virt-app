@@ -494,7 +494,7 @@ struct EmailFlowView: View {
             } else {
                 heading("What's your email?", Text("We'll send a 6-digit code to sign you in, or to create your account if you're new."))
             }
-            TextField("", text: $flow.typedEmail, prompt: Text("name@example.com").foregroundStyle(Color.virtMuted.opacity(0.7)))
+            TextField("", text: $flow.typedEmail, prompt: Text(verbatim: "name@example.com").foregroundStyle(Color.virtMuted.opacity(0.7)))
                 .textContentType(.emailAddress)
                 .keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never)
@@ -760,7 +760,7 @@ enum EmailStandIn {
         let name = FriendSignIn.cleanName(j["name"] as? String ?? "")
         if isNew && (name == nil || (j["age13"] as? Bool) != true) { return (200, Data(#"{"needs":"profile"}"#.utf8)) }
         let o: [String: Any] = ["ok": true, "account": ["id": "a_uitest_" + (isNew ? "new" : "sam"), "name": name ?? "Sam"],
-                                "token": token, "new": isNew]
+                                "token": Self.token, "new": isNew]
         return (200, (try? JSONSerialization.data(withJSONObject: o)) ?? Data())
     }
 }
