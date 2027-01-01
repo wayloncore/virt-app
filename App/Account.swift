@@ -455,6 +455,8 @@ struct DoorsView: View {
                 Text("For ages 13 and up. [Terms](https://virtstrength.com/terms) · [Privacy](https://virtstrength.com/privacy)")
                     .font(.footnote).foregroundStyle(.white.opacity(0.55)).tint(.white.opacity(0.8))
                     .multilineTextAlignment(.center)
+                    // wraps instead of being cut with very large text (the screen scrolls then)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("first-small-print")
             }
             .frame(maxWidth: 420)

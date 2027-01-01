@@ -46,20 +46,18 @@ final class EmailSignInTests: XCTestCase {
     // MARK: - What counts as an address
 
     func testAnAddressIsCheckedBeforeItCostsARoundTrip() {
-        for ok in ["sam@example.com", "  sam@example.com \n", "Sam.Lee+virt@mail.example.co.uk", "a@b.io", "o'neil@example.org",
-                   "x_y-z@sub-domain.example.dev", "1234@example.com"] {
-            XCTAssertNotNil(EmailSignIn.cleanEmail(ok), ok)
+        for ok in ["sam@example.com", "  sam@example.com \n", "Sam.Lee+virt@mail.example.co.uk", "a@b.io", "a@b.c", "o'neil@example.org",
+                   "x_y-z@sub-domain.example.dev", "1234@example.com", "sam@exämple.com", "sam@example.c0m", "sam,lee@example.com"] {
+            XCTAssertNotNil(EmailSignIn.cleanEmail(ok), "\(ok): the server's rule takes it, so Virt sends it")
         }
-        XCTAssertEqual(EmailSignIn.cleanEmail("  Sam@Example.com "), "Sam@Example.com", "trimmed, otherwise as typed")
+        XCTAssertEqual(EmailSignIn.cleanEmail("  Sam@Example.com "), "Sam@Example.com", "trimmed, otherwise as typed (the server lowercases)")
         for bad in ["", "sam", "sam@", "@example.com", "sam@example", "sam@@example.com", "sam@exa mple.com", "sa m@example.com",
-                    "sam@.example.com", "sam@example..com", "sam@example.com.", "sam@-example.com", "sam@example-.com",
-                    "sam@example.c", "sam@example.c0m", ".sam@example.com", "sam.@example.com", "sa..m@example.com",
-                    "sam@exa_mple.com", "sam,lee@example.com", "sam@example.com\u{0}", "sam\t@example.com",
-                    String(repeating: "a", count: 65) + "@example.com", "a@" + String(repeating: "b", count: 64) + ".com",
-                    "a@b.c", "sam@exämple.com"] {
+                    "sam@.example.com", "sam@example..com", "sam@example.com.", "sam@example.com\u{0}", "sam\t@example.com",
+                    "sam@exam\u{A0}ple.com", "sam@example.com@example.com", "@b.c"] {
             XCTAssertNil(EmailSignIn.cleanEmail(bad), bad)
         }
-        XCTAssertNil(EmailSignIn.cleanEmail("a@" + String(repeating: "b.", count: 130) + "com"), "over 254")
+        XCTAssertNotNil(EmailSignIn.cleanEmail(String(repeating: "a", count: 242) + "@example.com"), "254 characters")
+        XCTAssertNil(EmailSignIn.cleanEmail(String(repeating: "a", count: 243) + "@example.com"), "over 254")
     }
 
     func testACodeIsSixDigits() {
@@ -80,7 +78,8 @@ final class EmailSignInTests: XCTestCase {
         XCTAssertEqual(EmailSignIn.startAnswer(status: 429, body: body(#"{"error":"slow","retryAfter":999999}"#)), .slow(seconds: 3_600))
         XCTAssertEqual(EmailSignIn.startAnswer(status: 404, body: Data()), .notOffered)
         XCTAssertEqual(EmailSignIn.startAnswer(status: 0, body: Data()), .noConnection)
-        XCTAssertEqual(EmailSignIn.startAnswer(status: 503, body: Data()), .failed)
+        XCTAssertEqual(EmailSignIn.startAnswer(status: 503, body: body(#"{"ok":false,"error":"retry"}"#)), .failed)
+        XCTAssertEqual(EmailSignIn.startAnswer(status: 400, body: body(#"{"ok":false,"error":"email","message":"That isn't an email address."}"#)), .badEmail)
         XCTAssertEqual(EmailSignIn.startAnswer(status: 302, body: Data()), .failed, "a redirect is never followed, and never a code sent")
     }
 
@@ -154,6 +153,11 @@ final class EmailSignInTests: XCTestCase {
         XCTAssertEqual(EmailSignIn.verifyAnswer(status: 401, body: Data(), email: e), .wrongCode)
         XCTAssertEqual(EmailSignIn.verifyAnswer(status: 429, body: body(#"{"error":"slow","retryAfter":300}"#), email: e), .tooMany(seconds: 300))
         XCTAssertEqual(EmailSignIn.verifyAnswer(status: 429, body: Data(), email: e), .tooMany(seconds: nil))
+        XCTAssertEqual(EmailSignIn.verifyAnswer(status: 429, body: body(#"{"ok":false,"error":"tries"}"#), email: e), .tooMany(seconds: nil),
+                       "the fifth wrong try: that code is dead, and only a new one will do")
+        XCTAssertEqual(EmailSignIn.verifyAnswer(status: 429, body: body(#"{"ok":false,"error":"tries","retryAfter":30}"#), email: e), .tooMany(seconds: nil))
+        XCTAssertEqual(EmailSignIn.verifyAnswer(status: 503, body: body(#"{"ok":false,"error":"retry"}"#), email: e), .failed, "nothing changed: the code is still good")
+        XCTAssertEqual(EmailSignIn.verifyAnswer(status: 400, body: body(#"{"ok":false,"error":"name","message":"Pick a name."}"#), email: e), .badName)
         XCTAssertEqual(EmailSignIn.verifyAnswer(status: 404, body: Data(), email: e), .notOffered)
         XCTAssertEqual(EmailSignIn.verifyAnswer(status: 0, body: Data(), email: e), .noConnection)
         XCTAssertEqual(EmailSignIn.verifyAnswer(status: 400, body: body(#"{"error":"email"}"#), email: e), .badEmail)
@@ -302,6 +306,7 @@ final class EmailSignInTests: XCTestCase {
     func testOnlyTheEmailPathsOwnWordsMeanOffered() {
         XCTAssertEqual(String(data: EmailOffer.askBody, encoding: .utf8), #"{"email":""}"#, "an empty address: no code is ever sent by the question")
         XCTAssertEqual(EmailOffer.read(status: 400, body: body(#"{"error":"email"}"#)), true)
+        XCTAssertEqual(EmailOffer.read(status: 400, body: body(#"{"ok":false,"error":"email","message":"That isn't an email address."}"#)), true)
         XCTAssertEqual(EmailOffer.read(status: 429, body: body(#"{"error":"slow","retryAfter":30}"#)), true)
         XCTAssertEqual(EmailOffer.read(status: 200, body: body(#"{"ok":true}"#)), true)
         XCTAssertEqual(EmailOffer.read(status: 404, body: Data()), false)

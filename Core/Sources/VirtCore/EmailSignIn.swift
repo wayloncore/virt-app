@@ -8,8 +8,10 @@ import Foundation
 //   account exists), 400 `{ error: "email" }`, 429 `{ error: "slow", retryAfter }`.
 // - `POST account/email/verify` `{ email, code, name?, age13? }`: an account that's there answers as `apple` does (a
 //   `Vacct` session) with `new: false`; no account yet and no name: 200 `{ needs: "profile" }`, the code not used up;
-//   with `name` and `age13: true`: the new account's session, `new: true`. 401 `{ error: "code" }` wrong or expired,
-//   429 too many tries.
+//   with `name` and `age13: true`: the new account's session, `new: true`. 400 `{ error: "name" }` (the code still
+//   stands), 401 `{ error: "code" }` wrong or expired, 429 `{ error: "tries" }` (the fifth wrong try: that code is
+//   dead) or `{ error: "slow", retryAfter }`, 503 `{ error: "retry" }` (nothing changed).
+// The server's side is the website's docs/virt/email-signin.md (branch virt-email-signin when this was written).
 // - A 404 from either: this server doesn't offer email. Virt then looks exactly as it did before (`EmailOffer`).
 // The session is a Virt session like any other (`FriendKeeper.virt`, the same hand-over), so sign out, Delete account,
 // the unsent-work guard, push and the widgets don't know the difference. The one thing kept about how it was made is
@@ -24,26 +26,19 @@ public enum EmailSignIn {
     /// What `FriendSession.via` says for a session made here.
     public static let via = "email"
 
-    /// An address as typed, trimmed, when it's well-formed enough to send: one "@", something before it (64 at most),
-    /// a domain of dot-separated labels (letters, digits and hyphens, never starting or ending with a hyphen) whose
-    /// last label is two or more letters, no spaces or control characters, 254 characters at most. The server has the
-    /// last word; this only keeps a typo from costing a round trip.
+    /// An address as typed, trimmed, when it's worth sending: the server's own rule (the website's
+    /// docs/virt/email-signin.md, "The address": 254 characters at most, one "@", no spaces or control characters, a
+    /// dot in the part after the "@"), and no more than that rule plainly implies (something before the "@", and no
+    /// empty piece between the domain's dots), so Virt never turns away an address the server would take. The server
+    /// lowercases it and has the last word; this only keeps a typo from costing a round trip.
     public static func cleanEmail(_ typed: String) -> String? {
         let e = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard e.count >= 6, e.count <= 254 else { return nil }
-        guard !e.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F }) else { return nil }
+        guard e.count >= 5, e.count <= 254 else { return nil }
+        guard !e.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.value < 0x20 || (0x7F...0x9F).contains($0.value) }) else { return nil }
         let parts = e.split(separator: "@", omittingEmptySubsequences: false)
-        guard parts.count == 2 else { return nil }
-        let local = parts[0], domain = parts[1]
-        guard !local.isEmpty, local.count <= 64, !local.hasPrefix("."), !local.hasSuffix("."), !local.contains("..") else { return nil }
-        guard !local.contains(where: { "()<>[]:;,\\\"".contains($0) }) else { return nil }
-        let labels = domain.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2 else { return nil }
-        for l in labels {
-            guard !l.isEmpty, l.count <= 63, !l.hasPrefix("-"), !l.hasSuffix("-") else { return nil }
-            guard l.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return nil }
-        }
-        guard let top = labels.last, top.count >= 2, top.allSatisfy({ $0.isLetter }) else { return nil }
+        guard parts.count == 2, !parts[0].isEmpty else { return nil }
+        let labels = parts[1].split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, !labels.contains(where: { $0.isEmpty }) else { return nil }
         return e
     }
 
@@ -67,8 +62,9 @@ public enum EmailSignIn {
         return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
     }
 
-    /// What a new account needs: a first name (`FriendSignIn.cleanName`: 2 to 24 characters) and the person's own
-    /// "I'm 13 or older". nil until both are there.
+    /// What a new account needs: a first name (`FriendSignIn.cleanName`: 2 to 24 characters as typed; the server
+    /// keeps its first 12 and answers with the name it kept) and the person's own "I'm 13 or older". nil until both
+    /// are there.
     public struct Profile: Equatable, Sendable {
         public let name: String
 
@@ -143,7 +139,8 @@ public enum EmailSignIn {
             return .signedIn(s, new: (j["new"] as? Bool) == true)
         case 401: return .wrongCode
         case 404: return .notOffered
-        case 429: return .tooMany(seconds: retryAfter(j))
+        // `tries`: the fifth wrong try killed this code, so only a new one will do; `slow`: wait, then try again
+        case 429: return .tooMany(seconds: whys.contains("tries") ? nil : retryAfter(j))
         case 0: return .noConnection
         default:
             if whys.contains("email") { return .badEmail }

@@ -195,7 +195,7 @@ final class VirtUITests: XCTestCase {
         let apple = app.buttons["apple-sign-in"].exists ? app.buttons["apple-sign-in"] : app.buttons["Sign in with Apple"]
         XCTAssertTrue(apple.exists, "Sign in with Apple is still there")
         XCTAssertLessThan(apple.frame.minY, pill.frame.minY, "and still first")
-        XCTAssertEqual(apple.frame.height, pill.frame.height, accuracy: 1, "the same height")
+        XCTAssertEqual(apple.frame.height, pill.frame.height, accuracy: 2, "the same height (the pill's hairline edge adds a point to its frame)")
         XCTAssertEqual(apple.frame.width, pill.frame.width, accuracy: 1, "the same width")
         XCTAssertTrue(app.buttons["try-workout"].exists, "Try a workout stays")
         XCTAssertTrue(element(app, "first-small-print").exists)

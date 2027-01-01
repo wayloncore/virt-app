@@ -25,8 +25,8 @@ stand-in) and `DoorsView` in `App/Account.swift` (the pill). The website's side 
    there to fix. What it can say: the code isn't right (the boxes clear); it ran out (10 minutes; only a new code will
    do, and an old one is never sent); too many tries (with the wait, when the server names one; otherwise "Send a new
    code"); no connection, or couldn't check (the six digits stay, with Try again).
-4. **"Create your account"**, only for an address with no Virt account: a first name (2 to 24 characters, as the Apple
-   path), "I'm 13 or older" (a box the person checks; never sent unless checked), the Terms and Privacy links, and
+4. **"Create your account"**, only for an address with no Virt account: a first name (2 characters or more; the
+   server keeps 12), "I'm 13 or older" (a box the person checks; never sent unless checked), the Terms and Privacy links, and
    Create account. It's sent with the same code, which the server didn't use up.
 5. **Training**, exactly as after Sign in with Apple.
 
@@ -45,14 +45,22 @@ On `https://app.virtstrength.com/live/train/account/`, with the headers and rule
 - `POST email/verify` `{ "email", "code", "name"?, "age13"? }` → an account that's there: the success shape `apple`
   gives (a `Vacct` session, `account`, `expires`) plus `"new": false`; no account and no `name`/`age13`:
   `200 { "needs": "profile" }`, the code not used up; created: the same shape with `"new": true`;
-  `401 { "error": "code" }` wrong or expired; `429` too many tries.
+  `400 { "error": "name" }` (the code still stands); `401 { "error": "code" }` wrong, expired or used;
+  `429 { "error": "tries" }` on the fifth wrong try and after (that code is dead: "Send a new code") or
+  `429 { "error": "slow", "retryAfter" }` (wait, then try again); `503 { "error": "retry" }` (nothing changed).
 - A `404` from either: this server doesn't offer email.
 
 How Virt reads it (`EmailSignIn.startAnswer`, `verifyAnswer`): only a Virt session is ever kept (`VirtAccount.outcome`,
 as for Apple). `age13` is sent only as `true`, with `name`, and only after `needs: "profile"`. `retryAfter` is kept
-between 1 second and an hour (60 s when `start` names none). A refusal on `verify` that names `name` or `age` (in
-`error`, or in `code` the way `apple` answers) goes back to the name step or says "Virt is for 13 and up"; the contract
-doesn't list those, so they're read but not expected.
+between 1 second and an hour (60 s when `start` names none). A refusal that names `name` goes back to the name step;
+one that names `age` (not in the contract; read in case) says "Virt is for 13 and up". Virt says its own words, not the
+server's `message`.
+
+Checked against the website's `docs/virt/email-signin.md` (branch `virt-email-signin`, Dec 31, 2026). What that page
+added to the first brief, and what Virt does: `tries` and `retry` (above); the address rule (`EmailSignIn.cleanEmail`
+is the server's rule and no stricter, so Virt never turns away an address the server takes); the server keeps the first
+12 characters of the name and answers with the name it kept, which is the one Virt shows. **Not built here:** adding an
+email to an account that's signed in (`email/link/start`, `email/link/verify`); it wasn't in this build's scope.
 
 ## When the pill shows (`EmailOffer`)
 
@@ -121,5 +129,11 @@ analytics, no third-party SDK.
 
 - No real server yet and no real device: the real emails, the keyboard's code suggestion from Mail, and the email
   path's real answers are checked only against the contract and the stand-in.
+- The question that asks whether email is offered is a `start` with an empty address. If the server counts that
+  against its "codes asked from one network" limit before it checks the address, it should check first (or offer a
+  plain GET); a `429 slow` still reads as "offered", so nothing breaks either way.
+- One person, one account: someone with an Apple account who taps "Continue with email" with an address that isn't
+  linked gets the "Create your account" step, and going on makes a second, separate account (the server never merges
+  accounts with training). The step's words say "You're new here", and Back is there.
 - The server isn't asked to confirm an email account's Delete account with a fresh code; the in-app confirmation is the
   only one. If that should be stronger, the server needs a path for it.
