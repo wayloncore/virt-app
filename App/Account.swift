@@ -385,7 +385,7 @@ struct DoorsView: View {
 
     var body: some View {
         Group {
-            if step == .welcome { first } else if step == .email { EmailFlowView(end: emailEnded) } else { steps }
+            if step == .welcome { first } else if step == .email { EmailFlowView(end: { emailEnded($0) }) } else { steps }
         }
         .task {
             // asked once a launch, while the screen is already up; only the server's own yes shows the pill

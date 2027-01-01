@@ -103,7 +103,7 @@ enum EmailAPI {
     /// A picture of one state for the test build's gallery: nothing is focused, so no keyboard covers it.
     let still: Bool
 
-    var end: (End) -> Void = { _ in }
+    var end: @MainActor (End) -> Void = { _ in }
 
     init(still: Bool = false) { self.still = still }
 
@@ -291,11 +291,11 @@ enum EmailAPI {
 /// The three screens, on pure black like the first screen they come from. Cream words, one gold button (the next tap).
 struct EmailFlowView: View {
     @StateObject private var flow: EmailFlow
-    private let end: (EmailFlow.End) -> Void
+    private let end: @MainActor (EmailFlow.End) -> Void
     private enum Field: Hashable { case email, code, name }
     @FocusState private var focus: Field?
 
-    init(flow: EmailFlow? = nil, end: @escaping (EmailFlow.End) -> Void) {
+    init(flow: EmailFlow? = nil, end: @escaping @MainActor (EmailFlow.End) -> Void) {
         _flow = StateObject(wrappedValue: flow ?? EmailFlow())
         self.end = end
     }
@@ -303,7 +303,7 @@ struct EmailFlowView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Button(action: flow.back) {
+                Button { flow.back() } label: {
                     Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44, alignment: .leading)
                         .contentShape(Rectangle())
@@ -394,10 +394,10 @@ struct EmailFlowView: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(focus == .email ? Color.virtGold : Color.white.opacity(0.14), lineWidth: 1))
                 .accessibilityLabel("Email")
                 .accessibilityIdentifier("email-field")
-                .onSubmit(flow.sendEmail)
+                .onSubmit { flow.sendEmail() }
                 .onChange(of: flow.typedEmail) { _, _ in flow.editedEmail() }
             says(flow.problem, id: "email-problem")
-            GoldButton(title: "Continue", id: "email-continue", busy: flow.busy, enabled: flow.emailOk, action: flow.sendEmail)
+            GoldButton(title: "Continue", id: "email-continue", busy: flow.busy, enabled: flow.emailOk, action: { flow.sendEmail() })
                 .padding(.top, 20)
             SmallWords(words: "For ages 13 and up. [Terms](https://virtstrength.com/terms) · [Privacy](https://virtstrength.com/privacy)")
                 .padding(.top, 22)
@@ -439,11 +439,11 @@ struct EmailFlowView: View {
                         .accessibilityIdentifier("email-checking")
                     }
                     if flow.code.offersTryAgain {
-                        GoldButton(title: "Try again", id: "email-try-again", busy: false, enabled: true, action: flow.tryCodeAgain)
+                        GoldButton(title: "Try again", id: "email-try-again", busy: false, enabled: true, action: { flow.tryCodeAgain() })
                             .padding(.top, 18)
                     }
                     let can = flow.code.canResend(now: tick.date) && !flow.busy
-                    Button(action: flow.sendNewCode) {
+                    Button { flow.sendNewCode() } label: {
                         Text(flow.code.resendLabel(now: tick.date)).font(.body.weight(.medium)).monospacedDigit()
                             .frame(minHeight: 44).contentShape(Rectangle())
                     }
@@ -453,7 +453,7 @@ struct EmailFlowView: View {
                     .accessibilityIdentifier("email-resend")
                 }
             }
-            Button(action: flow.differentEmail) {
+            Button { flow.differentEmail() } label: {
                 Text("Use a different email").font(.body.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
             }
             .foregroundStyle(Color.virtText.opacity(0.8))
@@ -506,7 +506,7 @@ struct EmailFlowView: View {
             .accessibilityAddTraits(flow.age13 ? .isSelected : [])
             .accessibilityIdentifier("email-age13")
             says(flow.problem, id: "email-profile-problem")
-            GoldButton(title: "Create account", id: "email-create", busy: flow.busy, enabled: flow.profile != nil, action: flow.createAccount)
+            GoldButton(title: "Create account", id: "email-create", busy: flow.busy, enabled: flow.profile != nil, action: { flow.createAccount() })
                 .padding(.top, 18)
             SmallWords(words: "By creating an account you agree to Virt's [Terms](https://virtstrength.com/terms) and [Privacy Policy](https://virtstrength.com/privacy).")
                 .padding(.top, 22)
@@ -520,10 +520,10 @@ private struct GoldButton: View {
     let id: String
     let busy: Bool
     let enabled: Bool
-    let action: () -> Void
+    let action: @MainActor () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button { action() } label: {
             ZStack {
                 Text(title).font(.system(size: 19, weight: .semibold)).opacity(busy ? 0 : 1)
                 if busy { ProgressView().tint(.virtOnGold) }

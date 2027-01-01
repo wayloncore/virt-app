@@ -157,8 +157,10 @@ public enum EmailSignIn {
     /// `retryAfter` in seconds, kept between 1 second and an hour.
     static func retryAfter(_ j: [String: Any]) -> Int? {
         let v = j["retryAfter"]
-        guard let n = (v as? Int) ?? (v as? Double).flatMap({ $0.isFinite ? Int($0.rounded(.up)) : nil }) else { return nil }
-        return min(max(n, 1), 3_600)
+        // a number however JSON gave it; clamped before it's made a whole number, so nothing huge is ever converted
+        if let d = v as? Double, d.isFinite { return Int(min(max(d, 1), 3_600).rounded(.up)) }
+        if let n = v as? Int { return min(max(n, 1), 3_600) }
+        return nil
     }
 
     /// A wait as a person reads it: "40 seconds", "1 minute", "5 minutes".
