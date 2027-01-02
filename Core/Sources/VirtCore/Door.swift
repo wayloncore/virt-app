@@ -99,8 +99,12 @@ public struct FriendSession: Codable, Equatable, Sendable {
     /// The account's email as Settings shows it ("t••••@example.com"; `EmailLink.masked`), never the address itself: from
     /// an emailed-code sign-in, or an email added here (Jan 1, 2027). Added field (optional).
     public var emailMasked: String?
-    /// An email is on this account: added here, or the server said so (409 `has`). Added field (optional).
+    /// An email is on this account: added here, or the server said so (409 `has`, or `me`'s `methods`, which also says
+    /// when there's none: false). nil: not known. Added field (optional).
     public var emailLinked: Bool?
+    /// Sign in with Apple is on this account, as the server's `me` said (`methods.apple`; Jan 2, 2027). nil: not known
+    /// (a server that doesn't say, or not asked yet). Added field (optional).
+    public var appleLinked: Bool?
 
     public init(token: String, name: String, expires: Double? = nil, owner: Bool? = nil, from: String? = nil, accountMark: String? = nil) {
         self.token = token
@@ -114,8 +118,12 @@ public struct FriendSession: Codable, Equatable, Sendable {
     /// Signed in with the emailed code, not with Apple.
     public var isEmail: Bool { via == EmailSignIn.via }
 
-    /// This account has an email, as far as this phone knows.
-    public var hasEmail: Bool { isEmail || emailLinked == true }
+    /// This account has an email, as far as this phone knows: the last word on it, else how this session was made.
+    public var hasEmail: Bool { emailLinked ?? isEmail }
+
+    /// Sign in with Apple is on this account, as far as this phone knows: the server's word, else how this session was
+    /// made.
+    public var hasApple: Bool { appleLinked ?? !isEmail }
 
     /// The same session, now that its account has an email. `masked`: nil when only that there is one is known (then an
     /// earlier one, if any, stays).
@@ -123,6 +131,18 @@ public struct FriendSession: Codable, Equatable, Sendable {
         var s = self
         s.emailLinked = true
         if let masked, !masked.isEmpty { s.emailMasked = masked }
+        return s
+    }
+
+    /// The same session with what the server's `me` says the account can be signed in with (`EmailLink.methods`). It's the
+    /// account's own word, so it replaces everything learned here. nil (not known) changes nothing, and neither does any
+    /// session but a Virt one.
+    public func withMethods(_ m: EmailLink.Methods?) -> FriendSession {
+        guard let m, EmailLink.canLink(self) else { return self }
+        var s = self
+        s.appleLinked = m.apple
+        s.emailLinked = m.hasEmail
+        s.emailMasked = m.hasEmail ? (m.email ?? s.emailMasked) : nil
         return s
     }
 

@@ -18,8 +18,9 @@ shows the same, and the lock screen buttons are Pause/Resume and Finish. The rou
 `docs/walk-send-map.md` says.
 
 ### Info.plist (project.yml, `Virt` target `info.properties`)
-- `NSLocationWhenInUseUsageDescription`: "Virt uses your location only during a walk you start, to measure its
-  distance and pace. Your route stays on this phone."
+- `NSLocationWhenInUseUsageDescription` (as it is now, project.yml): "Virt uses your location only during a walk or run
+  you start, to measure its distance and pace and draw your route on a map. Your route stays on this phone unless you
+  send a walk to a friend with its map."
 - `NSMotionUsageDescription`: "Virt counts your steps during a walk you start."
 - No `NSLocationAlwaysAndWhenInUseUsageDescription`: a walk always starts in the foreground with When In Use, and
   keeps going locked through the background mode below (Apple's documented path for a user-started workout).
@@ -39,7 +40,8 @@ entitlement, privacy strings and App Review questions.)
   under 30 m, speed under 7 m/s, no jump faster than that), distance by Haversine, moving time with pauses taken out,
   pace over the last 200 m, and a 45-minute-style quiet rule (no fix and no button for 30 minutes ends it).
 - The route: points kept in memory and in one file in Application Support, protection
-  `completeUntilFirstUserAuthentication` (so it records while locked), deleted when the walk is saved or discarded.
+  `completeUntilFirstUserAuthentication` (so it records while locked), deleted when the walk is saved or discarded
+  (as planned here; since walk or run, Dec 18, 2026, a saved one's route is kept on the phone for its map).
   Never on the bridge, never in `today`, never in the Live Activity, never in a log.
 - While `location` runs, the silent audio loop isn't needed for a walk (the keeper stays off unless a timer zero is
   coming).
@@ -67,10 +69,12 @@ Lock screen: `TimerCommand` gains nothing; the walk's own `WalkCommandIntent` (`
 ### App Privacy and review
 - If only distance, time, pace and steps leave the phone (with the workout, as today), Location stays "not
   collected". Fitness is already declared for workouts. Any route upload changes that to Precise Location: not part
-  of this plan.
+  of this plan. **It has changed since (Jan 1, 2027):** a walk sent to a friend with its map sends its route
+  (`docs/walk-send-map.md`), so Precise Location is declared in the app's privacy manifest, and App Store Connect's answer
+  has to match before a build with it goes out (Tyler's to add).
 - `PrivacyInfo.xcprivacy`: no new required-reason API.
 - Review notes: "Walks start only from the user's tap and show the blue location indicator while running; the route
-  stays on the device."
+  stays on the device unless the user sends a walk to a friend with its map."
 - `WKAppBoundDomains` has room now (five of ten since Dec 2026), if virtstrength.com needs adding.
 
 ## 2. Push (Live Activity push and, later, reminders)

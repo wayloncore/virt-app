@@ -443,6 +443,27 @@ final class VirtUITests: XCTestCase {
         XCTAssertFalse(element(again, "email-nudge").exists)
     }
 
+    /// What the server says the account can be signed in with (`VIRT_TEST_METHODS` stands in for `me`) is what Settings
+    /// shows: an email added on the website, with no card and nothing to add; kept for a launch whose server doesn't say.
+    func testSettingsShowsTheServersSignInMethods() {
+        let app = launchSignedInWithApple(env: ["VIRT_TEST_METHODS": #"{"ok":true,"methods":{"apple":true,"email":"w••••@example.com"}}"#])
+        openSettings(app)
+        let email = element(app, "method-email")
+        XCTAssertTrue(email.waitForExistence(timeout: 10), "the email added on the website")
+        XCTAssertTrue(app.staticTexts["w••••@example.com"].exists || email.label.contains("w••••@example.com"), email.label)
+        XCTAssertTrue(element(app, "method-apple").exists)
+        XCTAssertFalse(app.buttons["add-email"].exists)
+        XCTAssertFalse(element(app, "email-nudge").exists)
+        sleep(1)
+        shot("link-11-settings-from-the-server")
+        app.terminate()
+
+        let again = launchSignedInWithApple(reset: false)
+        openSettings(again)
+        XCTAssertTrue(element(again, "method-email").waitForExistence(timeout: 8), "a server that doesn't say changes nothing")
+        XCTAssertFalse(again.buttons["add-email"].exists)
+    }
+
     /// An account that has an email already (`has`) says so and Settings remembers it; a session the server no longer
     /// takes goes to the first screen to sign in again.
     func testAddingAnEmailWhenThereIsOneOrTheSignInRanOut() {

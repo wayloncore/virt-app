@@ -87,7 +87,7 @@ has it, 24 hours at most. Everything that deletes it, and the host's own recover
 
 ## For App Review
 Precise location is now collected, linked to the person, for App Functionality only (`Privacy/App/PrivacyInfo.xcprivacy`;
-App Store Connect's App Privacy answer has to match, and is Tyler's to change). The location permission's words say "Your
-route stays on this phone." They have to change before a build with this goes out. Proposed: "Virt uses your location
+App Store Connect's App Privacy answer has to match, and is Tyler's to change). The location permission's words were
+changed with it (Tyler, Jan 1, 2027; project.yml): "Virt uses your location
 only during a walk or run you start, to measure its distance and pace and draw your route on a map. Your route stays on
 this phone unless you send a walk to a friend with its map."

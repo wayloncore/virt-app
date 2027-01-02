@@ -105,6 +105,32 @@ public enum EmailLink {
         return (name.count > 1 ? String(name.prefix(1)) : "") + "••••" + String(e[at...])
     }
 
+    /// What an account can be signed in with, as the server says it.
+    public struct Methods: Equatable, Sendable {
+        public var apple: Bool
+        public var hasEmail: Bool
+        /// How the email is shown ("t••••@example.com"); nil with none, or when it couldn't be read.
+        public var email: String?
+
+        public init(apple: Bool, hasEmail: Bool, email: String?) {
+            self.apple = apple
+            self.hasEmail = hasEmail
+            self.email = email
+        }
+    }
+
+    /// `account/me`'s optional `methods: { apple: Bool, email: "t••••@example.com" | null }` (the website's
+    /// docs/virt/email-signin.md, "What an account signs in with"). Absent, or in any other shape, is nil: not known,
+    /// never "none". The server masks the email; an address that ever came whole is masked here, so it's never kept.
+    public static func methods(in body: Data) -> Methods? {
+        let j = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        guard let m = j?["methods"] as? [String: Any], let apple = m["apple"] as? Bool, let email = m["email"] else { return nil }
+        if email is NSNull { return Methods(apple: apple, hasEmail: false, email: nil) }
+        guard let e = email as? String, !e.isEmpty else { return nil }
+        let already = e.contains("••••@") && e.count <= 260
+        return Methods(apple: apple, hasEmail: true, email: already ? e : masked(e))
+    }
+
     /// A refusal that ends the flow: its own screen, in plain words. Nothing was changed by any of them.
     public enum Refusal: Equatable, Sendable {
         case has, taken, notOffered
@@ -179,11 +205,13 @@ extension EmailCode {
     }
 }
 
-/// Settings' "Sign-in methods": what this phone knows about how the account can be signed in to. The server has no call
-/// that says it (`account/me` names neither), so it's what the session says (`FriendSession.via`) and what was learned
+/// Settings' "Sign-in methods": how the account can be signed in to. The server's word when it has given one
+/// (`account/me`'s `methods`, read at launch and as the sheet opens, kept on the session: `FriendSession.withMethods`), so
+/// an email added on the website shows here. Until then, what the session says (`FriendSession.via`) and what was learned
 /// here (`emailLinked`, `emailMasked`).
 public struct SignInMethods: Equatable, Sendable {
-    /// Signed in with Apple here. (An account signed in to by email may have Apple too: not known, so not said.)
+    /// Sign in with Apple is on the account: the server said so, or this session was made with it. (Signed in to by email
+    /// and the server hasn't said: not known, so not claimed.)
     public var apple: Bool
     /// An email is known to be on the account: how it's shown ("t••••@example.com"), or "Added" when only that it's there
     /// is known.
@@ -202,7 +230,7 @@ public struct SignInMethods: Equatable, Sendable {
     public static func of(_ s: FriendSession?, emailOffered: Bool) -> SignInMethods? {
         guard emailOffered, let s, EmailLink.canLink(s) else { return nil }
         let has = s.hasEmail
-        return SignInMethods(apple: !s.isEmail, email: has ? (s.emailMasked ?? "Added") : nil, canAdd: !has)
+        return SignInMethods(apple: s.hasApple, email: has ? (s.emailMasked ?? "Added") : nil, canAdd: !has)
     }
 }
 
