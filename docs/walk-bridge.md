@@ -117,6 +117,10 @@ iOS's Doppler speed and course), GPS turned down while paused (Dec 29, for the b
 **The line drawn** (Dec 29; VirtCore's `RouteLine`: the live map, the picture and the full-screen map) is the kept route
 smoothed as it's drawn, about 8 m either way along it, so GPS wobble doesn't show as a zigzag. Drawing only: the kept points and the distance
 never change, older walks draw smooth too, the ends stay put, and a corner is rounded by about 5 m.
+**The same place more than once** (Tyler, Jan 1, 2027; `RouteLine.passes`): the line is cut where it comes back over
+itself, and each pass is drawn over the ones before it, its thin edge (black on dark, white on light) under its line, so
+two times round look like two and a crossing looks like a crossing. Nothing is moved apart: two passes on exactly the
+same spot look like one. Simplifying never drops a turn-back (`RouteGeometry.simplified`).
 Time is the clock's (start to now, less pauses), never a count of fixes. Steps: the phone's pedometer from the
 walk's start.
 

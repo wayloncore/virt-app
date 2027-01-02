@@ -44,6 +44,62 @@ public enum RouteLine {
         return RouteGeometry.simplified(out, tolerance: 0.2)
     }
 
+    /// Closer than this to itself (in meters, along more than three times as much walking), the line is a new pass.
+    static let near: Double = 15
+
+    /// A drawn line cut into passes, in the order walked (Jan 1, 2027: "I walked the same place a couple times and it
+    /// doesn't show overlapping"): no pass comes back over itself, so drawing each over the ones before it, with an edge,
+    /// shows every time round. Only cut, never moved: each pass starts on the point the one before it ended on.
+    ///
+    /// Where the line comes back near itself, the cut is halfway round since it was last there: the turn of an out and
+    /// back, the far side of a lap.
+    public static func passes(_ line: [[Double]]) -> [[[Double]]] {
+        guard line.count > 2 else { return line.count == 2 ? [line] : [] }
+        let k = Haversine.earthRadius * Double.pi / 180
+        let kx = k * max(0.01, cos(line[0][0] * .pi / 180))
+        let flat: [(n: Double, e: Double)] = line.map { (n: ($0[0] - line[0][0]) * k, e: ($0[1] - line[0][1]) * kx) }
+        let length = zip(flat, flat.dropFirst()).reduce(0) { $0 + hypot($1.1.n - $1.0.n, $1.1.e - $1.0.e) }
+        // the line again, a point every few meters, and how far along each one is
+        let s = max(2 * step, length / most)
+        var q = [flat[0]], walked = [0.0], points = [line[0]]
+        for i in 1..<line.count {
+            let a = flat[i - 1], b = flat[i], d = hypot(b.n - a.n, b.e - a.e)
+            let parts = max(1, Int((d / s).rounded(.up)))
+            for j in 1...parts {
+                let f = Double(j) / Double(parts)
+                q.append((n: a.n + (b.n - a.n) * f, e: a.e + (b.e - a.e) * f))
+                walked.append(walked[walked.count - 1] + d / Double(parts))
+                points.append(j == parts ? line[i] : [line[i - 1][0] + (line[i][0] - line[i - 1][0]) * f,
+                                                      line[i - 1][1] + (line[i][1] - line[i - 1][1]) * f])
+            }
+        }
+        // this pass's points by the square they're in, so only the ones nearby are looked at
+        struct Square: Hashable { var n: Int, e: Int }
+        func square(_ i: Int) -> Square { Square(n: Int((q[i].n / near).rounded(.down)), e: Int((q[i].e / near).rounded(.down))) }
+        var here: [Square: [Int]] = [:]
+        var cuts = [0]
+        for i in q.indices {
+            let c = square(i)
+            var met = -1
+            for dn in -1...1 {
+                for de in -1...1 {
+                    for j in here[Square(n: c.n + dn, e: c.e + de)] ?? []
+                    where j > met && walked[i] - walked[j] > 3 * near && hypot(q[i].n - q[j].n, q[i].e - q[j].e) < near { met = j }
+                }
+            }
+            if met >= 0 {
+                let half = (walked[i] + walked[met]) / 2
+                let cut = (met + 1..<i).min { abs(walked[$0] - half) < abs(walked[$1] - half) } ?? i
+                cuts.append(cut)
+                here = [:]
+                for j in cut..<i { here[square(j), default: []].append(j) }
+            }
+            here[c, default: []].append(i)
+        }
+        cuts.append(q.count - 1)
+        return zip(cuts, cuts.dropFirst()).filter { $0 < $1 }.map { RouteGeometry.simplified(Array(points[$0...$1]), tolerance: 0.2) }
+    }
+
     private static func smooth(_ run: [(n: Double, e: Double)], step: Double) -> [(n: Double, e: Double)] {
         guard run.count > 2 else { return run }
         var q = [run[0]]

@@ -1233,6 +1233,20 @@ final class VirtUITests: XCTestCase {
         app.buttons["settings-done"].tap()
     }
 
+    /// Routes that pass the same stretch more than once (Jan 1, 2027), for looking at: the full-screen map, the live map
+    /// and the page's pictures, dark then light.
+    func testRouteGallery() {
+        let app = launch(args: ["-uitest-routes"])
+        for theme in ["dark", "light"] {
+            for page in ["street", "block", "pond", "eight", "live", "pictures"] {
+                sleep(page == "live" ? 12 : 4)
+                shot("route-\(page)-\(theme)")
+                XCTAssertTrue(app.buttons["route-next"].exists)
+                app.buttons["route-next"].tap()
+            }
+        }
+    }
+
     /// The widgets' own views at real size (a UI test can't add a widget to the Home Screen).
     func testWidgetGallery() {
         let app = launch(args: ["-uitest-widgets"])

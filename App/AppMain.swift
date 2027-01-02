@@ -134,6 +134,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if ProcessInfo.processInfo.arguments.contains("-uitest-widgets") {
             w.rootViewController = UIHostingController(rootView: WidgetGallery())
         }
+        // made-up routes on the maps and the pictures, for the Mac run's screenshots
+        if ProcessInfo.processInfo.arguments.contains("-uitest-routes") {
+            w.rootViewController = UIHostingController(rootView: RouteGallery())
+        }
         // the sign-in screens, one still state per launch (VIRT_SIGNIN_PAGE), for the Mac run's screenshots
         if ProcessInfo.processInfo.arguments.contains("-uitest-signin") {
             w.rootViewController = UIHostingController(rootView: SignInGallery(page: ProcessInfo.processInfo.environment["VIRT_SIGNIN_PAGE"] ?? "first"))

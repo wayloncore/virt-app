@@ -168,6 +168,9 @@ public struct KeptRoute: Codable, Equatable, Sendable {
     /// earlier builds draw smooth too and their files stay as they were.
     public var line: [[Double]] { RouteLine.drawn(points) }
 
+    /// The same line as its passes, each drawn over the ones before it (RouteLine.passes).
+    public var passes: [[[Double]]] { RouteLine.passes(line) }
+
     /// Every number usable and every list inside its cap; anything else is a damaged file (deleted at launch).
     public var sane: Bool {
         guard v >= 1, Limits.routeID(id) != nil, finishedAt.isFinite, finishedAt >= 0, finishedAt <= Limits.latestMs,
@@ -211,7 +214,9 @@ public enum RouteGeometry {
         return out
     }
 
-    /// Douglas-Peucker (iterative): the points within `tolerance` meters of the line between the ones kept go.
+    /// Douglas-Peucker (iterative): the points within `tolerance` meters of the line between the ones kept go. Going back
+    /// along that line counts as leaving it: out and back and out again on one straight street is three passes, and each
+    /// place you turned round stays (Jan 1, 2027).
     static func simplified(_ p: [[Double]], tolerance: Double) -> [[Double]] {
         guard p.count > 2 else { return p }
         var keep = [Bool](repeating: false, count: p.count)
@@ -221,9 +226,14 @@ public enum RouteGeometry {
         while let (a, b) = stack.popLast() {
             guard b > a + 1 else { continue }
             var worst = 0.0, at = a
+            // how far along from a to b the walk has got, and where
+            var far = 0.0, farAt = a
             for i in (a + 1)..<b {
                 let d = distance(from: p[i], toSegment: p[a], p[b])
                 if d > worst { worst = d; at = i }
+                let t = along(p[i], from: p[a], to: p[b])
+                if t > far { far = t; farAt = i }
+                if farAt > a, far - t > worst { worst = far - t; at = farAt }
             }
             if worst > tolerance {
                 keep[at] = true
@@ -232,6 +242,14 @@ public enum RouteGeometry {
             }
         }
         return p.indices.filter { keep[$0] }.map { p[$0] }
+    }
+
+    /// Meters along the way from `a` to `b` that a point is (0 when they're the same place).
+    static func along(_ q: [Double], from a: [Double], to b: [Double]) -> Double {
+        let k = Haversine.earthRadius * Double.pi / 180, c = cos(a[0] * .pi / 180)
+        let bx = (b[1] - a[1]) * k * c, by = (b[0] - a[0]) * k
+        let len = hypot(bx, by)
+        return len > 0 ? ((q[1] - a[1]) * k * c * bx + (q[0] - a[0]) * k * by) / len : 0
     }
 
     /// Meters from a point to a segment, on a flat local projection (fine at a walk's scale).
@@ -273,13 +291,13 @@ public enum RoutePlan {
     public static func fileName(id: String) -> String { id + ".json" }
 
     public static func pictureName(_ r: RoutePicture.Request) -> String {
-        "\(r.id).\(r.theme.rawValue).\(r.width)x\(r.height).smooth.png"
+        "\(r.id).\(r.theme.rawValue).\(r.width)x\(r.height).passes.png"
     }
 
-    /// The name builds before the smooth line used: such a picture shows the jagged line, so it's never served, and it
-    /// goes once the new one is made.
-    public static func jaggedPictureName(_ r: RoutePicture.Request) -> String {
-        "\(r.id).\(r.theme.rawValue).\(r.width)x\(r.height).png"
+    /// The names builds before used (the jagged line, then the smooth one that hid a second pass): such a picture is never
+    /// served, and it goes once the new one is made.
+    public static func olderPictureNames(_ r: RoutePicture.Request) -> [String] {
+        ["", ".smooth"].map { "\(r.id).\(r.theme.rawValue).\(r.width)x\(r.height)\($0).png" }
     }
 
     /// The route id a file in a mark's folder belongs to (the part before its first "."), or nil when the name isn't
