@@ -849,6 +849,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                if kept { return self.leaveKeptWork() }
                if self.guest { self.hideDoors(); self.updateStatusLine() } else { self.openGuest() }
            }))
+        // dark whatever the phone's own appearance, so the email screens' keyboard is too (it came up light on black)
+        host.overrideUserInterfaceStyle = .dark
         host.view.backgroundColor = .virtPage
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
