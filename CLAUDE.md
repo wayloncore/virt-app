@@ -48,7 +48,8 @@ How to work with Tyler is in the website repo's `CLAUDE.md` (wayloncore/tyleralo
   the App ID's capability on, and only a signed build carries it. See "Friends" in the bridge section.
 - Walk or run (Tyler, Dec 18, 2026; `docs/walk-bridge.md`, "Walk or run"; VirtCore's `WalkSplits.swift` and
   `KeptRoutes.swift`, `WalkOrRunTests`): `App/WalkMap.swift` (`WalkLive`, the live map `WalkMapScreen` over Training,
-  and `RouteMapScreen`, the read-only full-screen map), `App/RouteStyle.swift` (how a route is drawn: one line, a small
+  and `RouteMapScreen`, the read-only full-screen map), `App/RouteStyle.swift` (how a route is drawn: one line, each pass
+  over the same place drawn over the last with a thin edge (Jan 1, 2027; `RouteLine.passes`), a small
   plain dot at each end, the position dot; Tyler, Dec 18, 12:40 PM: "just simple"; the one place to change it) and
   `App/Routes.swift` (`RouteStore`: kept routes per account; `RoutePictures`: the route's picture).
 - Friends' push (Tyler, Dec 18, 2026; `docs/push-2026-12.md`; VirtCore's `Push.swift`, `PushTests`): `App/Push.swift`
@@ -264,8 +265,8 @@ worse than 30 m, drop jumps, one Kalman smoother with iOS's Doppler speed, movin
 gives one, else by steps in the last 5 s, count only past the smoothed position's own noise; moving time from the clock, pace over the last 200 m,
 the 30-minute quiet rule, restore; `WalkTests`, `WalkAccuracyTests` with noise at the stated accuracy, whose numbers
 core.yml prints; the walk file is written at least every 5 s with Virt in front, 15 s away; GPS turned down
-while paused, and nothing redrawn off the screen, for the battery, Dec 29; the drawn line is smoothed by `RouteLine`, drawing only: the kept points and
-the distance never change); the sensors are `App/Walks.swift` (`CLLocationManager` When In
+while paused, and nothing redrawn off the screen, for the battery, Dec 29; the drawn line is smoothed by `RouteLine`, and cut into passes by `RouteLine.passes`, so the same street twice looks like twice (never moved apart), drawing only: the kept points and
+the distance never change; `-uitest-routes` is the gallery of made-up routes); the sensors are `App/Walks.swift` (`CLLocationManager` When In
 Use, `allowsBackgroundLocationUpdates`, `CLBackgroundActivitySession`, `CMPedometer`), the route and board are kept in
 `Application Support/Walks/current.json` (`completeUntilFirstUserAuthentication`), deleted on save or discard, never
 logged or sent. However it ends (the map's, the page's or the Lock Screen's Finish, the quiet rule, Location off), a walk or run

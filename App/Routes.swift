@@ -209,7 +209,7 @@ import VirtCore
         render(found.route, r) { [weak self] data, real in
             if let data, real {
                 try? data.write(to: cache, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                try? FileManager.default.removeItem(at: found.folder.appendingPathComponent(RoutePlan.jaggedPictureName(r)))
+                for n in RoutePlan.olderPictureNames(r) { try? FileManager.default.removeItem(at: found.folder.appendingPathComponent(n)) }
             }
             if data != nil { self?.served += 1 } else { self?.refused += 1 }
             done(data)
@@ -267,7 +267,8 @@ import VirtCore
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
-        let coords = route.line.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
+        let line = route.line
+        let coords = line.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
         let width = RouteStyle.lineWidth(forPictureWidth: size.width)
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             if let base {
@@ -276,18 +277,25 @@ import VirtCore
                 UIColor(virtHex: dark ? Brand.surface : RouteStyle.lightPage).setFill()
                 ctx.fill(CGRect(origin: .zero, size: size))
             }
-            let path = UIBezierPath()
-            for (i, c) in coords.enumerated() {
-                let p = point(c)
-                if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+            // each pass over the ones before it, its edge under its line (RouteLines draws the maps the same way)
+            for pass in RouteLine.passes(line).coordinates {
+                let path = UIBezierPath()
+                for (i, c) in pass.enumerated() {
+                    let p = point(c)
+                    if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                }
+                path.lineJoinStyle = .round
+                path.lineCapStyle = .butt
+                path.lineWidth = RouteStyle.edgedWidth(width)
+                RouteStyle.ring(dark: dark).setStroke()
+                path.stroke()
+                path.lineCapStyle = .round
+                path.lineWidth = width
+                RouteStyle.lineColor(unit: 1, dark: dark).setStroke()
+                path.stroke()
             }
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
-            path.lineWidth = width
-            RouteStyle.lineColor(unit: 1, dark: dark).setStroke()
-            path.stroke()
             // a small plain dot at each end, sized to the line
-            let d = width * 2.4
+            let d = width * 3
             for c in [coords.first, coords.last].compactMap({ $0 }) {
                 let p = point(c)
                 let dot = UIBezierPath(ovalIn: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d))

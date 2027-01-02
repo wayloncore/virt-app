@@ -11,6 +11,8 @@ import VirtCore
     @Published private(set) var board: WalkBoard?
     /// The route so far, smoothed for drawing (VirtCore's RouteLine).
     @Published private(set) var line: [CLLocationCoordinate2D] = []
+    /// The same line as its passes, as it's drawn (RouteLine.passes).
+    @Published private(set) var passes: [[CLLocationCoordinate2D]] = []
     /// Goes up with each update from a fix (the map follows on it).
     @Published private(set) var tick = 0
     /// The live map is on the screen (the shell says). Without it nothing here is worked out on a fix.
@@ -36,7 +38,9 @@ import VirtCore
     func update(board: WalkBoard?, route: [[Double]]) {
         guard let b = board else { return clear() }
         updatedAt = Date()
-        line = RouteLine.drawn(route).map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
+        let drawn = RouteLine.drawn(route)
+        line = drawn.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
+        passes = RouteLine.passes(drawn).coordinates
         self.board = b
         here = (b.lastRaw ?? b.anchor).map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
         tick += 1
@@ -46,6 +50,7 @@ import VirtCore
         board = nil
         here = nil
         line = []
+        passes = []
         updatedAt = nil
         whole = false
         sheetOpen = false
@@ -157,10 +162,7 @@ struct WalkMapScreen: View {
 
     private var map: some View {
         Map(position: $position, interactionModes: [.pan, .zoom]) {
-            if live.line.count >= 2 {
-                MapPolyline(coordinates: live.line)
-                    .stroke(RouteStyle.line(dark: dark), style: StrokeStyle(lineWidth: RouteStyle.lineWidth, lineCap: .round, lineJoin: .round))
-            }
+            RouteLines(passes: live.passes, dark: dark)
             if let s = live.line.first, live.line.count >= 2 {
                 Annotation("Start", coordinate: s, anchor: .center) { EndDot(dark: dark) }
                     .annotationTitles(.hidden)
@@ -538,13 +540,16 @@ struct RouteMapScreen: View {
     let route: KeptRoute
     let done: () -> Void
     private let pts: [CLLocationCoordinate2D]
+    private let passes: [[CLLocationCoordinate2D]]
     @Environment(\.colorScheme) private var scheme
     @State private var position: MapCameraPosition = .automatic
 
     init(route: KeptRoute, done: @escaping () -> Void) {
         self.route = route
         self.done = done
-        pts = route.line.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
+        let line = route.line
+        pts = line.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
+        passes = RouteLine.passes(line).coordinates
     }
 
     private var dark: Bool { scheme == .dark }
@@ -553,10 +558,7 @@ struct RouteMapScreen: View {
         let theme = WalkTheme(dark: dark)
         ZStack(alignment: .topTrailing) {
             Map(position: $position, interactionModes: [.pan, .zoom]) {
-                if pts.count >= 2 {
-                    MapPolyline(coordinates: pts)
-                        .stroke(RouteStyle.line(dark: dark), style: StrokeStyle(lineWidth: RouteStyle.lineWidth, lineCap: .round, lineJoin: .round))
-                }
+                RouteLines(passes: passes, dark: dark)
                 if let s = pts.first {
                     Annotation("Start", coordinate: s, anchor: .center) { EndDot(dark: dark) }.annotationTitles(.hidden)
                 }
