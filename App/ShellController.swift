@@ -393,7 +393,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         // and `push` on the friends' door, never a guest's page or the studio door's (VirtCore's PushPlan.tellsPage)
         ucc.addUserScript(WKUserScript(source: PageStart.script(build: BundleStore.shared.build, prefs: prefs,
                                                                          scan: ScanPlan.tellsPage(canScan: ScanSupport.canScan, guest: guest),
-                                                                         push: PushPlan.tellsPage(door: door, guest: guest)),
+                                                                         push: PushPlan.tellsPage(door: door, guest: guest),
+                                                                         sendMap: RouteShare.tellsPage(door: door, guest: guest)),
                                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let bundled = self.bundled
         // bundled: the page is told where its API is, and the session goes to the bundle's own page as well
@@ -1397,6 +1398,17 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         present(host, animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in self?.updateStatusLine() }
     }
 
+    /// The page's `walk.route.send` and `walk.route.get` (VirtCore's RouteShare; docs/walk-send-map.md): a sent walk's map,
+    /// for someone signed in on the friends' door. The page hears one word, only while the same person is still on it.
+    func routeShareAsked(_ m: RouteShareMessage) {
+        guard RouteShare.tellsPage(door: door, guest: guest), doorsHost == nil, let s = friendSession else { return }
+        RouteCourier.shared.ask(m, session: s, now: { [weak self] in self?.friendSession }) { [weak self] answer in
+            guard let self, self.friendSession?.token == s.token, self.doorsHost == nil else { return }
+            self.web.evaluateJavaScript(answer.script) { _, _ in }
+            self.updateStatusLine()
+        }
+    }
+
     /// The phone's own setting; the test build's VIRT_WALK_THEME (light or dark) stands in for it, for screenshots.
     private static var walkTheme: UIUserInterfaceStyle {
         #if DEBUG
@@ -1911,6 +1923,12 @@ final class BridgeHandler: NSObject, WKScriptMessageHandler {
         // the page's answer about what isn't saved yet (docs/unsent-2026-12.md): for the question Virt asked, nothing else
         if UnsentAsk.isAnswer(object: body) {
             if let a = UnsentAsk.answer(object: body) { shell.answerUnsent(id: a.id, a.unsent) }
+            return
+        }
+        // a sent walk's map (docs/walk-send-map.md): before the walk's own messages, whose types start the same
+        if RouteShareMessage.isMessage(object: body) {
+            if let m = RouteShareMessage.decode(object: body) { shell.routeShareAsked(m) }
+            shell.pagePosted()
             return
         }
         // a walk (docs/walk-bridge.md): never the timer's path

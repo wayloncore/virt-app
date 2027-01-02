@@ -2033,6 +2033,38 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(waitStatus(app, contains: "routes kept 0 finished 0"), status(app))
     }
 
+    /// A sent walk's map (docs/walk-send-map.md), the test build's stand-in server in between: the page asks for a saved
+    /// walk's route to be sent, then (as the friend) for the one that came with the item. It's kept under the friend's
+    /// walk's id, its picture loads, the server's copy is gone, and it's never sent on.
+    func testASentWalksMapGoesAndComesBack() {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "km").replacingOccurrences(of: "__THEME__", with: "dark")
+        let app = launch(env: ["VIRT_TEST_HTML": page, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789", "VIRT_WALK_SPEED": "6.9", "VIRT_WALK_THEME": "dark"],
+                         args: ["-uitest-door-friend", "-uitest-bundle", "-uitest-walk"])
+        let web = app.webViews["studio"]
+        XCTAssertTrue(pageUp(app), status(app))
+        XCTAssertTrue(web.staticTexts["sendmap: yes"].exists, "kineticApp.walkSendMap")
+        web.buttons["Get map"].tap()
+        XCTAssertTrue(web.staticTexts["route: get gone"].waitForExistence(timeout: 10), "nothing sent yet: \(status(app))")
+        web.buttons["Start walk or run"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        sleep(12)
+        finishOnTheMap(app)
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        web.buttons["Save walk"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "routes kept 1 finished 0"), status(app))
+        web.buttons["Send map"].tap()
+        XCTAssertTrue(web.staticTexts["route: send sent"].waitForExistence(timeout: 10), status(app))
+        web.buttons["Get map"].tap()
+        XCTAssertTrue(web.staticTexts["route: get stored"].waitForExistence(timeout: 10), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "routes kept 2 finished 0"), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "map sent 1 got 1 done 1"), status(app))
+        XCTAssertTrue(web.staticTexts["received: loaded"].waitForExistence(timeout: 30), "the friend's picture: \(status(app))")
+        sleep(1)
+        shot("walk-send-map-received")
+        web.buttons["Send on"].tap()
+        XCTAssertTrue(web.staticTexts["route: send none"].waitForExistence(timeout: 10), "a friend's route is never sent on: \(status(app))")
+    }
+
     /// The same screen with the phone in Light (VIRT_WALK_THEME stands in for the setting), on the website path
     /// (Tyler's test door), miles: live and paused screenshots, and whether the picture loads when Training comes from
     /// the website instead of the bundle (WebKit may refuse another scheme on an https page; the page then shows its
@@ -2409,6 +2441,12 @@ final class VirtUITests: XCTestCase {
     <p><button onclick="rest()" style="font-size: 17px">Start rest</button>
     <button onclick="finRest()" style="font-size: 17px">Finish rest</button>
     <button onclick="openWorkout()" style="font-size: 17px">Open workout</button></p>
+    <p><button onclick="route('send', keptId)" style="font-size: 17px">Send map</button>
+    <button onclick="route('get', theirs)" style="font-size: 17px">Get map</button>
+    <button onclick="route('send', theirs)" style="font-size: 17px">Send on</button></p>
+    <p id="sendmap">sendmap: no</p>
+    <p id="route">route: none</p>
+    <p id="received">received: none</p>
     <p id="state">walk: none</p>
     <p id="splits">splits: none</p>
     <p id="final">final: none</p>
@@ -2430,6 +2468,18 @@ final class VirtUITests: XCTestCase {
     post({ type: 'ready' });
     post({ type: 'set.next', next: null });
     let walkId = '', keptId = '', rs = 0, workout = false;
+    const item = 'abcdefgh2345', theirs = 'walk-from-' + item;
+    text('sendmap', (window.kineticApp || {}).walkSendMap === true ? 'sendmap: yes' : 'sendmap: no');
+    function route(op, id) { text('route', 'route: none'); post({ type: 'walk.route.' + op, id, item }); }
+    addEventListener('kinetic:walk-route', (e) => {
+      const d = e.detail || {};
+      text('route', 'route: ' + d.op + ' ' + d.state);
+      if (d.state !== 'stored') return;
+      const t = document.getElementById('thumb');
+      t.onload = () => text('received', 'received: loaded');
+      t.onerror = () => text('received', 'received: error');
+      t.src = 'virt-app://route/' + d.id + '.png?theme=' + theme + '&w=320&h=320';
+    });
     function start() {
       walkId = 'walk_' + Date.now();
       const m = { type: 'walk.start', id: walkId, title: 'Evening walk', unit,

@@ -2,7 +2,7 @@ import Foundation
 
 // Walks (Dec 2026, docs/next-native.md section 1; the bridge contract is docs/walk-bridge.md): GPS distance, moving
 // time, pace and steps, with the phone locked. These are the rules, plain values tested on Linux; the app's side is
-// App/Walks.swift and Engine. The route (the fixes) never leaves the phone: not on the bridge, not in `today`, not in
+// App/Walks.swift and Engine. The fixes stay on the phone (only a finished walk's line can be sent, to a friend: RouteShare.swift): not on the bridge, not in `today`, not in
 // the Live Activity, never in a log. Only numbers go to the page: meters, seconds, steps.
 
 /// One location fix, as Core Location gives it.

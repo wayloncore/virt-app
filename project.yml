@@ -81,7 +81,7 @@ targets:
         UIBackgroundModes: [audio, location]
         # walks: When In Use only (a walk always starts from a tap in Training); the route stays on the phone, kept there
         # after the walk for its map (walk or run, Dec 18, 2026); MapKit asks Apple for the map tiles on screen
-        NSLocationWhenInUseUsageDescription: "Virt uses your location only during a walk or run you start, to measure its distance and pace and draw your route on a map. Your route stays on this phone."
+        NSLocationWhenInUseUsageDescription: "Virt uses your location only during a walk or run you start, to measure its distance and pace and draw your route on a map. Your route stays on this phone unless you send a walk to a friend with its map."
         NSMotionUsageDescription: "Virt counts your steps during a walk you start."
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

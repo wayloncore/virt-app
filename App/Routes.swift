@@ -6,9 +6,10 @@ import VirtCore
 /// Walk or run's kept routes on this phone (Tyler, Dec 18, 2026; the rules are VirtCore's KeptRoutes.swift):
 /// Application Support/Walks/finished/<account mark>/ until the page says Save walk or Discard (or 24 hours pass),
 /// then kept/<account mark>/ until the walk is deleted in History or the account is deleted. Each route's pictures sit
-/// beside it and go with it. Written "until first unlock"; never logged, never sent, never in UserDefaults. Only the
+/// beside it and go with it. Written "until first unlock"; never logged, never in UserDefaults. Only the
 /// signed-in account's mark is ever read (`owner`), so another account on this phone never sees them; a sign-out keeps
-/// them under their mark.
+/// them under their mark. One thing sends a route: App/RouteShare.swift, when the person sends the walk to a friend with
+/// its map; one a friend sent comes in by `keepReceived`.
 @MainActor final class RouteStore {
     static let shared = RouteStore()
 
@@ -71,6 +72,15 @@ import VirtCore
             }
             note = fm.fileExists(atPath: to.appendingPathComponent(RoutePlan.fileName(id: id)).path) ? "kept" : "keep failed"
         }
+    }
+
+    /// A route a friend sent with their walk (docs/walk-send-map.md): kept under the signed-in account's mark like one of
+    /// their own. Never over a route already there.
+    func keepReceived(_ r: KeptRoute) -> Bool {
+        guard let mark = owner, let dir = folder(.kept, mark), find(r.id) == nil, let data = r.encoded() else { return false }
+        let ok = write(data, to: dir.appendingPathComponent(RoutePlan.fileName(id: r.id)))
+        note = ok ? "received" : "receive failed"
+        return ok
     }
 
     /// Discard (finished or kept) and History's delete: the route and its pictures go.
