@@ -10,8 +10,6 @@ import VirtCore
     static let shared = TogetherCourier()
 
     private(set) var busy = false
-    /// Something changed (a pause, the finish) while an ask was on its way: asked again right after.
-    var again = false
     private let testing: Bool
     private var sent = 0
     private var last = "none"
@@ -42,7 +40,6 @@ import VirtCore
     }
 
     func stop(_ body: Data, session: FriendSession) {
-        again = false
         let background = UIApplication.shared.beginBackgroundTask(withName: "virt.walk.together.stop")
         Task { @MainActor in
             // once more if it didn't go; after that the server ends it on its own

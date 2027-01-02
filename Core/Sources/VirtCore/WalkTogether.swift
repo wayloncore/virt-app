@@ -77,8 +77,9 @@ public struct WalkTogether: Codable, Equatable, Sendable {
     /// When the friend's phone last said anything, on this phone's clock.
     public private(set) var saidAt: Date?
     public private(set) var declinedAt: Date?
-    /// The last time it was asked, and the server has this walk's end.
+    /// The last time it was asked, with this walk running, paused or stopped; and whether the server has this walk's end.
     public private(set) var askedAt: Date?
+    public private(set) var said: WalkState?
     public private(set) var told: Bool
     public private(set) var ready: Bool
 
@@ -107,12 +108,11 @@ public struct WalkTogether: Codable, Equatable, Sendable {
         }
     }
 
-    /// Time to ask? `now` beats the clock for a pause, a resume and the finish (`changed`). Never two at once: the app's
+    /// Time to ask? A pause, a resume and the finish go at once; the rest by the clock. Never two at once: the app's
     /// courier sees to that.
-    public func due(now: Date, front: Bool, changed: Bool, ended: Bool) -> Bool {
-        guard going(ended: ended) else { return false }
-        if changed { return true }
-        guard let at = askedAt else { return true }
+    public func due(now: Date, front: Bool, state: WalkState) -> Bool {
+        guard going(ended: state == .stopped) else { return false }
+        guard let at = askedAt, let said, said == state else { return true }
         let since = now.timeIntervalSince(at)
         return since < 0 || since >= (front ? Self.frontEvery : Self.awayEvery)
     }
@@ -121,6 +121,7 @@ public struct WalkTogether: Codable, Equatable, Sendable {
     /// yes. Before that, nothing of this walk but its end (which ends the invite).
     public mutating func ask(_ w: WalkBoard, now: Date) -> Data? {
         askedAt = now
+        said = w.state
         var d: [String: Any] = ["id": room]
         let ended = w.state == .stopped
         if phase == .on || ended { d["state"] = ended ? "finished" : w.state == .paused ? "paused" : "walking" }

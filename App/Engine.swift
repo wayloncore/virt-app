@@ -1137,7 +1137,7 @@ extension Engine {
         sendWalkEvent()
         armWalkEvents()
         // a pause, a resume or the finish goes to the friend at once
-        togetherTick(changed: true)
+        togetherTick()
     }
 
     /// The walk's gone (saved, discarded, unanswered for a day, signed out): the sensors stop, the file goes, the activity ends.
@@ -1204,14 +1204,10 @@ extension Engine {
 
     /// Asks when it's due (WalkTogether.due): every 15 seconds with Virt in front, about once a minute locked or away, and
     /// at once for a pause, a resume and the finish. Nothing at all without a friend on this walk.
-    func togetherTick(changed: Bool = false) {
+    func togetherTick() {
         guard var t = together, let w = walk, t.walk == w.id, let s = page?.togetherSession else { return }
         let now = Date(), ended = w.state == .stopped
-        guard !TogetherCourier.shared.busy else {
-            if changed { TogetherCourier.shared.again = true }
-            return
-        }
-        guard t.due(now: now, front: UIApplication.shared.applicationState == .active, changed: changed, ended: ended),
+        guard !TogetherCourier.shared.busy, t.due(now: now, front: UIApplication.shared.applicationState == .active, state: w.state),
               let body = t.ask(w, now: now) else { return }
         together = t
         TogetherCourier.shared.live(body, session: s) { [weak self] status, data in
@@ -1224,10 +1220,8 @@ extension Engine {
             self.togetherChanged()
             // the page hears a yes, a finish or an end now rather than with its next word
             if t.heard.state != was.state || ended { self.sendWalkEvent() }
-            if TogetherCourier.shared.again {
-                TogetherCourier.shared.again = false
-                self.togetherTick(changed: true)
-            }
+            // a pause or the finish pressed while this was on its way goes right after it
+            self.togetherTick()
         }
     }
 
