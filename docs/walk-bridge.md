@@ -265,5 +265,44 @@ reads as a clock under "TIME" (24:18, 1:04:18 past an hour; no "min" or "sec" un
 as it ticks. On Finish the walk ends at once, the map zooms out to the whole route (just shows it with Reduce Motion)
 and holds it about a second, then the page's summary shows through.
 
+### Walking together (Jan 1, 2027; the website's switch `training-walk-together`, off until Tyler approves it)
+
+Tyler: "Just time and distance." Two friends who both said yes each see the other's time and distance on their own live
+walk. **Never a place**: no route, map or dot of the friend, ever. Nothing here does anything until the page says who a walk
+is with. The rules are VirtCore's `WalkTogether.swift` (`WalkTogetherTests`), the app's side `App/WalkTogether.swift` (the
+one place that sends) and the Engine's "Walking together"; the website's half is its docs/virt/friends.md.
+
+- **`window.kineticApp.walkTogether === true`** on the friends' door for someone signed in, never a guest.
+- **Page → app**: `{ type: 'walk.together', id, room, name, joined, ready }` after `walk.start`, and again when something in it
+  changes or the page reloads. `id`: the walk's. `room`: 8 to 24 of `a-z0-9`; `''` ends it. `name`: a first name, cut to 20.
+  `joined`: they said yes already. `ready`: the server has the invite (or this phone's yes); until then the line shows
+  ("Inviting", "Joining") and nothing is asked. Anything else is ignored. One that comes while iOS still asks about
+  location is held until the walk starts.
+- **App → server**: `POST https://app.virtstrength.com/live/train/walk-together/live` with the session, that host only, no
+  redirect, nothing logged: `{ id: room }` while invited; `{ id, state, seconds, meters }` once they said yes, `state`
+  `walking`, `paused` or `finished`. The answer is the friend's same three, with `ago` (seconds since their phone spoke, by
+  the server's clock) and `startedAt`. **This is new, and pending Tyler's approval with the switch**: until now nothing about
+  a walk left except through the page (or a map he sends).
+- **How often**: about every 15 seconds with Virt in front, about once a minute locked or away (carried by the location
+  updates that already keep Virt running: no timer, no push, no background mode of its own), and at once for a pause, a
+  resume and the finish. One at a time. It stops when either one finishes (this walk's own end is still told, once), at
+  Stop sharing, and when the server says it's over. A failed ask changes nothing and is asked again when next due.
+- **The friend's line** under the numbers on Small, and their time, distance and average with the numbers Open: Invited, the
+  distance, Paused, "3 min ago" (dimmed: a walking friend not heard from for two and a half minutes), Finished, "Can't this
+  time" (ten seconds, then it goes). An older Virt on the other side says nothing of its numbers: "Walking". Never ahead or
+  behind. "Stop sharing with Sam" is at the foot of Open; the walk goes on. Someone who stopped, unfriended or blocked
+  looks the same: the line goes, and nothing says why.
+- **Small is about 20 percent of the screen instead of 15**, only while there's a friend's line, still one of exactly two
+  positions (pending Tyler's approval with the switch).
+- **App → page**: `kinetic:walk` carries `friend: { state, seconds?, meters? }`, `state` `invited`, `walking`, `paused`,
+  `finished` or `over`.
+- **Kept**: in the walk's own file (`together`, added, optional), for a relaunch, and gone with it. Not on the Lock Screen.
+- **The walk never waits for any of this**, and nothing about it can end, pause or change the walk.
+- **Privacy manifest**: unchanged. Time and distance sent for a friend are Fitness, already declared (linked, App
+  Functionality, not tracking).
+- The test build never asks the network: `VIRT_TOGETHER` is the stand-in friend (`invited`, `declined`, `walking`, `paused`,
+  `quiet`, `finished`, `older`), `VIRT_TOGETHER_AFTER` how many seconds they stay invited, `VIRT_WALK_AT` where the made-up
+  walk starts. The status line says `together asks <n> last <what was sent> line <the line's word>`.
+
 ### What follows the phone's Light or Dark setting
 The live map and the full-screen map (native), and the picture by its `theme`. Nothing else in Virt changes theme.
