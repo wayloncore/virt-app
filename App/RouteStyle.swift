@@ -11,7 +11,8 @@ import VirtCore
 /// `lineColor(unit:dark:)` is still the one place to change if miles are ever told apart.
 enum RouteStyle {
     /// The line's width in points on the live and full-screen maps.
-    static let lineWidth: CGFloat = 4
+    /// 3 since Jan 1, 2027 (Tyler: a thinner line is fine; passes side by side read apart more easily); 4 before, 5 at first.
+    static let lineWidth: CGFloat = 3
     /// The thin edge on each side of the line, in the dots' ring color, as a share of the line's width.
     static let edge: CGFloat = 0.2
     static func edgedWidth(_ line: CGFloat) -> CGFloat { line * (1 + 2 * edge) }
