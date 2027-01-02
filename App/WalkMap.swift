@@ -419,7 +419,8 @@ struct WalkMapScreen: View {
             pauseButton
             if friendLine, let t = live.with { FriendNumbers(with: t, now: now, unit: unit, theme: theme) }
             if let b { details(b, now: now) }
-            if friendLine, let t = live.with, t.phase != .declined {
+            // (not once they've finished: nothing is shared any more)
+            if friendLine, let t = live.with, t.going(ended: false) || !t.ready {
                 Button(action: stopSharing) {
                     Text("Stop sharing with \(t.name)").font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(theme.units)

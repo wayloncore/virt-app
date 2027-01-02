@@ -2098,8 +2098,10 @@ final class VirtUITests: XCTestCase {
         sleep(1)
         shot("together-open-dark")
         let stop = element(app, "walk-stop-sharing")
-        XCTAssertTrue(stop.exists && stop.isHittable, "Stop sharing is on the screen")
-        stop.tap()
+        XCTAssertTrue(stop.exists, "Stop sharing is there")
+        XCTAssertLessThan(stop.frame.maxY, app.frame.maxY - 20, "and on the screen")
+        // by its place: the test build's see-through status line lies over the foot of the sheet, so XCTest won't call it hittable
+        tapEdge(stop, x: 0.15, y: 0.5)
         XCTAssertTrue(waitStatus(app, contains: "line none"), status(app))
         XCTAssertFalse(element(app, "walk-friend-numbers").exists)
         XCTAssertTrue(status(app).contains("walk running"), "the walk goes on: \(status(app))")
