@@ -11,10 +11,11 @@ import VirtCore
 /// `lineColor(unit:dark:)` is still the one place to change if miles are ever told apart.
 enum RouteStyle {
     /// The line's width in points on the live and full-screen maps.
-    static let lineWidth: CGFloat = 4
+    static let old = ProcessInfo.processInfo.arguments.contains("-old-look")
+    static let lineWidth: CGFloat = old ? 5 : 4
     /// The thin edge on each side of the line, in the dots' ring color, as a share of the line's width.
     static let edge: CGFloat = 0.2
-    static func edgedWidth(_ line: CGFloat) -> CGFloat { line * (1 + 2 * edge) }
+    static func edgedWidth(_ line: CGFloat) -> CGFloat { old ? 0.1 : line * (1 + 2 * edge) }
     /// The end dots' and the position dot's size, in points.
     static let endDot: CGFloat = 12
     static let positionDot: CGFloat = 18
@@ -31,7 +32,7 @@ enum RouteStyle {
     static func ring(dark: Bool) -> UIColor { dark ? UIColor(virtHex: Brand.page) : .white }
 
     /// The picture's line: thinner for a small picture (History's rows ask for 320 pixels), up to the maps' own width.
-    static func lineWidth(forPictureWidth points: CGFloat) -> CGFloat { min(lineWidth, max(2, points / 75)) }
+    static func lineWidth(forPictureWidth points: CGFloat) -> CGFloat { min(lineWidth, max(old ? 2.5 : 2, points / (old ? 60 : 75))) }
 
     /// The light tone's dark gold (3.8:1 on the light map; the designer's contrast table).
     static let darkGold: UInt32 = 0xA8691A

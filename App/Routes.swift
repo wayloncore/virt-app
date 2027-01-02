@@ -295,7 +295,7 @@ import VirtCore
                 path.stroke()
             }
             // a small plain dot at each end, sized to the line
-            let d = width * 3
+            let d = width * (RouteStyle.old ? 2.4 : 3)
             for c in [coords.first, coords.last].compactMap({ $0 }) {
                 let p = point(c)
                 let dot = UIBezierPath(ovalIn: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d))
