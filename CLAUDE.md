@@ -311,6 +311,15 @@ own line, and earlier marks' routes move under it, `marksBefore`, `RouteStore.ad
 History's rows) by the bundle's scheme handler (its `train` host untouched); `walk.map` shows it full screen. An older page's walk (no `unit`) is exactly as before. The test build's `VIRT_WALK_THEME` (light or dark)
 stands in for the phone's setting; the status line says `units <n>`, `routes kept <n> finished <n>`, `pictures
 <served>/<refused>` and `walkmap up|down`, and goes see-through over the map (still readable by the UI tests).
+Walking together (Tyler, Jan 1, 2027: "Just time and distance"; `docs/walk-bridge.md`, "Walking together"; VirtCore's
+`WalkTogether.swift`, `WalkTogetherTests`; the app's `App/WalkTogether.swift`, `TogetherCourier`): Virt sets
+`kineticApp.walkTogether = true` on the friends' door, never a guest. The page posts `walk.together { id, room, name,
+joined, ready }`; the live walk then shows the friend's one line under the numbers (`FriendLine`; `FriendNumbers` with the
+sheet open, and Stop sharing), and `kinetic:walk` carries `friend`. Asked every 15 s in front and about once a minute
+locked, carried by the walk's own location updates; at once for a pause, a resume and the finish. Kept as `together` in
+the walk's file (added, optional). **Pending Tyler's approval with the website's switch**: this sending, and the sheet's
+Small at about 20 percent of the screen (`friendShare`) instead of 15 on a walk with a friend, still exactly two
+positions. The walk never waits for it or changes because of it.
 Fasting (Tyler, Dec 15, 2026; `docs/fasting-2026-12.md`; VirtCore's `Fasting.swift`, `FastingTests`; the app's
 `App/Fasting.swift`): Virt sets `kineticApp.fasting = true` before every load, and the page posts `{ type: 'fasting',
 now: { start, end } | null, next: { start, end } | null, later?: [{ start, end }], alerts: [{ id, at, title, body }] }`
@@ -662,6 +671,10 @@ the same contract in its docs/kinetic/bridge.md). All additive:
 - **Health data never reaches any AI.** No AI anywhere in Virt. Nothing about workouts leaves the phone except to the
   studio itself (or, for a friend, app.virtstrength.com; once, hidden, train.time2play.live), through the web view.
   No analytics, no third-party SDKs.
+  - **One exception, built and pending Tyler's approval with the website's switch `training-walk-together`** (Jan 1, 2027):
+    on a walk or run with a friend, while both said yes, the app itself sends that walk's time, distance and walking,
+    paused or finished to app.virtstrength.com and reads the friend's (App/WalkTogether.swift). Never a place, steps or a
+    route. With the switch off the page never says who a walk is with, and nothing is sent.
 - **Nothing from the camera is kept or sent** (Dec 17, 2026): the scanner hands on only a friend's code's checked path,
   to the page that asked.
 - **No silent pushes** (Dec 18, 2026): no remote-notification background mode, no `didReceiveRemoteNotification`. The

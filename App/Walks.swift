@@ -150,7 +150,10 @@ final class WalkTracker: NSObject, CLLocationManagerDelegate {
         let t = Date().timeIntervalSince(fixtureStart)
         // -uitest-walk-rough stands in for Precise Location off: iOS's rough area only
         let rough = !precise
-        let fix = WalkFix(latitude: 37.3349 + speed * t / 111_195.08, longitude: -122.0090, accuracy: rough ? 1_500 : 5, at: Date(),
+        // VIRT_WALK_AT ("lat,lon") starts it somewhere else, for pictures with no real place in them
+        let at = (ProcessInfo.processInfo.environment["VIRT_WALK_AT"] ?? "").split(separator: ",").compactMap { Double($0) }
+        let (lat, lon) = at.count == 2 ? (at[0], at[1]) : (37.3349, -122.0090)
+        let fix = WalkFix(latitude: lat + speed * t / 111_195.08, longitude: lon, accuracy: rough ? 1_500 : 5, at: Date(),
                           speed: speed, speedAccuracy: 0.5, course: 0)
         let steps = Int(t * 2)
         Task { @MainActor in
@@ -209,6 +212,8 @@ enum WalkStore {
         /// [latitude, longitude, epoch seconds, meters so far] for each fix the distance was measured from (builds up
         /// to 122 wrote three numbers, for every fix the board kept).
         var route: [[Double]]
+        /// Who it's with, live (Jan 1, 2027; VirtCore's WalkTogether). Added, optional: the build before reads the rest.
+        var together: WalkTogether?
     }
 
     static let maxPoints = 20_000

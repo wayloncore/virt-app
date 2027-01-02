@@ -20,13 +20,16 @@ import WidgetKit
     func showWalkMap()
     func hideWalkMap()
     func showRouteMap(id: String)
+    /// Walking together (Jan 1, 2027): whoever is signed in on the friends' door, for the one thing the app itself sends.
+    var togetherSession: FriendSession? { get }
 }
 
 /// The native side of Training: it hears the page's messages, keeps the timer state (VirtCore's TimerBoard), and
 /// turns it into the four things the web can't do well: the zero sound with the phone locked (the sound keeper), the Live
 /// Activity, the screen kept awake, and the chime and buzz while the app is open.
 ///
-/// Nothing here leaves the phone. No server, no analytics, no AI.
+/// Nothing here leaves the phone, with one exception, pending Tyler's approval with the website's switch: a walk with a
+/// friend, while both said yes, sends its time, distance and state (App/WalkTogether.swift). No analytics, no AI.
 @MainActor final class Engine {
     static let shared = Engine()
 
@@ -57,6 +60,10 @@ import WidgetKit
     var walkAsk = WalkAsk()
     var walkWaiting: (id: String, title: String?, options: WalkStartOptions)?
     let walkTracker = WalkTracker()
+    /// Who the walk is with, live (Jan 1, 2027; VirtCore's WalkTogether): only once the page says so.
+    var together: WalkTogether?
+    /// Said for a walk still waiting for iOS's answer about location.
+    var togetherHeld: TogetherMessage?
     var walkFixesSinceSave = 0
     /// When the walk file was last written: at least every 5 s while fixes come in with Virt
     /// in front, 15 s with it away (a kill loses at most that much, and the straight line over the gap is added back).
@@ -746,6 +753,7 @@ import WidgetKit
         parts.append("units \(walk?.fullUnits ?? 0)")
         parts.append(RouteStore.shared.status)
         parts.append(RouteCourier.shared.status)
+        parts.append(TogetherCourier.shared.status + " line " + (together?.line(now: Date()).map { $0.word.isEmpty ? "numbers" : $0.word } ?? "none"))
         parts.append("pictures \(RoutePictures.shared.served)/\(RoutePictures.shared.refused)")
         #if DEBUG
         parts.append("locked-read \(LockedRead.summary)")
@@ -903,6 +911,8 @@ extension Engine {
     }
 
     func walkFixes(_ fixes: [WalkFix]) {
+        // with the phone locked, fixes are what keeps Virt running: the friend's numbers ride on them (at most once a minute)
+        defer { togetherTick() }
         guard var w = walk, w.active else { return }
         let now = Date()
         let units = w.fullUnits
@@ -931,7 +941,7 @@ extension Engine {
         if kept > 0, walkSavedAt.map({ now.timeIntervalSince($0) >= (front ? 5 : 15) }) ?? true {
             walkFixesSinceSave = 0
             walkSavedAt = now
-            WalkStore.save(WalkStore.File(board: w, route: walkRoute))
+            WalkStore.save(WalkStore.File(board: w, route: walkRoute, together: together))
             onChange?()
         }
         if kept > 0, front { WalkLive.shared.moved(board: w, route: walkRoute, now: now) }
@@ -958,6 +968,10 @@ extension Engine {
         walkChanged(now: now, save: true)
         // a walk-or-run page (it sent `unit`): the native map over the page, at once
         if walk?.walkOrRun == true { page?.showWalkMap() }
+        if let m = togetherHeld {
+            togetherHeld = nil
+            togetherAsked(m)
+        }
     }
 
     /// What iOS says about location now: its answer to the question, a change in Settings, or a fresh read as Virt
@@ -1100,6 +1114,7 @@ extension Engine {
     func sendWalk(_ e: WalkEvent) {
         var e = e
         if walkRough { e.precise = false }
+        if let t = together, t.walk == e.id { e.friend = t.heard }
         page?.send(page: .walk(e))
     }
 
@@ -1115,12 +1130,14 @@ extension Engine {
 
     /// After a change: kept on the phone (when `save`), the Live Activity, the live map, the page.
     func walkChanged(now: Date, save: Bool) {
-        if save, let w = walk { WalkStore.save(WalkStore.File(board: w, route: walkRoute)) }
+        if save, let w = walk { WalkStore.save(WalkStore.File(board: w, route: walkRoute, together: together)) }
         if let w = walk, w.active { walkTracker.rest(w.state == .paused) }
         refresh()
         WalkLive.shared.update(board: walk, route: walkRoute)
         sendWalkEvent()
         armWalkEvents()
+        // a pause, a resume or the finish goes to the friend at once
+        togetherTick()
     }
 
     /// The walk's gone (saved, discarded, unanswered for a day, signed out): the sensors stop, the file goes, the activity ends.
@@ -1129,6 +1146,9 @@ extension Engine {
         walkTracker.stop()
         WalkStore.delete()
         walk = nil
+        together = nil
+        togetherHeld = nil
+        WalkLive.shared.with = nil
         walkRoute = []
         walkRouteKept = nil
         walkEndedAway = false
@@ -1156,10 +1176,70 @@ extension Engine {
                     return
                 }
                 Engine.shared.walkEventTicks += 1
+                Engine.shared.togetherTick()
                 if WalkLive.shared.shown, Engine.shared.walkEventTicks % 5 != 0 { return }
                 if UIApplication.shared.applicationState == .active { Engine.shared.sendWalkEvent() }
             }
         }
+    }
+
+    // MARK: Walking together (Jan 1, 2027; docs/walk-bridge.md; the rules are VirtCore's WalkTogether)
+
+    /// The page says who this walk is with, or (an empty room) that it's with nobody after all.
+    func togetherAsked(_ m: TogetherMessage) {
+        guard let w = walk, w.id == m.id else {
+            if walkWaiting?.id == m.id { togetherHeld = m.room.isEmpty ? nil : m }
+            return
+        }
+        guard w.walkOrRun else { return }
+        if var t = together, t.walk == m.id, t.room == m.room {
+            t.again(m)
+            together = t
+        } else {
+            together = WalkTogether(m)
+        }
+        togetherChanged()
+        togetherTick()
+    }
+
+    /// Asks when it's due (WalkTogether.due): every 15 seconds with Virt in front, about once a minute locked or away, and
+    /// at once for a pause, a resume and the finish. Nothing at all without a friend on this walk.
+    func togetherTick() {
+        guard var t = together, let w = walk, t.walk == w.id, let s = page?.togetherSession else { return }
+        let now = Date(), ended = w.state == .stopped
+        guard !TogetherCourier.shared.busy, t.due(now: now, front: UIApplication.shared.applicationState == .active, state: w.state),
+              let body = t.ask(w, now: now) else { return }
+        together = t
+        TogetherCourier.shared.live(body, session: s) { [weak self] status, data in
+            guard let self, var t = self.together, t.walk == w.id, self.page?.togetherSession?.token == s.token else { return }
+            // stopped here while the answer was on its way: it stays stopped
+            guard t.phase != .over else { return }
+            let was = t.heard
+            t.take(status: status, body: data, now: Date(), ended: ended)
+            self.together = t
+            self.togetherChanged()
+            // the page hears a yes, a finish or an end now rather than with its next word
+            if t.heard.state != was.state || ended { self.sendWalkEvent() }
+            // a pause or the finish pressed while this was on its way goes right after it
+            self.togetherTick()
+        }
+    }
+
+    /// "Stop sharing with Sam": the line goes at once, and the server drops both people's numbers. The walk goes on.
+    func togetherStop() {
+        guard var t = together else { return }
+        let body = t.stopBody
+        t.stop()
+        together = t
+        togetherChanged()
+        sendWalkEvent()
+        if let body, let s = page?.togetherSession { TogetherCourier.shared.stop(body, session: s) }
+    }
+
+    private func togetherChanged() {
+        WalkLive.shared.with = together
+        if let w = walk { WalkStore.save(WalkStore.File(board: w, route: walkRoute, together: together)) }
+        onChange?()
     }
 
     func restoreWalk(now: Date) {
@@ -1167,6 +1247,8 @@ extension Engine {
         guard let w = WalkBoard.restored(f.board, now: now) else { return WalkStore.delete() }
         walk = w
         walkRoute = f.route
+        together = WalkTogether.restored(f.together, walk: w.id)
+        WalkLive.shared.with = together
         // finished before iOS ended Virt, and not answered yet: nothing to measure or draw, only the page to tell
         guard w.active else { return armWalkEvents() }
         walkMapAtLaunch = w.walkOrRun

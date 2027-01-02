@@ -2086,6 +2086,89 @@ final class VirtUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["route: send none"].waitForExistence(timeout: 10), "a friend's route is never sent on: \(status(app))")
     }
 
+    private func togetherApp(_ friend: String, theme: String, after: Int = 0) -> XCUIApplication {
+        let page = Self.walkOrRunPage.replacingOccurrences(of: "__UNIT__", with: "mi").replacingOccurrences(of: "__THEME__", with: theme)
+        let app = launch(env: ["VIRT_TEST_HTML": page, "VIRT_FRIEND_TOKEN": "uitestfriendsession0123456789", "VIRT_WALK_SPEED": "6.9", "VIRT_WALK_THEME": theme,
+                               // the open ocean: no real place in a picture
+                               "VIRT_WALK_AT": "1.0,-150.0",
+                               "VIRT_TOGETHER": friend, "VIRT_TOGETHER_AFTER": "\(after)"],
+                         args: ["-uitest-door-friend", "-uitest-bundle", "-uitest-walk"])
+        XCTAssertTrue(pageUp(app), status(app))
+        app.webViews["studio"].buttons["Walk with Sam"].tap()
+        XCTAssertTrue(waitStatus(app, contains: "walkmap up"), status(app))
+        return app
+    }
+
+    /// Walking together, live (docs/walk-bridge.md), the test build's stand-in friend in between: invited, then the
+    /// friend's line with the distance, opened with the time and the average, and Stop sharing, which ends the line and not
+    /// the walk. Still exactly two sheet states.
+    func testWalkingTogetherShowsTheFriendsNumbers() {
+        let app = togetherApp("walking", theme: "dark", after: 4)
+        let web = app.webViews["studio"]
+        let line = element(app, "walk-friend")
+        XCTAssertTrue(line.waitForExistence(timeout: 10), status(app))
+        XCTAssertTrue(line.label.hasPrefix("Sam, Invit"), line.label)
+        sleep(1)
+        shot("together-invited-dark")
+        // every 15 seconds with Virt in front
+        XCTAssertTrue(waitStatus(app, contains: "line numbers", 40), status(app))
+        XCTAssertEqual(line.label, "Sam, 22 minutes 6 seconds, 1.14 miles")
+        shot("together-small-dark")
+        element(app, "walk-sheet").tap()
+        XCTAssertTrue(element(app, "walk-friend-numbers").waitForExistence(timeout: 5))
+        sleep(1)
+        shot("together-open-dark")
+        let stop = element(app, "walk-stop-sharing")
+        XCTAssertTrue(stop.exists, "Stop sharing is there")
+        XCTAssertLessThan(stop.frame.maxY, app.frame.maxY - 20, "and on the screen")
+        // by its place: the test build's see-through status line lies over the foot of the sheet, so XCTest won't call it hittable
+        tapEdge(stop, x: 0.15, y: 0.5)
+        XCTAssertTrue(waitStatus(app, contains: "line none"), status(app))
+        XCTAssertFalse(element(app, "walk-friend-numbers").exists)
+        XCTAssertTrue(status(app).contains("walk running"), "the walk goes on: \(status(app))")
+        element(app, "walk-sheet").tap()
+        sleep(1)
+        XCTAssertFalse(line.exists)
+        shot("together-stopped-dark")
+        finishOnTheMap(app)
+        XCTAssertTrue(web.staticTexts["walk: finished"].waitForExistence(timeout: 10), status(app))
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        XCTAssertTrue(web.staticTexts["friend: {\"state\":\"over\"}"].waitForExistence(timeout: 5))
+    }
+
+    /// The friend finished first: said, this walk goes on, and the page hears their last numbers at the finish. In Light.
+    func testWalkingTogetherWhenTheFriendFinishesFirst() {
+        let app = togetherApp("finished", theme: "light")
+        let web = app.webViews["studio"]
+        XCTAssertTrue(web.staticTexts["together: yes"].exists, "kineticApp.walkTogether")
+        XCTAssertTrue(waitStatus(app, contains: "line Finished", 20), status(app))
+        sleep(1)
+        shot("together-finished-light")
+        element(app, "walk-sheet").tap()
+        sleep(1)
+        shot("together-open-light")
+        element(app, "walk-sheet").tap()
+        finishOnTheMap(app)
+        XCTAssertTrue(waitStatus(app, contains: "walkmap down"), status(app))
+        XCTAssertTrue(web.staticTexts["friend: {\"meters\":3235,\"seconds\":2310,\"state\":\"finished\"}"].waitForExistence(timeout: 10)
+                      || web.staticTexts["friend: {\"state\":\"finished\",\"seconds\":2310,\"meters\":3235}"].exists, status(app))
+    }
+
+    /// The other states, each a launch: paused, no word for 3 minutes, an older Virt, and no.
+    func testWalkingTogetherEveryOtherState() {
+        for (friend, word, theme) in [("paused", "Paused", "dark"), ("quiet", "3 min ago", "dark"), ("older", "Walking", "dark"), ("walking", "numbers", "light"), ("declined", "Can't this time", "dark")] {
+            let app = togetherApp(friend, theme: theme)
+            XCTAssertTrue(waitStatus(app, contains: "line \(word)", 20), "\(friend): \(status(app))")
+            shot("together-\(friend)-\(theme)")
+            if friend == "declined" {
+                sleep(12)
+                XCTAssertFalse(element(app, "walk-friend").exists, "then the line goes")
+                shot("together-declined-gone-dark")
+            }
+            app.terminate()
+        }
+    }
+
     /// The same screen with the phone in Light (VIRT_WALK_THEME stands in for the setting), on the website path
     /// (Tyler's test door), miles: live and paused screenshots, and whether the picture loads when Training comes from
     /// the website instead of the bundle (WebKit may refuse another scheme on an https page; the page then shows its
@@ -2465,6 +2548,9 @@ final class VirtUITests: XCTestCase {
     <p><button onclick="route('send', keptId)" style="font-size: 17px">Send map</button>
     <button onclick="route('get', theirs)" style="font-size: 17px">Get map</button>
     <button onclick="route('send', theirs)" style="font-size: 17px">Send on</button></p>
+    <p><button onclick="together()" style="font-size: 17px">Walk with Sam</button></p>
+    <p id="together">together: no</p>
+    <p id="friend">friend: none</p>
     <p id="sendmap">sendmap: no</p>
     <p id="route">route: none</p>
     <p id="received">received: none</p>
@@ -2508,6 +2594,14 @@ final class VirtUITests: XCTestCase {
       if (workout) { m.part = { title: 'Run', index: 2, of: 2 }; m.weekLine = 'Workout 12 min'; }
       post(m);
     }
+    text('together', (window.kineticApp || {}).walkTogether === true ? 'together: yes' : 'together: no');
+    // as Training does: the walk first, then who it's with, then again once the server has the invite
+    function together() {
+      start();
+      const m = { type: 'walk.together', id: walkId, room: 'abcdefgh2345', name: 'Sam', joined: false, ready: false };
+      post(m);
+      setTimeout(() => post({ ...m, ready: true }), 300);
+    }
     function show() { post({ type: 'walk.show' }); }
     function keep() { keptId = walkId; post({ type: 'walk.keep', id: walkId }); setTimeout(picture, 600); }
     function discard() { post({ type: 'walk.discard', id: walkId }); }
@@ -2538,6 +2632,7 @@ final class VirtUITests: XCTestCase {
     addEventListener('kinetic:walk', (e) => {
       const d = e.detail || {};
       text('state', 'walk: ' + d.state);
+      if (d.friend) text('friend', 'friend: ' + JSON.stringify(d.friend));
       if (d.splits) text('splits', 'splits: ' + d.splits.map((s) => s.n + ':' + s.seconds).join(',') || 'splits: none');
       if (d.state === 'finished') text('final', 'final: ' + (d.splits || []).length + ' splits, last ' + (d.last ? 'yes' : 'no') + ', route ' + d.route);
     });

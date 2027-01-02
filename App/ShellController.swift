@@ -394,7 +394,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         ucc.addUserScript(WKUserScript(source: PageStart.script(build: BundleStore.shared.build, prefs: prefs,
                                                                          scan: ScanPlan.tellsPage(canScan: ScanSupport.canScan, guest: guest),
                                                                          push: PushPlan.tellsPage(door: door, guest: guest),
-                                                                         sendMap: RouteShare.tellsPage(door: door, guest: guest)),
+                                                                         sendMap: RouteShare.tellsPage(door: door, guest: guest),
+                                                                         together: WalkTogether.tellsPage(door: door, guest: guest)),
                                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let bundled = self.bundled
         // bundled: the page is told where its API is, and the session goes to the bundle's own page as well
@@ -1353,7 +1354,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                                    minimize: { [weak self] in self?.hideWalkMap() },
                                    pause: { Engine.shared.walkFromMap(.pause) },
                                    resume: { Engine.shared.walkFromMap(.resume) },
-                                   finish: { [weak self] in self?.finishFromMap() })
+                                   finish: { [weak self] in self?.finishFromMap() },
+                                   stopSharing: { Engine.shared.togetherStop() })
         let host = UIHostingController(rootView: screen)
         host.overrideUserInterfaceStyle = Self.walkTheme
         host.view.backgroundColor = .clear
@@ -1429,6 +1431,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
             self.web.evaluateJavaScript(answer.script) { _, _ in }
             self.updateStatusLine()
         }
+    }
+
+    /// Walking together (Jan 1, 2027; VirtCore's WalkTogether): who's signed in on the friends' door, or nobody.
+    var togetherSession: FriendSession? {
+        WalkTogether.tellsPage(door: door, guest: guest) && doorsHost == nil ? friendSession : nil
     }
 
     /// The phone's own setting; the test build's VIRT_WALK_THEME (light or dark) stands in for it, for screenshots.
@@ -1950,6 +1957,12 @@ final class BridgeHandler: NSObject, WKScriptMessageHandler {
         // a sent walk's map (docs/walk-send-map.md): before the walk's own messages, whose types start the same
         if RouteShareMessage.isMessage(object: body) {
             if let m = RouteShareMessage.decode(object: body) { shell.routeShareAsked(m) }
+            shell.pagePosted()
+            return
+        }
+        // who a walk is with (docs/walk-bridge.md, "Walking together"): before the walk's own messages too
+        if TogetherMessage.isMessage(object: body) {
+            if let m = TogetherMessage.decode(object: body), shell.togetherSession != nil { Engine.shared.togetherAsked(m) }
             shell.pagePosted()
             return
         }

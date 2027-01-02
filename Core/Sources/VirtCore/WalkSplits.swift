@@ -190,6 +190,11 @@ public enum WalkWords {
         return [("\(sec)", "sec")]
     }
 
+    /// A time as a clock: "22:06", "1:04:18" from an hour on.
+    public static func clock(_ seconds: Int) -> String {
+        timeParts(seconds).enumerated().map { $0.offset == 0 || $0.element.value.count > 1 ? $0.element.value : "0\($0.element.value)" }.joined(separator: ":")
+    }
+
     /// The big distance: "1.12" (two decimals; one from 100 up).
     public static func distance(_ meters: Double, unit: WalkUnit) -> String {
         let v = (meters.isFinite ? max(0, meters) : 0) / unit.meters
