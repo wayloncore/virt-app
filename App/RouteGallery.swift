@@ -104,7 +104,7 @@ private struct RoutePictureList: View {
             if let i = images[key] { Image(uiImage: i) } else { Color.clear.frame(width: 100, height: 70) }
         }
         .task {
-            let r = RoutePicture.Request(id: "walk_gallery_\(name)", theme: dark ? .dark : .light, width: w, height: w * 2 / 3)
+            guard let r = RoutePicture.request(URL(string: "virt-app://route/walk_gallery_\(name).png?theme=\(dark ? "dark" : "light")&w=\(w)")) else { return }
             RoutePictures.shared.render(RouteGallery.route(name), r) { data, _ in
                 images[key] = data.flatMap { UIImage(data: $0, scale: max(2, UIScreen.main.scale)) }
             }
