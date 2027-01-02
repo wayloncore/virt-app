@@ -544,6 +544,8 @@ public struct WalkEvent: Codable, Equatable, Sendable {
     /// Added Dec 18, optional: false while Precise Location is off for Virt (iOS gives only a rough area, so distance
     /// can't be measured; the time still runs). Left out otherwise.
     public var precise: Bool?
+    /// Added Jan 1, 2027, optional: the friend this walk is with (WalkTogether.swift), only when the page said there is one.
+    public var friend: WalkFriend?
 
     public static func refused(id: String, state: String, reason: String, now: Date) -> WalkEvent {
         WalkEvent(id: id, state: state, startedAt: (now.timeIntervalSince1970 * 1000).rounded(), movingSeconds: 0, meters: 0,

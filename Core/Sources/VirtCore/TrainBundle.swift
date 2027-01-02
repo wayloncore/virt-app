@@ -392,12 +392,14 @@ public enum PageStart {
     /// the friends' door only, never a guest (`PushPlan.tellsPage`), left out otherwise.
     /// `sendMap` (Jan 1, 2027, RouteShare.swift): this Virt can send a walk's map to a friend and fetch one sent
     /// (`kineticApp.walkSendMap`); someone signed in on the friends' door only, left out otherwise.
+    /// `together` (Jan 1, 2027, WalkTogether.swift): this Virt shows a friend's time and distance on its walk screen and
+    /// keeps them going with the phone locked (`kineticApp.walkTogether`); the same people only. It does nothing by itself.
     public static func script(build: Int, prefs: AppPrefs? = nil, scan: Bool = false, push: Bool = false,
-                              sendMap: Bool = false) -> String {
+                              sendMap: Bool = false, together: Bool = false) -> String {
         let prefsLine = prefs.map { "\n    app.prefs = \($0.json);" } ?? ""
         let scanLine = scan ? "\n    app.scan = true;" : ""
         let pushLine = push ? "\n    app.push = true;" : ""
-        let mapLine = sendMap ? "\n    app.walkSendMap = true;" : ""
+        let mapLine = (sendMap ? "\n    app.walkSendMap = true;" : "") + (together ? "\n    app.walkTogether = true;" : "")
         return """
         (() => {
           try {

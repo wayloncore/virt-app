@@ -22,6 +22,8 @@ import VirtCore
     @Published var whole = false
     /// The sheet's state (Small or Open), kept for the walk across minimizing.
     @Published var sheetOpen = false
+    /// The friend this walk is with, live (Jan 1, 2027; VirtCore's WalkTogether), or nil: then the sheet is as it always was.
+    @Published var with: WalkTogether?
     /// Precise Location is off for Virt (Engine.walkPrecise).
     @Published var rough = false
     /// Where you are: the latest good fix as it came (the dot), while the line is the smoothed path the distance was
@@ -91,11 +93,16 @@ struct WalkMapScreen: View {
     let pause: () -> Void
     let resume: () -> Void
     let finish: () -> Void
+    /// "Stop sharing with Sam" (walking together): the walk goes on.
+    var stopSharing: () -> Void = {}
 
     /// A few blocks across: a small area around you, never the whole route, while it's live.
     static let liveDistance: Double = 550
     /// The sheet's two heights, as shares of the screen.
     static let smallShare: CGFloat = 0.15
+    /// Small with a friend's line under it (Jan 1, 2027; pending Tyler's approval with the website's switch): still one of
+    /// exactly two states. Only on a walk with a friend, for as long as the line is there.
+    static let friendShare: CGFloat = 0.20
     static let openShare: CGFloat = 0.80
 
     @Environment(\.colorScheme) private var scheme
@@ -114,12 +121,18 @@ struct WalkMapScreen: View {
     private var paused: Bool { live.board?.state == .paused }
     private var unit: WalkUnit { live.board?.unit ?? .mi }
     private var open: Bool { live.sheetOpen }
+    /// The friend's line is there (it goes ten seconds after "Can't this time", and at once when it's over).
+    private var friendLine: Bool {
+        guard let t = live.with else { return false }
+        return t.phase != .over && !(t.phase == .declined && lineGone)
+    }
+    @State private var lineGone = false
     private var settle: Animation? { reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.88) }
 
     var body: some View {
         GeometryReader { g in
             let full = g.size.height + g.safeAreaInsets.bottom
-            let small = max(96, full * Self.smallShare)
+            let small = friendLine ? max(150, full * Self.friendShare) : max(96, full * Self.smallShare)
             let tall = full * Self.openShare
             let shown = min(tall, max(small, (open ? tall : small) - drag))
             ZStack(alignment: .bottom) {
@@ -148,6 +161,12 @@ struct WalkMapScreen: View {
         .onChange(of: live.tick) { _, _ in follow(animated: true) }
         .onChange(of: position) { _, p in if p.positionedByUser { following = false } }
         .onChange(of: live.whole) { _, whole in if whole { showWhole() } }
+        .task(id: live.with?.phase) {
+            lineGone = false
+            guard live.with?.phase == .declined else { return }
+            try? await Task.sleep(for: .seconds(WalkTogether.declinedFor))
+            if !Task.isCancelled { withAnimation(settle) { lineGone = true } }
+        }
         .onAppear { follow(animated: false) }
         // Finish asks once, in a plain alert in the middle of the screen (Tyler, Dec 19: "When I hit finish another
         // thing popped up": the confirmation dialog on this whole screen was drawn by iOS 26 as a glass "Finish" pill
@@ -289,7 +308,14 @@ struct WalkMapScreen: View {
             toggleRow
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 Group {
-                    if open { openLayout(at: ctx.date) } else { smallLayout(at: ctx.date) }
+                    if open {
+                        openLayout(at: ctx.date)
+                    } else {
+                        VStack(spacing: 10) {
+                            smallLayout(at: ctx.date)
+                            if friendLine, let t = live.with { FriendLine(with: t, now: ctx.date, unit: unit, theme: theme) }
+                        }
+                    }
                 }
                 // a tick changes digits only: nothing animates on it (the sheet animates on its state alone)
                 .transaction { $0.animation = nil }
@@ -391,7 +417,19 @@ struct WalkMapScreen: View {
             }
             pace(b?.averagePace(now: now))
             pauseButton
+            if friendLine, let t = live.with { FriendNumbers(with: t, now: now, unit: unit, theme: theme) }
             if let b { details(b, now: now) }
+            if friendLine, let t = live.with, t.phase != .declined {
+                Button(action: stopSharing) {
+                    Text("Stop sharing with \(t.name)").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(theme.units)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Your walk keeps going")
+                .accessibilityIdentifier("walk-stop-sharing")
+            }
         }
         .padding(.top, 6)
     }
@@ -440,7 +478,8 @@ struct WalkMapScreen: View {
         VStack(spacing: 0) {
             Rectangle().fill(theme.divider).frame(height: 1).padding(.bottom, 8)
             // the latest six (the sheet has one fixed height; the summary lists them all)
-            ForEach(b.splits.suffix(6), id: \.n) { sp in
+            // (three with a friend's numbers above them)
+            ForEach(b.splits.suffix(friendLine ? 3 : 6), id: \.n) { sp in
                 row("\(unit.name) \(sp.n)", WalkWords.duration(sp.seconds))
             }
             if let l = b.last(now: now) {
@@ -480,6 +519,120 @@ struct WalkMapScreen: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label), \(spoken)")
         .accessibilityIdentifier(id)
+    }
+}
+
+/// The friend's first letter in a thin gold ring, as Friends draws it.
+private struct FriendRing: View {
+    let name: String
+    let size: CGFloat
+    let theme: WalkTheme
+
+    var body: some View {
+        Text(String(name.prefix(1)).uppercased()).font(.system(size: size * 0.42, weight: .bold, design: .serif))
+            .foregroundStyle(theme.goldWords)
+            .frame(width: size, height: size)
+            .overlay(Circle().stroke(theme.outline, lineWidth: 1))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Small's one line for the friend (Tyler, Jan 1, 2027: "Just time and distance"): the name, a word when there's one to
+/// say ("Paused", "3 min ago"), and how far. Never where they are, never ahead or behind.
+struct FriendLine: View {
+    let with: WalkTogether
+    let now: Date
+    let unit: WalkUnit
+    let theme: WalkTheme
+
+    var body: some View {
+        let l = with.line(now: now)
+        VStack(spacing: 8) {
+            Rectangle().fill(theme.divider).frame(height: 1)
+            HStack(spacing: 10) {
+                FriendRing(name: with.name, size: 26, theme: theme)
+                Text(with.name).font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(l?.dim == true ? theme.units : theme.numbers).lineLimit(1)
+                if let w = l?.word, !w.isEmpty {
+                    Text(w).font(.system(size: 15)).foregroundStyle(theme.units).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let m = l?.meters {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(WalkWords.distance(Double(m), unit: unit)).font(.system(size: 18, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(l?.dim == true ? theme.units : theme.numbers)
+                        Text(unit.short).font(.system(size: 12, weight: .medium)).foregroundStyle(theme.units)
+                    }
+                    .fixedSize()
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(FriendWords.spoken(with, line: l, unit: unit))
+        .accessibilityIdentifier("walk-friend")
+    }
+}
+
+/// Open's part for the friend: the same line's words, then their time, distance and average.
+struct FriendNumbers: View {
+    let with: WalkTogether
+    let now: Date
+    let unit: WalkUnit
+    let theme: WalkTheme
+
+    var body: some View {
+        let l = with.line(now: now)
+        let quiet = l?.dim == true
+        VStack(spacing: 12) {
+            Rectangle().fill(theme.divider).frame(height: 1)
+            HStack(spacing: 10) {
+                FriendRing(name: with.name, size: 32, theme: theme)
+                Text(with.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(quiet ? theme.units : theme.numbers).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(aside(l)).font(.system(size: 14)).foregroundStyle(theme.units).lineLimit(1)
+            }
+            if let s = l?.seconds, let m = l?.meters {
+                HStack(alignment: .top, spacing: 0) {
+                    small("Time", WalkWords.clock(s), "")
+                    small("Distance", WalkWords.distance(Double(m), unit: unit), unit.short)
+                    small(WalkWords.averageLabel(unit), WalkWords.paceClock(with.averagePace(unit)), "min/\(unit.short)")
+                }
+                .opacity(quiet ? 0.6 : 1)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(FriendWords.spoken(with, line: l, unit: unit))
+        .accessibilityIdentifier("walk-friend-numbers")
+    }
+
+    private func aside(_ l: WalkTogether.Line?) -> String {
+        if let w = l?.word, !w.isEmpty { return w }
+        guard let at = with.startedAt else { return "" }
+        return "Started \(Date(timeIntervalSince1970: at / 1_000).formatted(date: .omitted, time: .shortened))"
+    }
+
+    private func small(_ label: String, _ value: String, _ unit: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(1.1).foregroundStyle(theme.labels)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value).font(.system(size: 21, weight: .semibold).monospacedDigit()).foregroundStyle(theme.numbers)
+                if !unit.isEmpty { Text(unit).font(.system(size: 11, weight: .medium)).foregroundStyle(theme.units) }
+            }
+            .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+enum FriendWords {
+    /// For VoiceOver: "Sam, paused, 22 minutes 6 seconds, 1.14 miles".
+    static func spoken(_ t: WalkTogether, line: WalkTogether.Line?, unit: WalkUnit) -> String {
+        var out = [t.name]
+        if let w = line?.word, !w.isEmpty { out.append(w) }
+        if let s = line?.seconds { out.append(WalkWords.spoken(s)) }
+        if let m = line?.meters { out.append("\(WalkWords.distance(Double(m), unit: unit)) \(unit == .mi ? "miles" : "kilometers")") }
+        return out.joined(separator: ", ")
     }
 }
 

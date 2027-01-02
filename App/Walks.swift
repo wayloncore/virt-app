@@ -209,6 +209,8 @@ enum WalkStore {
         /// [latitude, longitude, epoch seconds, meters so far] for each fix the distance was measured from (builds up
         /// to 122 wrote three numbers, for every fix the board kept).
         var route: [[Double]]
+        /// Who it's with, live (Jan 1, 2027; VirtCore's WalkTogether). Added, optional: the build before reads the rest.
+        var together: WalkTogether?
     }
 
     static let maxPoints = 20_000
