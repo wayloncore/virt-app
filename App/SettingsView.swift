@@ -23,6 +23,8 @@ struct SettingsAccount {
     var methods: @MainActor (Bool) -> SignInMethods? = { _ in nil }
     /// What adding an email goes with (the Virt session, and what happens after); nil when it can't be added here.
     var link: EmailFlow.Link?
+    /// Asks the server how this account can be signed in to (its `me`); `methods` then reads what it said.
+    var refreshMethods: @MainActor () async -> Void = {}
     /// The one question before a sign-out or Delete account, asked by the shell over this sheet: the ordinary
     /// confirmation, or what isn't saved to the account yet (VirtCore's `LeaveWarning`). True to go ahead.
     var mayLeave: (LeaveWarning.Kind) async -> Bool
@@ -266,8 +268,10 @@ struct SettingsView: View {
         }
         .task {
             // the same question the first screen asks, once a launch, and only for an account that could have an email
-            guard account.link != nil, let shows = await EmailOfferMemory.ask() else { return }
-            emailOffered = shows
+            guard account.link != nil else { return }
+            if let shows = await EmailOfferMemory.ask() { emailOffered = shows }
+            // and what the account has now: an email added on the website since this launch shows
+            if emailOffered { await readMethods() }
         }
         .fullScreenCover(isPresented: $addingEmail) {
             EmailFlowView(flow: EmailFlow(link: account.link)) { _ in
@@ -276,6 +280,7 @@ struct SettingsView: View {
                 emailOffered = EmailOfferMemory.showsNow
                 nudgeDone = EmailNudgeMemory.done
                 methodsRead += 1
+                Task { await readMethods() }
             }
             .preferredColorScheme(.dark)
             .tint(.virtGold)
@@ -284,6 +289,11 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
+    func readMethods() async {
+        await account.refreshMethods()
+        methodsRead += 1
+    }
+
     func ask(_ kind: LeaveWarning.Kind, then go: @escaping () -> Void) {
         guard !asking else { return }
         asking = true

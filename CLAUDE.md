@@ -183,9 +183,10 @@ The first screen on a new phone (`App/Account.swift`, `DoorsView`) asks which wa
   methods" (only when email is offered, only for a Virt session, never the owner's) shows Apple and/or the masked email, and
   "Add an email": the email door's own screens with a `link`, `POST account/email/link/start` and `link/verify` with the
   session as a Bearer token. `has` and `taken` get their own screens (nothing was changed; accounts with training are never
-  merged); `401 session` is checked with the server first, then leaves through `signInRanOut`. The server can't say which
-  methods an account has, so Virt shows what the session and this phone know (two added optional session fields,
-  `emailLinked` and `emailMasked`, never the address). One dismissible card at the top of that sheet only (`EmailNudge`,
+  merged); `401 session` is checked with the server first, then leaves through `signInRanOut`. What an
+  account has is the server's word when it gives one (`me`'s optional `methods`, read at launch and as the sheet opens:
+  `EmailLink.methods`, `FriendSession.withMethods`; absent is "not known", never "none"), else what the session and this phone
+  know; kept in optional session fields (`appleLinked`, `emailLinked`, `emailMasked`, never the address). One dismissible card at the top of that sheet only (`EmailNudge`,
   `virt.email.nudge.done`), never with a workout or walk going. The profile step points Apple users back. The test build:
   `-uitest-email-link`.
 - **The website's "Open app" (Jan 1, 2027; VirtCore's `OpenLink`):** `/open` and `/open/*` on both hosts only bring Virt

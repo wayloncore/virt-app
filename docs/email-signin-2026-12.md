@@ -151,17 +151,24 @@ person adds their email first, in the app. The rules are VirtCore's `EmailLink.s
 **Settings, "Sign-in methods"** (the settings sheet, under Sign-in). Shows only when the server offers email
 (`EmailOffer`, the first screen's rule and memory; the same once-a-launch question is asked when the sheet opens) and the
 account has a Virt session. Never for a guest, the studio's door, Tyler's owner session (the server has no email for it)
-or an old session that hasn't been swapped yet. With email off, the sheet is exactly as before.
+or an old session that hasn't been swapped yet. (Why not the owner's, and the ways it could be: `docs/owner-email-plan.md`.) With email off, the sheet is exactly as before.
 - "Apple: Connected" for a session made with Apple; "Email: t••••@example.com" once an email is known.
 - "Add an email", until there is one: the address, the six-digit code (the same screen, timers, new code and words), then
   "Email added. You can now sign in with either." It waits while a workout or a walk is going.
 
-**What it knows.** The server has no call that says which ways an account can be signed in to (`account/me` gives the id,
-the name and when it was made). So it's what the session says (`via`) and what was learned on this phone: two added optional
-fields on the saved session, `emailLinked` and `emailMasked` (the build before skips them). So:
-- an account signed in to by email shows only Email, even if Apple is linked too;
-- an email added on the website shows here only after "Add an email" gets the server's `has`; then the row says "Added";
-- signing out and in again with Apple forgets what was learned, until `has` says so again.
+**What it knows** (Jan 2, 2027). The server says it: `GET account/me` carries an optional
+`methods: { apple: true | false, email: "t••••@example.com" | null }` (the website's `docs/virt/email-signin.md`, "What an
+account signs in with"; masked there, and masked here too if it ever came whole). Virt reads it at launch (the same `me`
+that checks the sign-in), after a sign-in, and as the settings sheet opens (`EmailLink.methods`,
+`FriendSession.withMethods`), and keeps it on the saved session in optional fields the build before skips: `appleLinked`
+(new), `emailLinked` and `emailMasked`. So an email added on the website shows here, an account signed in to by email shows
+Apple when it's linked, and signing out and in again keeps nothing but asks again.
+- **Absent, or in a shape the contract doesn't have, is "not known", never "none":** it changes nothing, and Settings goes by
+  what the session says (`via`) and what was learned here (an email added, or a `has`), as before. Then an account signed in
+  to by email shows only Email, since Apple isn't known.
+- The sheet's own `me` is read for the methods only. A 401 there signs nobody out; the launch's check does that.
+- How a session was made (`via`) is unchanged by any of it, so Delete account shows Apple's sheet only for a session made with
+  Apple, even when the server says Apple is linked too.
 
 **The calls:** `POST email/link/start` `{ email }` and `email/link/verify` `{ email, code }`, with the Virt session as a
 Bearer token, through `FriendAPI.send` like every account call. What each refusal does:
@@ -188,7 +195,8 @@ UserDefaults key).
 
 **Testing:** `-uitest-email-link` (the email door's stand-in, with the link paths: code 123456; an address starting "taken",
 "has" or "gone" gets that refusal): `testAddingAnEmailToAnAppleAccount`,
-`testAddingAnEmailWhenThereIsOneOrTheSignInRanOut`, `testTheEmailCardShowsOnceAndNeverDuringAWorkout`,
+`testAddingAnEmailWhenThereIsOneOrTheSignInRanOut`, `testSettingsShowsTheServersSignInMethods` (`VIRT_TEST_METHODS` stands in
+for `me`), `testTheEmailCardShowsOnceAndNeverDuringAWorkout`,
 `testTheNewAccountStepPointsAppleUsersBack`, `testAddEmailGallery`. Not checked: the real server, a real email, a real
 iPhone.
 

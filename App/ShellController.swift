@@ -462,10 +462,11 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         let (old, _) = Self.usableSessions()
         switch AccountPlan.afterCheck(using: s.isVirt ? .virt : .old, answer: answer, hasOld: old != nil, oldIsOwner: old?.isOwner == true) {
         case .fine:
-            // the account is known: its mark from the server's id, kept on the session, and its routes moved under it
-            let marked = RouteOwner.marked(s, answer: body)
-            if marked != s, (s.isVirt ? FriendKeeper.virt : FriendKeeper.old).save(marked) {
-                friendSession = marked
+            // the account is known: its mark from the server's id, kept on the session, and its routes moved under it;
+            // and how it can be signed in to, when the server says (Settings' Sign-in methods)
+            let known = RouteOwner.marked(s, answer: body).withMethods(EmailLink.methods(in: body))
+            if known != s, (s.isVirt ? FriendKeeper.virt : FriendKeeper.old).save(known) {
+                friendSession = known
             }
             return
         case .ranOut:
@@ -848,6 +849,8 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                if kept { return self.leaveKeptWork() }
                if self.guest { self.hideDoors(); self.updateStatusLine() } else { self.openGuest() }
            }))
+        // dark whatever the phone's own appearance, so the email screens' keyboard is too (it came up light on black)
+        host.overrideUserInterfaceStyle = .dark
         host.view.backgroundColor = .virtPage
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
@@ -1154,6 +1157,7 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
                                       busy: Engine.shared.board.midWorkout(now: Date()) || trainingBusy(atLaunch: false),
                                       methods: { [weak self] offered in SignInMethods.of(self?.linkSession, emailOffered: offered) },
                                       link: link,
+                                      refreshMethods: { [weak self] in await self?.refreshMethods() },
                                       mayLeave: { [weak self] kind in await self?.mayLeave(kind, asked: false) ?? false },
                                       leave: { [weak self] in self?.leaveDoor() },
                                       delete: { [weak self] in await self?.deleteFriendAccount() ?? .notHere },
@@ -1182,6 +1186,24 @@ final class ShellController: UIViewController, WKNavigationDelegate, WKUIDelegat
         EmailNudgeMemory.finish()
         if let v = FriendKeeper.load().virt, v.token == token { FriendKeeper.virt.save(v.withEmail(masked: masked)) }
         if let s = friendSession, s.token == token { friendSession = s.withEmail(masked: masked) }
+    }
+
+    /// Settings is open: asks `me` how this account can be signed in to (an email added on the website since the launch
+    /// shows). Only that is read: no answer, a 401 or a server that doesn't say changes nothing here (the launch's own
+    /// check decides who's signed in), and neither does an answer for a session that has changed meanwhile.
+    private func refreshMethods() async {
+        guard let s = linkSession else { return }
+        let body: Data
+        if testing {
+            body = Data((ProcessInfo.processInfo.environment["VIRT_TEST_METHODS"] ?? "").utf8)
+        } else {
+            body = await FriendAPI.me(s).answer
+        }
+        guard linkSession == s else { return }
+        let known = s.withMethods(EmailLink.methods(in: body))
+        guard known != s else { return }
+        if FriendKeeper.load().virt?.token == s.token { FriendKeeper.virt.save(known) }
+        if friendSession?.token == s.token { friendSession = known }
     }
 
     /// The server refused this session while an email was being added. Nobody is signed out on that word alone: the

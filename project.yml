@@ -79,7 +79,7 @@ targets:
         # location (Dec 2026): a walk the person started keeps measuring with the phone locked (App/Walks.swift), the
         # blue indicator shown; only during a walk
         UIBackgroundModes: [audio, location]
-        # walks: When In Use only (a walk always starts from a tap in Training); the route stays on the phone, kept there
+        # walks: When In Use only (a walk always starts from a tap in Training); the route stays on the phone (but for a walk sent to a friend with its map: docs/walk-send-map.md), kept there
         # after the walk for its map (walk or run, Dec 18, 2026); MapKit asks Apple for the map tiles on screen
         NSLocationWhenInUseUsageDescription: "Virt uses your location only during a walk or run you start, to measure its distance and pace and draw your route on a map. Your route stays on this phone unless you send a walk to a friend with its map."
         NSMotionUsageDescription: "Virt counts your steps during a walk you start."

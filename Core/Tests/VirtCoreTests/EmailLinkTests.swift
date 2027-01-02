@@ -150,6 +150,54 @@ final class EmailLinkTests: XCTestCase {
                        "Apple isn't claimed for an account signed in to by email")
     }
 
+    /// `account/me`'s `methods`, word for word as the website's contract has it. Absent or odd is "not known", never "none".
+    func testTheServersMethods() {
+        func read(_ s: String) -> EmailLink.Methods? { EmailLink.methods(in: body(s)) }
+        XCTAssertEqual(read(#"{"ok":true,"account":{"id":"a_1","name":"Sam"},"methods":{"apple":true,"email":"t••••@example.com"}}"#),
+                       .init(apple: true, hasEmail: true, email: "t••••@example.com"))
+        XCTAssertEqual(read(#"{"ok":true,"methods":{"apple":true,"email":null}}"#), .init(apple: true, hasEmail: false, email: nil))
+        XCTAssertEqual(read(#"{"ok":true,"methods":{"apple":false,"email":"••••@example.com"}}"#), .init(apple: false, hasEmail: true, email: "••••@example.com"))
+        XCTAssertEqual(read(#"{"methods":{"apple":false,"email":"tyler@example.com"}}"#)?.email, "t••••@example.com", "a whole address is never kept")
+        for s in ["", "<html>", #"{"ok":true,"account":{"id":"a_1"}}"#, #"{"methods":null}"#, #"{"methods":{}}"#, #"{"methods":{"apple":true}}"#,
+                  #"{"methods":{"email":null}}"#, #"{"methods":{"apple":"yes","email":null}}"#, #"{"methods":{"apple":true,"email":7}}"#,
+                  #"{"methods":{"apple":true,"email":""}}"#, #"{"methods":["apple"]}"#] { XCTAssertNil(read(s), s) }
+    }
+
+    func testSettingsGoesByTheServersWordWhenItHasOne() throws {
+        func shown(_ s: FriendSession) -> SignInMethods? { SignInMethods.of(s, emailOffered: true) }
+        let both = EmailLink.Methods(apple: true, hasEmail: true, email: "s••••@example.com")
+        let all = SignInMethods(apple: true, email: "s••••@example.com", canAdd: false)
+        XCTAssertEqual(shown(apple().withMethods(both)), all, "an email added on the website")
+        XCTAssertEqual(shown(email().withMethods(both)), all, "signed in by email: Apple is on the account too")
+        XCTAssertEqual(shown(email().withMethods(.init(apple: false, hasEmail: true, email: "s••••@example.com"))),
+                       SignInMethods(apple: false, email: "s••••@example.com", canAdd: false))
+        // signed out and in again with Apple: a new session that knows nothing, until `me` says so
+        XCTAssertEqual(shown(apple())?.canAdd, true)
+        // the server's "none" replaces what was learned; "not known" changes nothing
+        let learned = apple().withEmail(masked: "s••••@example.com")
+        XCTAssertEqual(shown(learned.withMethods(.init(apple: true, hasEmail: false, email: nil))), SignInMethods(apple: true, email: nil, canAdd: true))
+        XCTAssertEqual(learned.withMethods(nil), learned)
+        // an email added here after the server said there was none
+        let none = apple().withMethods(.init(apple: true, hasEmail: false, email: nil))
+        XCTAssertEqual(shown(none.withEmail(masked: "s••••@example.com")), all)
+        XCTAssertEqual(shown(apple().withMethods(.init(apple: true, hasEmail: true, email: nil)))?.email, "Added")
+        // how the session was made is still its own: Delete account asks Apple only for one made with Apple
+        XCTAssertFalse(AccountPlan.deleteAsksApple(page: email().withMethods(both)))
+        XCTAssertTrue(AccountPlan.deleteAsksApple(page: apple().withMethods(both)))
+        // only a Virt session, never the owner's
+        let owner = FriendSession(token: virtToken, name: "Tyler", owner: true)
+        XCTAssertEqual(owner.withMethods(both), owner)
+        let old = FriendSession(token: "uitestfriendsession0123456789", name: "Sam")
+        XCTAssertEqual(old.withMethods(both), old)
+        // saved: added optional fields only, and read back
+        let s = apple().withMethods(both)
+        let data = try XCTUnwrap(s.encoded())
+        let j = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(j.keys), ["token", "name", "appleLinked", "emailLinked", "emailMasked"])
+        XCTAssertEqual(FriendSession.decode(data), s)
+        XCTAssertFalse(EmailNudge.shows(methods: shown(s), done: false, busy: false), "no card for an account that has one")
+    }
+
     func testTheCardShowsOnceAndNeverDuringAWorkout() {
         let m = SignInMethods.of(apple(), emailOffered: true)
         XCTAssertTrue(EmailNudge.shows(methods: m, done: false, busy: false))
@@ -197,6 +245,9 @@ final class EmailLinkTests: XCTestCase {
         XCTAssertFalse(opened.contains("LinkInbox") || opened.contains("evaluateJavaScript"), "nothing is held or handed to the page")
         let gone = try XCTUnwrap(shell.range(of: "private func linkSignInGone("))
         XCTAssertTrue(shell[gone.lowerBound...].prefix(1_200).contains("signInRanOut(.ranOut)"), "unsent work is kept")
+        // the server's word on the methods: at launch with the account's mark, and as the settings sheet opens
+        XCTAssertTrue(shell.contains("RouteOwner.marked(s, answer: body).withMethods(EmailLink.methods(in: body))"))
+        XCTAssertTrue(shell.contains("s.withMethods(EmailLink.methods(in: body))"))
         // the card is only in the settings sheet
         for f in ["App/ShellController.swift", "App/Account.swift"] { XCTAssertFalse(try source(f).contains("EmailNudge.shows("), f) }
         XCTAssertTrue(try source("App/SettingsView.swift").contains("EmailNudge.shows(methods: methods, done: nudgeDone, busy: account.busy)"))
